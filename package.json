@@ -1,0 +1,8 @@
+{
+  "name": "mini-tdm",
+  "version": "1.0.0",
+  "description": "LAN multiplayer 3D Team Deathmatch in the browser",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ws": "^8.18.0" }
+}
