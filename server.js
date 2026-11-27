@@ -10,7 +10,7 @@ const { clamp, angDiff, hasLOS, resolve, groundAt, findPath, worldShot, rayWorld
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const TEAM_SIZE = 4, MAX_HUMANS = 8, TARGET = 30, MATCH_TIME = 300, INTERMISSION = 12;
 const NADE_COUNT = 2, NADE_FUSE = 2.4, NADE_RADIUS = 7.5, NADE_DMG = 130, NADE_SPEED = 18;
-const LEAN_EYE = 0.4, LEAN_HIT = 0.28;                 // lean offset of the shooter's eye / of the body hit zone (metres)
+const { LEAN_EYE, LEAN_HIT } = S;                      // lean offset of the shooter's eye / of the body hit zone (metres)
 const TICK = 1 / 30, HUMAN_DMG = 27, REWIND_MAX = 0.4;
 const rand = (a, b) => a + Math.random() * (b - a);
 const rnd2 = v => Math.round(v * 100) / 100;
@@ -164,6 +164,7 @@ function updateBot(b, dt) {
     if (v) { mvx = v[0]; mvz = v[1]; wantYaw = Math.atan2(-mvx, -mvz); }
   }
   if (wantYaw !== null) b.yaw += clamp(angDiff(b.yaw, wantYaw), -7 * dt, 7 * dt);
+  b.pitch = b.target && b.visible ? clamp(Math.atan2(b.target.y + (b.target.crouch ? 0.8 : 1.25) - (b.y + 1.2), Math.hypot(b.target.x - b.x, b.target.z - b.z) || 1), -0.6, 0.6) : 0;   // for the gun pose only
   b.vx += (mvx - b.vx) * Math.min(1, dt * 9); b.vz += (mvz - b.vz) * Math.min(1, dt * 9);
   b.x += b.vx * dt; b.z += b.vz * dt; resolve(b); b.y = groundAt(b);
   b.speed = Math.hypot(b.vx, b.vz);
@@ -299,15 +300,24 @@ function tick(dt) {
   }
   for (const e of ents) { const lo = e.lean * LEAN_HIT; e.hist.push({ t: T, x: e.x + Math.cos(e.yaw) * lo, y: e.y, z: e.z - Math.sin(e.yaw) * lo }); if (e.hist.length > 40) e.hist.shift(); }
   const snap = JSON.stringify({ type: 's', t: rnd2(T), tl: Math.max(0, rnd2(matchLeft)), sc: score, e: ents.map(e =>
-    [e.id, rnd2(e.x), rnd2(e.y), rnd2(e.z), rnd2(e.yaw), Math.round(e.hp), e.alive ? 1 : 0, e.crouch ? 1 : 0, e.kills, e.deaths, rnd2(e.speed), e.ep, rnd2(e.lean)]), g: grenades.map(g => [g.id, rnd2(g.x), rnd2(g.y), rnd2(g.z)]) });
+    [e.id, rnd2(e.x), rnd2(e.y), rnd2(e.z), rnd2(e.yaw), Math.round(e.hp), e.alive ? 1 : 0, e.crouch ? 1 : 0, e.kills, e.deaths, rnd2(e.speed), e.ep, rnd2(e.lean), rnd2(e.pitch)]), g: grenades.map(g => [g.id, rnd2(g.x), rnd2(g.y), rnd2(g.z)]) });
   for (const e of ents) if (e.ws && e.ws.readyState === 1) e.ws.send(snap);
 }
 let lastT = Date.now();
 setInterval(() => { const n = Date.now(); const dt = Math.min((n - lastT) / 1000, 0.1); lastT = n; tick(dt); }, TICK * 1000);
 
 /* ================= CONNECTIONS ================= */
+// heartbeat: drop half-open connections (phone locked, Wi-Fi dropped) so ghost players don't hold slots or the leader role
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) { ws.terminate(); continue; }
+    ws.isAlive = false; try { ws.ping(); } catch (e) {}
+  }
+}, 10000);
+
 wss.on('connection', ws => {
   let me = null;
+  ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; });
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch (e) { return; }
     if (!m || typeof m.type !== 'string') return;
@@ -328,7 +338,7 @@ wss.on('connection', ws => {
       if (!me.alive || m.ep !== me.ep) return;
       const n = [m.x, m.y, m.z, m.yaw, m.pitch, m.vx, m.vz]; if (!n.every(Number.isFinite)) return;
       me.x = clamp(m.x, -HALF + 0.4, HALF - 0.4); me.z = clamp(m.z, -HALF + 0.4, HALF - 0.4); me.y = clamp(m.y, 0, 12);
-      me.yaw = m.yaw; me.pitch = m.pitch; me.vx = m.vx; me.vz = m.vz; me.speed = Math.hypot(m.vx, m.vz);
+      me.yaw = m.yaw; me.pitch = clamp(m.pitch, -1.5, 1.5); me.vx = m.vx; me.vz = m.vz; me.speed = Math.hypot(m.vx, m.vz);
       me.crouch = !!m.c; me.h = me.crouch ? 1.2 : 1.8;
       me.lean = Number.isFinite(m.l) ? clamp(m.l, -1, 1) : 0;
     } else if (m.type === 'fire') onFire(me, m);

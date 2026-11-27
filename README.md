@@ -17,7 +17,7 @@ Wi-Fi / LAN open `http://<host-computer-ip>:PORT` (PC browser or phone).
 * **Grenades:** every life starts with 2. Press **G** (or the 💣 button on phones) to throw along your aim. 2.4 s fuse, bounces off walls, radius ~7.5 m, walls block the blast, no team damage but you can hurt yourself. Bots throw them too.
 * **Aim:** right click / AIM zooms in through the rifle's **red-dot sight** (red dot replaces the crosshair).
 * **Peek / lean:** hold **Q** (left) or **E** (right) to lean around corners; phones have ◀ PEEK / PEEK ▶ buttons. Your shots and hitbox lean with you, and you can't lean into a wall.
-* **PC:** WASD, mouse, left click fire, right click aim, Shift sprint, C crouch, Space jump, R reload, Q/E lean, G grenade, Tab scoreboard.
+* **PC:** WASD, mouse, left click fire, right click aim, Shift sprint, C crouch, Space jump, R reload, Q/E lean, G grenade, **V third-person view** (aiming switches back to first person), Tab scoreboard.
 * **Phone (landscape):** left thumb = move (push fully forward to sprint), right side = look,
   FIRE / AIM / JUMP / CROUCH / RELOAD buttons. Dragging on the FIRE button also aims.
 

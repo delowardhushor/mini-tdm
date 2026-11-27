@@ -231,7 +231,9 @@ function grenadeStep(g, dt) {
     if (g.y <= GR + 0.02) { const f = Math.exp(-3.5 * h); g.vx *= f; g.vz *= f; }
   }
 }
+/* peek / lean: sideways offset (metres) of the eye and of the body hit zone at full lean; the drawn body leans by BODY (shift) + TILT (radians) */
+const LEAN_EYE = 1.0, LEAN_HIT = 0.7, LEAN_BODY = 0.45, LEAN_TILT = 0.28;
 const POIS = [[0, 14], [0, -14], [-17, 0], [17, 0], [-34, 24], [-34, 4], [34, -6], [34, -26], [26, 24], [-26, -24], [0, 0], [-20, -34], [20, 34], [-24, 30], [24, -30], [0, 32], [0, -32], [-45, 0], [45, 0], [-10, 20], [10, -20]];
 
-return { HALF, STEP, boxes, trees, buildings, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep };
+return { HALF, STEP, boxes, trees, buildings, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT };
 });
