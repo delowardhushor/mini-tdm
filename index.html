@@ -83,6 +83,23 @@ button:hover{background:#ffb257}
 #online{margin-top:4px;opacity:.6;font-size:12px;letter-spacing:1px;min-height:16px}
 .sens input[type=text]{width:170px;padding:7px 10px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.3);color:#fff;font:inherit;font-size:15px;outline:0;user-select:text;-webkit-user-select:text}
 button:disabled{opacity:.5;cursor:default}
+#wbar{top:58px;left:50%;transform:translateX(-50%);width:max-content;display:flex;gap:3px;pointer-events:auto;z-index:6;max-width:96vw;flex-wrap:wrap;justify-content:center}
+#wbar .wi{padding:4px 10px;background:rgba(10,14,20,.55);font-size:12px;font-weight:700;letter-spacing:1px;border-bottom:3px solid transparent;cursor:pointer;white-space:nowrap;text-shadow:none}
+#wbar .wi b{opacity:.6;margin-right:6px;font-weight:800}
+#wbar .wi.sel{background:rgba(255,157,46,.88);color:#111;border-bottom-color:#fff}#wbar .wi.sel b{opacity:.7}
+#wbar.pulse{animation:wpulse .5s 5}
+@keyframes wpulse{50%{box-shadow:0 0 16px 4px rgba(255,157,46,.95)}}
+#scope{inset:0;z-index:3;opacity:0;background:radial-gradient(circle at 50% 50%,transparent 0,transparent 31vmin,rgba(0,0,0,.97) 31.6vmin)}
+#scope::before,#scope::after{content:"";position:absolute;background:#000;left:50%;top:50%}
+#scope::before{width:62vmin;height:1px;margin:-.5px 0 0 -31vmin}
+#scope::after{width:1px;height:62vmin;margin:-31vmin 0 0 -.5px}
+#cook{left:calc(50% + 46px);top:calc(50% - 30px);display:none;text-align:left;min-width:92px}
+#cook .n{font-size:34px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;color:#ffd070}
+#cook .bar{height:4px;background:rgba(0,0,0,.55);margin:4px 0;border:1px solid rgba(255,255,255,.25)}
+#cook .bar i{display:block;height:100%;width:100%;background:#ffb030}
+#cook small{display:block;font-size:10px;letter-spacing:1px;opacity:.8;white-space:nowrap}
+#cook.urgent .n{color:#ff4a30;animation:cookp .25s infinite alternate}#cook.urgent .bar i{background:#ff4a30}
+@keyframes cookp{to{transform:scale(1.18)}}
 #respawn{bottom:26%;left:50%;transform:translateX(-50%);font-size:26px;font-weight:700;text-align:center;display:none}
 #respawn small{display:block;font-size:14px;opacity:.7;margin-top:4px;font-weight:400}
 #stats{margin:12px 0;font-size:16px;opacity:.9;line-height:1.7}
@@ -109,6 +126,12 @@ body[data-state=lobby] #lobby{display:block}
 .mv{pointer-events:auto;margin:0 0 0 10px;padding:0 8px;letter-spacing:0;font-size:15px;font-weight:900;cursor:pointer;background:rgba(255,255,255,.2);border:0;color:#fff;border-radius:3px}.mv:disabled{opacity:.3;cursor:default}
 .lbcol.t1 .mv{margin:0 10px 0 0}
 #startBtn{pointer-events:auto;display:none;margin-top:4px}
+#lbWeapons{display:flex;flex-wrap:wrap;justify-content:center;gap:5px;max-width:calc(100vw - 380px);margin:10px auto 0}
+#lbWeapons .wl{width:100%;font-size:12px;letter-spacing:2px;opacity:.8}
+.wchip{pointer-events:auto;margin:0;padding:7px 13px;font-size:12px;letter-spacing:1px;background:rgba(10,14,20,.7);color:#fff;border:2px solid rgba(255,255,255,.3)}
+.wchip:hover{background:rgba(40,50,70,.85)}
+.wchip.on{background:#ff9d2e;color:#111;border-color:#ff9d2e}.wchip.off{opacity:.55}
+.wchip:disabled{cursor:default;opacity:1}.wchip.off:disabled{opacity:.45}
 #lbWait{font-size:14px;opacity:.85;letter-spacing:1px;min-height:18px}
 #lbInvite{font-size:12px;opacity:.55;letter-spacing:1px}
 /* ---- touch controls ---- */
@@ -138,6 +161,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
   .tl{width:112px;font-size:10px;top:6px}.tl.b{left:125px}.tl.r{right:10px}.tl h4{font-size:9px}
   #feed{top:88px;width:220px}#feed div{font-size:11px;padding:2px 6px}
   #msg{font-size:15px}
+  #wbar{top:36px}#wbar .wi{padding:3px 6px;font-size:10px}#lbWeapons{max-width:calc(100vw - 260px)}.wchip{padding:4px 8px;font-size:10px}
   .screen h1{font-size:40px}.keys{display:none}.screen{padding:10px}
   #board{width:90vw}
   #lbList{gap:4px}.lb-top h2{font-size:26px}
@@ -149,6 +173,9 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 
 <div id="topbar" class="hud"><div class="b" id="sB">0</div><div class="t"><span id="timer">5:00</span><small>FIRST TO 30</small></div><div class="r" id="sR">0</div></div>
 <div id="rdot" class="hud"></div>
+<div id="scope" class="hud"></div>
+<div id="cook" class="hud"><div class="n" id="cookT">5.0</div><div class="bar"><i id="cookBar"></i></div><small>💣 HOLD [G] · [CLICK] THROW · RELEASE = PUT BACK</small></div>
+<div id="wbar" class="hud"></div>
 <div id="cross"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i></div>
 <div id="hit"></div>
 <div id="flash" class="hud"></div>
@@ -157,14 +184,14 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <div id="msg" class="hud"></div>
 <div id="mmwrap" class="hud"><canvas id="mm" width="340" height="340"></canvas></div>
 <div id="vitals" class="hud"><div class="num"><span id="hp">100</span></div><div class="bar"><i id="hpbar"></i></div></div>
-<div id="ammo" class="hud"><div class="n"><span id="mag">30</span> <small>/ ∞</small></div><div class="w" id="wname">AK-M ASSAULT RIFLE</div><div id="gren">💣 <span id="nades">2</span> &nbsp;<small>[G]</small></div></div>
+<div id="ammo" class="hud"><div class="n"><span id="mag">30</span> <small id="ammoSub">/ ∞</small></div><div class="w" id="wname">ASSAULT RIFLE</div><div id="gren">💣 <span id="nades">2</span> &nbsp;<small>[G]</small></div></div>
 <div id="respawn" class="hud"></div>
 <div id="board" class="hud"></div>
 <div id="tl0" class="hud tl b"></div><div id="tl1" class="hud tl r"></div>
 
 
 <div id="lobby">
-  <div class="lb-top"><h2>LOBBY</h2><div id="lbCount">PLAYERS 1/8</div></div>
+  <div class="lb-top"><h2>LOBBY</h2><div id="lbCount">PLAYERS 1/8</div><div id="lbWeapons"></div></div>
   <div class="lb-bottom">
     <div id="lbList"></div>
     <button id="startBtn">START MATCH</button>
@@ -196,7 +223,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
     <div><b>LEFT CLICK</b>Fire</div><div><b>RIGHT CLICK</b>Aim down sights</div>
     <div><b>SHIFT</b>Sprint</div><div><b>C</b>Crouch</div>
     <div><b>SPACE</b>Jump</div><div><b>R</b>Reload</div>
-    <div><b>Q / E</b>Lean (peek) left / right</div><div><b>G</b>Throw grenade</div><div><b>TAB</b>Scoreboard</div><div><b>ESC</b>Pause</div>
+    <div><b>Q / E</b>Lean (peek) left / right</div><div><b>HOLD G</b>Cook grenade (release = put back)</div><div><b>CLICK</b>(holding G) throw</div><div><b>1 – 7 / WHEEL</b>Pick weapon</div><div><b>V</b>Third-person view</div><div><b>TAB</b>Scoreboard</div><div><b>ESC</b>Pause</div>
   </div>
   <div class="sens">Sensitivity <input id="sens" type="range" min="0.3" max="3" step="0.05" value="1"></div>
   <div class="sens">Name <input id="name" type="text" maxlength="14" placeholder="Player" autocomplete="off" spellcheck="false"></div>

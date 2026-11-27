@@ -14,7 +14,12 @@ Wi-Fi / LAN open `http://<host-computer-ip>:PORT` (PC browser or phone).
 * **Match:** each team is topped up to 4 with bots (so with no human on Red, it's you vs 4 bots). First to 30 kills or the higher
   score after 5:00 wins, then everyone returns to the lobby. Joining a running match drops you
   straight in as a teammate.
-* **Grenades:** every life starts with 2. Press **G** (or the 💣 button on phones) to throw along your aim. 2.4 s fuse, bounces off walls, radius ~7.5 m, walls block the blast, no team damage but you can hurt yourself. Bots throw them too.
+* **Grenades (PUBG style):** every life starts with 2. **Hold G**: the grenade replaces your weapon, a **5 s** timer appears next to the crosshair and a dotted arc shows where it will blow up.
+  **Release G** = put it back and your weapon returns. **Left click** (while holding G) throws it; it explodes when the fuse that is left runs out (throw with 1 s left and it blows 1 s later, mid-air if it is still flying).
+  Hold it for the full 5 s and it **goes off in your hand**; die while cooking and it drops at your feet. Bounces off walls, radius ~7.5 m, walls block the blast, no team damage but you can hurt yourself. Bots throw them too (simple 2.4 s throw).
+* **Weapons:** Assault Rifle, AK-47, UZI, Shotgun (8 pellets, falls off with distance), Sniper (scope, one-shot body kill), Knife and Frying Pan (melee).
+  In the lobby the **leader turns weapons on/off** (at least one) for the match. In game pick from the bar at the top with **1-7**, the mouse wheel or a tap
+  (also while dead). You respawn with the weapon you died with; a new match starts with the first enabled weapon.
 * **Aim:** right click / AIM zooms in through the rifle's **red-dot sight** (red dot replaces the crosshair).
 * **Peek / lean:** hold **Q** (left) or **E** (right) to lean around corners; phones have ◀ PEEK / PEEK ▶ buttons. Your shots and hitbox lean with you, and you can't lean into a wall.
 * **PC:** WASD, mouse, left click fire, right click aim, Shift sprint, C crouch, Space jump, R reload, Q/E lean, G grenade, **V third-person view** (aiming switches back to first person), Tab scoreboard.

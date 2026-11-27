@@ -233,7 +233,22 @@ function grenadeStep(g, dt) {
 }
 /* peek / lean: sideways offset (metres) of the eye and of the body hit zone at full lean; the drawn body leans by BODY (shift) + TILT (radians) */
 const LEAN_EYE = 1.0, LEAN_HIT = 0.7, LEAN_BODY = 0.45, LEAN_TILT = 0.28;
+/* ================= WEAPONS (stats used by both the server and the client) =================
+   dmg/head: body damage and headshot multiplier. rate: seconds between shots. spread/move/bloom/kick*: client-side accuracy + recoil.
+   pellets/cone/falloff: shotgun. melee: range in metres. adsFov: zoom while aiming; scope: full-screen scope overlay. */
+const WEAPONS = [
+  { id: 'rifle',   name: 'ASSAULT RIFLE', dmg: 27,  head: 2.1, rate: 0.092, mag: 30, reload: 2.1, auto: true,  spread: 0.0035, move: 0.02, bloom: 0.0028, bloomMax: 0.032, kick: 0.0085, kickX: 0.0035, adsFov: 52, adsMul: 0.45, speed: 1 },
+  { id: 'ak47',    name: 'AK-47',         dmg: 36,  head: 2.0, rate: 0.115, mag: 30, reload: 2.4, auto: true,  spread: 0.0045, move: 0.025, bloom: 0.0045, bloomMax: 0.045, kick: 0.013, kickX: 0.006, adsFov: 55, adsMul: 0.5, speed: 0.97 },
+  { id: 'uzi',     name: 'UZI',           dmg: 17,  head: 1.8, rate: 0.062, mag: 32, reload: 1.7, auto: true,  spread: 0.006, move: 0.02, bloom: 0.0025, bloomMax: 0.04, kick: 0.005, kickX: 0.004, adsFov: 62, adsMul: 0.6, speed: 1.12 },
+  { id: 'shotgun', name: 'SHOTGUN',       dmg: 15,  head: 1.5, rate: 0.85,  mag: 6,  reload: 2.6, auto: false, spread: 0.004, move: 0.02, bloom: 0, bloomMax: 0, kick: 0.05, kickX: 0.01, adsFov: 64, adsMul: 0.6, speed: 0.95, pellets: 8, cone: 0.05, falloff: [7, 26, 0.12] },
+  { id: 'sniper',  name: 'SNIPER',        dmg: 105, head: 2.5, rate: 1.35,  mag: 5,  reload: 3.0, auto: false, spread: 0.035, move: 0.06, bloom: 0, bloomMax: 0, kick: 0.03, kickX: 0.004, adsFov: 16, adsMul: 0.025, speed: 0.88, scope: true },
+  { id: 'knife',   name: 'KNIFE',         dmg: 50,  head: 1,   rate: 0.4,   melee: true, range: 2.2, speed: 1.18 },
+  { id: 'pan',     name: 'FRYING PAN',    dmg: 80,  head: 1,   rate: 0.85,  melee: true, range: 2.4, speed: 1.0 },
+];
+/* grenade: thrown at NADE_SPEED m/s; the fuse starts when the player pulls the pin (G) and lasts NADE_TOTAL seconds in total */
+const NADE_SPEED = 23, NADE_TOTAL = 5;   // 18 -> 23 m/s: ~1.5x the old throw distance (range ~ v^2)
+const WIDX = {}; WEAPONS.forEach((w, i) => { WIDX[w.id] = i; });
 const POIS = [[0, 14], [0, -14], [-17, 0], [17, 0], [-34, 24], [-34, 4], [34, -6], [34, -26], [26, 24], [-26, -24], [0, 0], [-20, -34], [20, 34], [-24, 30], [24, -30], [0, 32], [0, -32], [-45, 0], [45, 0], [-10, 20], [10, -20]];
 
-return { HALF, STEP, boxes, trees, buildings, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT };
+return { HALF, STEP, boxes, trees, buildings, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL };
 });
