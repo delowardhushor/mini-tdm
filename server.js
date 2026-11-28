@@ -1,6 +1,7 @@
 'use strict';
-/* Mini TDM — LAN multiplayer server.
-   Serves the game over HTTP and runs the match over WebSocket (same port).
+/* Mini TDM — multiplayer server.
+   Serves the game over HTTP and runs the matches over WebSocket (same port).
+   Many rooms (lobbies) run side by side; each room is an independent game with its own leader, loadout, bots and match clock.
    Humans report their own movement; the server owns health, hits, kills, bots and the match clock. */
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
 const { WebSocketServer } = require('ws');
@@ -9,6 +10,7 @@ const { clamp, angDiff, hasLOS, resolve, groundAt, findPath, worldShot, rayWorld
 
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const TEAM_SIZE = 4, MAX_HUMANS = 8, TARGET = 30, MATCH_TIME = 300, INTERMISSION = 12;
+const MAX_ROOMS = parseInt(process.env.MAX_ROOMS, 10) || 6;      // each room runs its own 30 Hz simulation + bots, so cap them for small servers
 const NADE_COUNT = 2, NADE_FUSE = 2.4 /* bots */, NADE_RADIUS = 7.5, NADE_DMG = 130;
 const { LEAN_EYE, LEAN_HIT, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL } = S;
 const WBY = {}; for (const w of WEAPONS) WBY[w.id] = w;                      // lean offset of the shooter's eye / of the body hit zone (metres)
@@ -23,9 +25,9 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascri
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
   if (url === '/status') {
-    const hs = humans();
+    const all = [...rooms.values()].flatMap(r => r.ents.filter(e => !e.bot));
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ humans: hs.length, max: MAX_HUMANS, state, names: hs.map(h => h.name) }));
+    return res.end(JSON.stringify({ humans: all.length, rooms: rooms.size, maxRooms: MAX_ROOMS, names: all.map(h => h.name) }));
   }
   const f = FILES[url];
   if (!f) { res.writeHead(404); return res.end('Not found'); }
@@ -38,12 +40,19 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ server, maxPayload: 4096 });
 
 /* ================= STATE ================= */
-const ents = [];
-let nextId = 1, joinCounter = 0, T = 0, state = 'lobby', matchLeft = MATCH_TIME, endT = 0;
-const score = [0, 0];
-const grenades = []; let nextGid = 1;
-let loadout = WEAPONS.map(w => w.id);                 // weapons the leader enabled for the match (humans pick from these)
-const humans = () => ents.filter(e => !e.bot);
+/* The game logic below works on the "current room". enter(room) loads that room's state into these module variables and save() stores
+   it back, so every function (bots, combat, grenades...) stays room-agnostic. All entry points run inside inRoom(room, fn). */
+const rooms = new Map(); let nextRoomId = 1, R = null;
+let ents = [], T = 0, state = 'lobby', matchLeft = MATCH_TIME, endT = 0, score = [0, 0], grenades = [], loadout = [];
+let nextId = 1, joinCounter = 0, nextGid = 1;
+function mkRoom(name) {
+  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: WEAPONS.map(w => w.id), leaderId: -1 };   // loadout = weapons the leader enabled
+}
+function enter(room) { R = room; ents = room.ents; T = room.T; state = room.state; matchLeft = room.matchLeft; endT = room.endT; score = room.score; grenades = room.grenades; loadout = room.loadout; }
+function save() { if (!R) return; R.T = T; R.state = state; R.matchLeft = matchLeft; R.endT = endT; R.loadout = loadout; }
+function inRoom(room, fn) { if (R && R !== room) save(); const prev = R; enter(room); try { return fn(); } finally { save(); if (prev && prev !== room) enter(prev); } }
+const humans = () => ents.filter(e => !e.bot);                    // everybody in the room (in the match or sitting in the lobby)
+const players = () => ents.filter(e => !e.bot && !e.away);        // humans that are actually in the match
 const BOT_NAMES = [['Alpha', 'Bravo', 'Charlie', 'Delta'], ['Raider', 'Viper', 'Ghost', 'Hunter']];
 
 function mkEnt(name, team, bot) {
@@ -51,10 +60,19 @@ function mkEnt(name, team, bot) {
     crouch: false, speed: 0, lean: 0, nades: 0, lastNade: -99, cook: null, ep: 0, respawnT: 0, lastDamageT: -99, lastFire: -99, weapon: 'rifle', wpnReady: 0, hist: [], ws: null };
 }
 function send(e, obj) { if (e.ws && e.ws.readyState === 1) e.ws.send(JSON.stringify(obj)); }
-function bcast(obj) { const s = JSON.stringify(obj); for (const e of ents) if (e.ws && e.ws.readyState === 1) e.ws.send(s); }
-const leader = () => humans().sort((a, b) => a.join - b.join)[0];
-const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', players: hs.map(h => ({ id: h.id, name: h.name, team: h.team })), leader: hs.length ? hs[0].id : -1, max: MAX_HUMANS, back: !!back, weapons: loadout }; };
-const rosterMsg = () => ({ type: 'roster', list: ents.map(e => ({ id: e.id, name: e.name, team: e.team, bot: e.bot })) });
+function bcast(obj) { const s = JSON.stringify(obj); for (const e of ents) if (!e.away && e.ws && e.ws.readyState === 1) e.ws.send(s); }          // game events: only players in the match
+function bcastRoom(obj) { const s = JSON.stringify(obj); for (const e of ents) if (e.ws && e.ws.readyState === 1) e.ws.send(s); }                 // lobby events: everybody in the room
+const leader = () => humans().find(h => h.id === R.leaderId);
+function ensureLeader() { if (!leader()) { const hs = humans().sort((a, b) => a.join - b.join); R.leaderId = hs.length ? hs[0].id : -1; } }     // the oldest member takes over when the leader leaves
+const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout }; };
+const rosterMsg = () => ({ type: 'roster', list: ents.filter(e => !e.away).map(e => ({ id: e.id, name: e.name, team: e.team, bot: e.bot })) });
+/* live room list for everybody who is on the room-list screen */
+function roomsMsg() {
+  save();                                                      // the current room's clock/state live in module variables until saved
+  return { type: 'rooms', cap: MAX_ROOMS, list: [...rooms.values()].map(r => { const hs = r.ents.filter(e => !e.bot), ld = hs.find(h => h.id === r.leaderId);
+    return { id: r.id, name: r.name, n: hs.length, max: MAX_HUMANS, st: r.state, tl: Math.max(0, Math.round(r.matchLeft)), leader: ld ? ld.name : '' }; }) };
+}
+function broadcastRooms() { const s = JSON.stringify(roomsMsg()); for (const ws of wss.clients) if (ws.conn && ws.conn.name && !ws.conn.room && ws.readyState === 1) ws.send(s); }
 
 function spawnPoint(team) {
   const z = team === 0 ? 52 : -52; let best = { x: 0, z }, bs = -1;
@@ -85,7 +103,7 @@ function addBot(team) {
 function balanceBots() {
   if (state === 'lobby') return;
   for (const team of [0, 1]) {
-    const hum = ents.filter(e => !e.bot && e.team === team).length, want = Math.max(0, TEAM_SIZE - hum);
+    const hum = ents.filter(e => !e.bot && !e.away && e.team === team).length, want = Math.max(0, TEAM_SIZE - hum);
     let bots = ents.filter(e => e.bot && e.team === team);
     while (bots.length > want) {
       bots.sort((a, b) => (a.alive ? 1 : 0) - (b.alive ? 1 : 0));
@@ -324,33 +342,35 @@ const GRAV_BOT = 18;
 function startMatch() {
   grenades.length = 0; state = 'playing'; matchLeft = MATCH_TIME; score[0] = score[1] = 0;
   balanceBots();
-  for (const e of ents) { e.kills = e.deaths = 0; e.alive = false; if (!e.bot) e.weapon = loadout[0]; }
+  for (const e of ents) { e.kills = e.deaths = 0; e.alive = false; e.away = false; if (!e.bot) e.weapon = loadout[0]; }
   // squad formation: each team starts side by side at its base
   for (const team of [0, 1]) {
     const mem = ents.filter(e => e.team === team).sort((a, b) => (a.bot ? 1 : 0) - (b.bot ? 1 : 0) || a.join - b.join);
     mem.forEach((e, i) => respawn(e, { x: (i - (mem.length - 1) / 2) * 3.5, z: (team === 0 ? 52 : -52) + rand(-0.4, 0.4) }));
   }
-  bcast({ type: 'start', lo: loadout }); bcast(rosterMsg());
+  bcast({ type: 'start', lo: loadout }); bcast(rosterMsg()); broadcastRooms();
 }
 function toLobby() {
   for (const e of ents) e.cook = null;
   grenades.length = 0; state = 'lobby'; score[0] = score[1] = 0;
   for (let i = ents.length - 1; i >= 0; i--) if (ents[i].bot) ents.splice(i, 1);
-  for (const e of ents) { e.alive = false; e.hist.length = 0; }
-  bcast(lobbyMsg(true));
+  for (const e of ents) { e.alive = false; e.away = false; e.hist.length = 0; }
+  bcastRoom(lobbyMsg(true)); broadcastRooms();
 }
 function endMatch() {
   if (state !== 'playing') return;
   state = 'ended'; endT = INTERMISSION; grenades.length = 0; for (const e of ents) e.cook = null;
-  bcast({ type: 'end', sc: score.slice(), next: INTERMISSION });
+  bcast({ type: 'end', sc: score.slice(), next: INTERMISSION }); broadcastRooms();
 }
 
 function tick(dt) {
-  if (!humans().length || state === 'lobby') return;
+  if (state === 'lobby') return;
+  if (!players().length) { toLobby(); return; }               // everybody left the match: it ends, the room (and anyone in its lobby) stays
   T += dt;
   if (state === 'playing') {
     matchLeft -= dt;
     for (const e of ents) {
+      if (e.away) continue;
       if (!e.alive) { e.respawnT -= dt; if (e.respawnT <= 0) respawn(e); continue; }
       if (e.cook !== null && T - e.cook >= NADE_TOTAL) { dropCooking(e); grenades[grenades.length - 1].fuse = 0.02; }   // held too long: it explodes in your hand
       if (e.bot) updateBot(e, dt);
@@ -362,12 +382,14 @@ function tick(dt) {
     endT -= dt; if (endT <= 0) toLobby();
   }
   for (const e of ents) { const lo = e.lean * LEAN_HIT; e.hist.push({ t: T, x: e.x + Math.cos(e.yaw) * lo, y: e.y, z: e.z - Math.sin(e.yaw) * lo }); if (e.hist.length > 40) e.hist.shift(); }
-  const snap = JSON.stringify({ type: 's', t: rnd2(T), tl: Math.max(0, rnd2(matchLeft)), sc: score, e: ents.map(e =>
+  const live = ents.filter(e => !e.away);                      // players sitting in the lobby are not part of the world
+  const snap = JSON.stringify({ type: 's', t: rnd2(T), tl: Math.max(0, rnd2(matchLeft)), sc: score, e: live.map(e =>
     [e.id, rnd2(e.x), rnd2(e.y), rnd2(e.z), rnd2(e.yaw), Math.round(e.hp), e.alive ? 1 : 0, e.crouch ? 1 : 0, e.kills, e.deaths, rnd2(e.speed), e.ep, rnd2(e.lean), rnd2(e.pitch), WIDX[e.weapon] | 0]), g: grenades.map(g => [g.id, rnd2(g.x), rnd2(g.y), rnd2(g.z)]) });
-  for (const e of ents) if (e.ws && e.ws.readyState === 1) e.ws.send(snap);
+  for (const e of live) if (e.ws && e.ws.readyState === 1) e.ws.send(snap);
 }
 let lastT = Date.now();
-setInterval(() => { const n = Date.now(); const dt = Math.min((n - lastT) / 1000, 0.1); lastT = n; tick(dt); }, TICK * 1000);
+setInterval(() => { const n = Date.now(); const dt = Math.min((n - lastT) / 1000, 0.1); lastT = n; for (const room of rooms.values()) inRoom(room, () => tick(dt)); }, TICK * 1000);
+setInterval(broadcastRooms, 3000);                             // keeps the 'time left' of running matches fresh on the room list
 
 /* ================= CONNECTIONS ================= */
 // heartbeat: drop half-open connections (phone locked, Wi-Fi dropped) so ghost players don't hold slots or the leader role
@@ -378,66 +400,119 @@ setInterval(() => {
   }
 }, 10000);
 
+/* join `conn` to `room` (call inside inRoom). Returns false when the room is full. */
+function joinRoom(conn, room, asLeader) {
+  if (humans().length >= MAX_HUMANS) { conn.ws.send(JSON.stringify({ type: 'err', text: 'That lobby is full' })); return false; }
+  let name = conn.name; const taken = new Set(ents.map(e => e.name)), base = name; let k = 2; while (taken.has(name)) name = base.slice(0, 11) + k++;
+  const t0 = humans().filter(h => h.team === 0).length;
+  const me = mkEnt(name, t0 < TEAM_SIZE ? 0 : 1, false); me.ws = conn.ws; me.away = state === 'ended'; ents.push(me);   // players fill Blue first, then Red; the leader can move them in the lobby
+  conn.room = room; conn.me = me; if (asLeader || R.leaderId < 0) R.leaderId = me.id; ensureLeader();
+  sendWelcome(me);
+  if (state === 'playing') { balanceBots(); respawn(me); bcast(rosterMsg()); bcastRoom(lobbyMsg()); }   // join a running match as a teammate
+  else bcastRoom(lobbyMsg());
+  console.log(`+ ${me.name} joined "${room.name}" #${room.id} — ${humans().length}/${MAX_HUMANS}${me.id === R.leaderId ? ' (leader)' : ''}`);
+  broadcastRooms();
+  return true;
+}
+function sendWelcome(me) { send(me, { type: 'welcome', id: me.id, team: me.team, state, tl: rnd2(matchLeft), sc: score, t: rnd2(T), target: TARGET, next: Math.max(0, rnd2(endT)), leader: R.leaderId, lo: loadout, room: { id: R.id, name: R.name } }); }
+/* take a member out of its room (closed tab, "leave lobby"). The last one out closes the room. */
+function removeMember(conn) {
+  const room = conn.room; if (!room) return;
+  inRoom(room, () => {
+    const i = ents.indexOf(conn.me); if (i >= 0) ents.splice(i, 1);
+    console.log(`- ${conn.me.name} left "${room.name}" #${room.id} — ${humans().length}/${MAX_HUMANS}`);
+    if (!humans().length) { rooms.delete(room.id); console.log(`  room #${room.id} closed`); return; }
+    ensureLeader();
+    if (state !== 'lobby') { balanceBots(); bcast(rosterMsg()); }
+    bcastRoom(lobbyMsg());
+    if (state !== 'lobby' && !players().length) toLobby();     // the last player left the match: it is over
+  });
+  conn.room = null; conn.me = null; broadcastRooms();
+}
+
 wss.on('connection', ws => {
-  let me = null;
+  const conn = { ws, name: null, room: null, me: null }; ws.conn = conn;
   ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; });
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch (e) { return; }
     if (!m || typeof m.type !== 'string') return;
-    if (!me) {
-      if (m.type !== 'join') return;
-      if (humans().length >= MAX_HUMANS) { ws.send(JSON.stringify({ type: 'full' })); ws.close(); return; }
-      let name = String(m.name || 'Player').replace(/[^\w \-.]/g, '').trim().slice(0, 14) || 'Player';
-      const taken = new Set(ents.map(e => e.name)); const base = name; let k = 2; while (taken.has(name)) name = base.slice(0, 11) + k++;
-      const t0 = humans().filter(h => h.team === 0).length;
-      me = mkEnt(name, t0 < TEAM_SIZE ? 0 : 1, false); me.ws = ws; ents.push(me);          // players fill Blue first, then Red; the leader can move them in the lobby
-      const welcome = () => send(me, { type: 'welcome', id: me.id, team: me.team, state, tl: rnd2(matchLeft), sc: score, t: rnd2(T), target: TARGET, next: Math.max(0, rnd2(endT)), leader: leader().id, lo: loadout });
-      if (state === 'playing') { balanceBots(); welcome(); respawn(me); bcast(rosterMsg()); }   // join a running match as a teammate
-      else { welcome(); bcast(lobbyMsg()); }
-      console.log(`+ ${name} joined — ${humans().length}/${MAX_HUMANS} online${me.id === leader().id ? ' (leader)' : ''}`);
+    if (m.type === 'hello') {                                 // name entered: show the room list
+      if (conn.name) return;
+      conn.name = String(m.name || 'Player').replace(/[^\w \-.]/g, '').trim().slice(0, 14) || 'Player';
+      ws.send(JSON.stringify(roomsMsg())); return;
+    }
+    if (!conn.name) return;
+    if (!conn.room) {                                         // room-list screen
+      if (m.type === 'list') ws.send(JSON.stringify(roomsMsg()));
+      else if (m.type === 'create_room') {
+        if (rooms.size >= MAX_ROOMS) { ws.send(JSON.stringify({ type: 'err', text: `The server is full (${MAX_ROOMS} lobbies are running)` })); return; }
+        const room = mkRoom(`${conn.name}'s lobby`); rooms.set(room.id, room);
+        inRoom(room, () => { if (!joinRoom(conn, room, true)) rooms.delete(room.id); });
+      } else if (m.type === 'join_room') {
+        const room = rooms.get(m.room); if (!room) { ws.send(JSON.stringify({ type: 'err', text: 'That lobby no longer exists' })); ws.send(JSON.stringify(roomsMsg())); return; }
+        inRoom(room, () => joinRoom(conn, room, false));
+      }
       return;
     }
-    if (m.type === 'st') {
-      if (!me.alive || m.ep !== me.ep) return;
-      const n = [m.x, m.y, m.z, m.yaw, m.pitch, m.vx, m.vz]; if (!n.every(Number.isFinite)) return;
-      me.x = clamp(m.x, -HALF + 0.4, HALF - 0.4); me.z = clamp(m.z, -HALF + 0.4, HALF - 0.4); me.y = clamp(m.y, 0, 12);
-      me.yaw = m.yaw; me.pitch = clamp(m.pitch, -1.5, 1.5); me.vx = m.vx; me.vz = m.vz; me.speed = Math.hypot(m.vx, m.vz);
-      me.crouch = !!m.c; me.h = me.crouch ? 1.2 : 1.8;
-      me.lean = Number.isFinite(m.l) ? clamp(m.l, -1, 1) : 0;
-    } else if (m.type === 'fire') onFire(me, m);
-    else if (m.type === 'set_team') {                       // leader splits the lobby into two teams
-      if (state !== 'lobby' || leader() !== me) return;
-      const p = humans().find(h => h.id === m.id), t = m.team === 1 ? 1 : 0;
-      if (!p || p.team === t || humans().filter(h => h.team === t).length >= TEAM_SIZE) return;
-      p.team = t; bcast(lobbyMsg());
-    }
-    else if (m.type === 'wpn') {                            // pick a weapon from the leader's loadout (also allowed while dead: you respawn with it)
-      if (state === 'playing' && typeof m.w === 'string' && WBY[m.w] && loadout.includes(m.w) && me.weapon !== m.w) { me.weapon = m.w; me.wpnReady = T + 0.4; }
-    }
-    else if (m.type === 'set_weapons') {                    // leader chooses which weapons the match allows (at least one)
-      if (state !== 'lobby' || leader() !== me || !Array.isArray(m.list)) return;
-      const l = WEAPONS.map(w => w.id).filter(id => m.list.includes(id));
-      if (l.length) { loadout = l; bcast(lobbyMsg()); }
-    }
-    else if (m.type === 'nade_start') onNadeStart(me);
-    else if (m.type === 'nade_cancel') onNadeCancel(me);
-    else if (m.type === 'nade') onNade(me, m);
-    else if (m.type === 'start_match') { if (state === 'lobby' && leader() === me) { console.log(`> ${me.name} started the match`); startMatch(); } }
+    if (m.type === 'leave_room') { removeMember(conn); ws.send(JSON.stringify(roomsMsg())); return; }
+    inRoom(conn.room, () => roomMsg(conn, m));
   });
-  ws.on('close', () => {
-    if (!me) return;
-    const i = ents.indexOf(me); if (i >= 0) ents.splice(i, 1);
-    console.log(`- ${me.name} left — ${humans().length}/${MAX_HUMANS} online`);
-    if (!humans().length) { ents.length = 0; score[0] = score[1] = 0; state = 'lobby'; return; }
-    if (state === 'lobby') bcast(lobbyMsg()); else { balanceBots(); bcast(rosterMsg()); bcast(lobbyMsg()); }
-  });
+  ws.on('close', () => { if (conn.room) removeMember(conn); });
   ws.on('error', () => {});
 });
+
+/* messages from a member of the current room (call inside inRoom) */
+function roomMsg(conn, m) {
+  const me = conn.me;
+  if (m.type === 'st') {
+    if (me.away || !me.alive || m.ep !== me.ep) return;
+    const n = [m.x, m.y, m.z, m.yaw, m.pitch, m.vx, m.vz]; if (!n.every(Number.isFinite)) return;
+    me.x = clamp(m.x, -HALF + 0.4, HALF - 0.4); me.z = clamp(m.z, -HALF + 0.4, HALF - 0.4); me.y = clamp(m.y, 0, 12);
+    me.yaw = m.yaw; me.pitch = clamp(m.pitch, -1.5, 1.5); me.vx = m.vx; me.vz = m.vz; me.speed = Math.hypot(m.vx, m.vz);
+    me.crouch = !!m.c; me.h = me.crouch ? 1.2 : 1.8;
+    me.lean = Number.isFinite(m.l) ? clamp(m.l, -1, 1) : 0;
+  } else if (m.type === 'fire') { if (!me.away) onFire(me, m); }
+  else if (m.type === 'set_team') {                         // leader splits the lobby into two teams
+    if (state !== 'lobby' || leader() !== me) return;
+    const p = humans().find(h => h.id === m.id), t = m.team === 1 ? 1 : 0;
+    if (!p || p.team === t || humans().filter(h => h.team === t).length >= TEAM_SIZE) return;
+    p.team = t; bcastRoom(lobbyMsg());
+  }
+  else if (m.type === 'set_leader') {                       // the leader hands the crown to someone else in the room
+    if (leader() !== me) return;
+    const p = humans().find(h => h.id === m.id); if (!p || p === me) return;
+    R.leaderId = p.id; console.log(`> ${me.name} made ${p.name} leader of "${R.name}"`); bcastRoom(lobbyMsg()); broadcastRooms();
+  }
+  else if (m.type === 'wpn') {                              // pick a weapon from the leader's loadout (also allowed while dead: you respawn with it)
+    if (state === 'playing' && typeof m.w === 'string' && WBY[m.w] && loadout.includes(m.w) && me.weapon !== m.w) { me.weapon = m.w; me.wpnReady = T + 0.4; }
+  }
+  else if (m.type === 'set_weapons') {                      // leader chooses which weapons the match allows (at least one)
+    if (state !== 'lobby' || leader() !== me || !Array.isArray(m.list)) return;
+    const l = WEAPONS.map(w => w.id).filter(id => m.list.includes(id));
+    if (l.length) { loadout = l; bcastRoom(lobbyMsg()); }
+  }
+  else if (m.type === 'nade_start') { if (!me.away) onNadeStart(me); }
+  else if (m.type === 'nade_cancel') onNadeCancel(me);
+  else if (m.type === 'nade') { if (!me.away) onNade(me, m); }
+  else if (m.type === 'start_match') { if (state === 'lobby' && leader() === me) { console.log(`> ${me.name} started a match in "${R.name}"`); startMatch(); } }
+  else if (m.type === 'leave_game') {                       // back to the room's lobby while the match goes on (stats are kept)
+    if (me.away || state === 'lobby') return;
+    me.cook = null; me.alive = false; me.away = true; me.hist.length = 0;
+    if (state === 'playing') { balanceBots(); bcast(rosterMsg()); }
+    send(me, lobbyMsg(true)); bcastRoom(lobbyMsg());
+    if (!players().length) toLobby();                        // that was the last player in the match: it ends
+    broadcastRooms();
+  }
+  else if (m.type === 'join_match') {                       // lobby -> straight back into the running match with your old kills/deaths
+    if (!me.away || state !== 'playing') return;
+    me.away = false; sendWelcome(me); balanceBots(); respawn(me); bcast(rosterMsg()); bcastRoom(lobbyMsg()); broadcastRooms();
+  }
+}
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log('\n  MINI TDM server running\n');
   console.log(`  This computer :  http://localhost:${PORT}`);
   for (const list of Object.values(os.networkInterfaces()))
     for (const i of list || []) if (i.family === 'IPv4' && !i.internal) console.log(`  Other devices :  http://${i.address}:${PORT}   (same Wi-Fi / LAN)`);
-  console.log('\n  Lobby for up to 8 players (4 per team). Players fill Blue first, then Red; the first to join is the leader, who can split players into two teams and starts the match.\n  Empty squad slots and the whole enemy team are bots.\n');
+  console.log(`\n  Up to ${MAX_ROOMS} lobbies at once (change with MAX_ROOMS=n), 8 players each (4 per team). Whoever creates a lobby is its leader: they pick the teams and weapons, can hand over the crown, and start the match.\n  Empty squad slots and the whole enemy team are bots.\n`);
 });

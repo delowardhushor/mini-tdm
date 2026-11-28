@@ -525,20 +525,24 @@ function setLoadout(list) {
 setViewWeapon('rifle'); renderWbar();
 
 /* ================= LOBBY ================= */
-const lobby = { players: [], leader: -1 }, lobbyChars = new Map(); let lobbyT = 0;
+const lobby = { players: [], leader: -1, st: 'lobby', tl: 0, t0: 0, rname: '' }, lobbyChars = new Map(); let lobbyT = 0;
 function labelSprite(text, color) { const sp = nameSprite(text, color); sp.scale.set(2.1, 0.52, 1); sp.position.y = 2.2; return sp; }
 function refreshLobby() {
   const n = lobby.players.length, amLeader = lobby.leader === myId, ld = lobby.players.find(p => p.id === lobby.leader);
   const mine = lobby.players.find(p => p.id === myId);
   if (mine && mine.team !== myTeam) { myTeam = P.team = mine.team; sleeveMat.color.copy(lin(myTeam === 0 ? 0x1f4fa0 : 0x9a2e22)); }
   const t0 = lobby.players.filter(p => p.team === 0), t1 = lobby.players.filter(p => p.team === 1);
-  $('lbCount').textContent = `PLAYERS ${n}/8`;
+  const inMatch = lobby.st === 'playing', ending = lobby.st === 'ended', meIn = mine && mine.ig;
+  $('lbCount').textContent = `${lobby.rname} · PLAYERS ${n}/8`;
   const col = (list, team) => `<div class="lbcol t${team}"><h3>${team === 0 ? 'BLUE TEAM' : 'RED TEAM'} · ${list.length}</h3>` + list.map(p =>
     `<span class="pill${p.id === lobby.leader ? ' lead' : ''}${p.id === myId ? ' me' : ''}">${p.id === lobby.leader ? '👑 ' : ''}${esc(p.name)}${p.id === myId ? ' (you)' : ''}` +
-    (amLeader ? `<button class="mv" data-id="${p.id}" data-team="${1 - team}"${(team === 0 ? t1 : t0).length >= 4 ? ' disabled' : ''}>${team === 0 ? '→' : '←'}</button>` : '') + `</span>`).join('') + '</div>';
+    (inMatch || ending ? `<i class="stt ${p.ig ? 'ig' : 'lb'}">${p.ig ? 'IN GAME' : 'LOBBY'}</i>` : '') +
+    (amLeader && !inMatch && !ending ? `<button class="mv" data-id="${p.id}" data-team="${1 - team}"${(team === 0 ? t1 : t0).length >= 4 ? ' disabled' : ''}>${team === 0 ? '→' : '←'}</button>` : '') +
+    (amLeader && p.id !== myId ? `<button class="mk" data-id="${p.id}" title="Make leader">👑</button>` : '') + `</span>`).join('') + '</div>';
   $('lbList').innerHTML = col(t0, 0) + col(t1, 1);
-  $('startBtn').style.display = amLeader ? 'inline-block' : 'none';
-  $('lbWait').textContent = amLeader ? 'Use the arrows to move players between teams (max 4 each). Empty slots are filled with bots.' : `Waiting for ${ld ? ld.name : 'the leader'} to start the match…`;
+  $('startBtn').style.display = amLeader && !inMatch && !ending ? 'inline-block' : 'none';
+  $('joinBtn').style.display = inMatch && !meIn ? 'inline-block' : 'none';
+  lobbyWaitText(amLeader, ld);
   $('lbInvite').textContent = `Friends join at: ${location.host}`;
   $('lbWeapons').innerHTML = `<div class="wl">WEAPONS FOR THIS MATCH${amLeader ? ' — click to turn on / off' : ''}</div>` +
     WEAPONS.map(w => `<button class="wchip ${loadoutIds.includes(w.id) ? 'on' : 'off'}" data-w="${w.id}"${amLeader ? '' : ' disabled'}>${w.name}</button>`).join('');
@@ -556,6 +560,11 @@ function refreshLobby() {
     c.char.root.position.set(x, 0, z); c.char.root.rotation.set(0, Math.PI + (team === 0 ? 0.75 : -0.75), 0);
   });
 }
+function lobbyWaitText(amLeader = lobby.leader === myId, ld = lobby.players.find(p => p.id === lobby.leader)) {
+  $('lbWait').textContent = lobby.st === 'playing' ? `A match is running (${fmtTime(lobby.tl - (nowS() - lobby.t0))} left) — press JOIN MATCH to jump back in`
+    : lobby.st === 'ended' ? 'The match is ending — back to the lobby in a moment…'
+    : amLeader ? 'Use the arrows to move players between teams (max 4 each). 👑 hands the crown over. Empty slots are filled with bots.' : `Waiting for ${ld ? ld.name : 'the leader'} to start the match…`;
+}
 function enterLobby() {
   setState('lobby');
   if (document.exitPointerLock) document.exitPointerLock();
@@ -571,7 +580,7 @@ function enterGameUI() {
   if (!IS_TOUCH) { lockPointer(); setTimeout(() => { if (!locked && state === 'playing') $('pause').classList.add('on'); }, 300); }
 }
 function updateLobby(dt) {
-  lobbyT += dt;
+  lobbyT += dt; if (state === 'lobby' && lobby.st === 'playing' && (lobbyT * 2 | 0) !== ((lobbyT - dt) * 2 | 0)) lobbyWaitText();
   for (const c of lobbyChars.values()) { c.char.update(dt, 0, true); c.char.aim(0); }
   if (camera.fov !== 46) { camera.fov = 46; camera.updateProjectionMatrix(); }
   camera.position.set(Math.sin(lobbyT * 0.25) * 0.9, 1.5, 7.2); camera.lookAt(0, 1.05, 0);
@@ -584,31 +593,67 @@ function net(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
 
 function connect(name) {
   setState('connecting'); setStatus('Connecting…');
-  try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host); }
+  let sock; try { sock = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host); }
   catch (e) { return fail('Could not open connection'); }
   let opened = false;
-  ws.onopen = () => { opened = true; net({ type: 'join', name }); };
+  ws.onopen = () => { opened = true; net({ type: 'hello', name }); };       // the server answers with the list of lobbies
   ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
-  ws.onclose = () => { if (state === 'connecting') fail(opened ? 'Server is full (8/8 players)' : 'Could not reach server'); else if (state !== 'menu') { setState('menu'); document.exitPointerLock && document.exitPointerLock(); $('pause').classList.remove('on'); $('end').classList.remove('on'); $('disc').classList.add('on'); } };
+  ws.onclose = () => {
+    if (sock !== ws) return;                                                // we closed it ourselves (BACK to the menu)
+    if (state === 'connecting') fail(opened ? 'Connection closed' : 'Could not reach server');
+    else if (state !== 'menu') { setState('menu'); document.exitPointerLock && document.exitPointerLock(); for (const id of ['pause', 'end', 'rooms']) $(id).classList.remove('on'); $('disc').classList.add('on'); }
+  };
   ws.onerror = () => {};
 }
 function setStatus(t) { $('status').textContent = t || ''; }
-function fail(t) { setState('menu'); ws = null; setStatus(t); $('menu').classList.add('on'); $('playBtn').disabled = false; document.exitPointerLock && document.exitPointerLock(); }
+function fail(t) { setState('menu'); ws = null; setStatus(t); startPoll(); $('menu').classList.add('on'); $('playBtn').disabled = false; document.exitPointerLock && document.exitPointerLock(); }
+
+/* ---- room list ("live lobbies"): shown after the name screen ---- */
+function enterRooms() {
+  setState('rooms');
+  if (document.exitPointerLock) document.exitPointerLock();
+  for (const id of ['pause', 'end', 'menu']) $(id).classList.remove('on');
+  el.board.style.display = 'none'; el.resp.style.display = 'none';
+  for (const r of remotes.values()) scene.remove(r.mesh);
+  remotes.clear(); info.clear(); clearNades();
+  for (const c of lobbyChars.values()) stage.remove(c.char.root);
+  lobbyChars.clear();
+  cooking = false; P.alive = false; mouseDown = false; ads = false; vm.visible = false; tpView = false; if (selfChar) selfChar.root.visible = false;
+  world.visible = false; stage.visible = true;
+  $('rooms').classList.add('on'); $('roomsErr').textContent = ''; $('createBtn').disabled = false;
+}
+function renderRooms(m) {
+  const list = m.list.slice().sort((a, b) => a.id - b.id);
+  $('roomList').innerHTML = list.length ? list.map(r => {
+    const live = r.st === 'playing', ended = r.st === 'ended', full = r.n >= r.max;
+    const status = live ? `<span class="rs live">IN MATCH · ${fmtTime(r.tl)} left</span>` : ended ? '<span class="rs">MATCH ENDING</span>' : '<span class="rs lob">LOBBY</span>';
+    return `<div class="rrow"><div class="rmain"><div class="rname">${esc(r.name)}</div><div class="rsub">${status}<span>${r.n}/${r.max} players</span>${r.leader ? `<span>👑 ${esc(r.leader)}</span>` : ''}</div></div>` +
+      `<button class="rjoin" data-room="${r.id}"${full ? ' disabled' : ''}>${full ? 'FULL' : live ? 'JOIN MATCH' : 'JOIN'}</button></div>`;
+  }).join('') : '<div class="rempty">No lobbies are running yet — create the first one!</div>';
+  $('roomsSub').textContent = `${list.length} / ${m.cap} LOBBIES RUNNING`;
+  $('createBtn').style.display = list.length >= m.cap ? 'none' : '';
+}
+function backToMenu() {
+  const old = ws; ws = null; if (old) try { old.close(); } catch (e) {}
+  setState('menu'); $('rooms').classList.remove('on'); $('menu').classList.add('on'); $('playBtn').disabled = false; setStatus(''); stage.visible = false; startPoll();
+}
 
 function onMsg(m) {
   switch (m.type) {
+    case 'rooms': if (state !== 'rooms') enterRooms(); renderRooms(m); break;      // a 'rooms' message means "you are not in a lobby"
+    case 'err': if (state === 'rooms') { $('roomsErr').textContent = m.text; $('createBtn').disabled = false; } else showMsg(m.text, '#ffcf5a', 2500); break;
     case 'welcome':
       myId = m.id; myTeam = P.team = m.team; targetScore = m.target || 30; score[0] = m.sc[0]; score[1] = m.sc[1]; matchLeft = m.tl;
       sleeveMat.color.copy(lin(myTeam === 0 ? 0x1f4fa0 : 0x9a2e22));
       clockOff = m.t - nowS(); clockInit = true;
-      lobby.leader = m.leader; setLoadout(m.lo); $('menu').classList.remove('on'); setStatus('');
+      lobby.leader = m.leader; lobby.room = m.room; setLoadout(m.lo); $('menu').classList.remove('on'); $('rooms').classList.remove('on'); setStatus('');
       if (m.state === 'playing') { setState('playing'); enterGameUI(); showMsg('YOU JOINED THE SQUAD — GOOD LUCK', '#6aa8ff', 3000); }
       else enterLobby();
       break;
     case 'lobby':
-      lobby.players = m.players; lobby.leader = m.leader; if (m.weapons) setLoadout(m.weapons);
+      lobby.players = m.players; lobby.leader = m.leader; lobby.st = m.st; lobby.tl = m.tl; lobby.t0 = nowS(); lobby.rname = m.rname; if (m.weapons) setLoadout(m.weapons);
       { const mine = m.players.find(p => p.id === myId); if (mine && mine.team !== myTeam) { myTeam = P.team = mine.team; sleeveMat.color.copy(lin(myTeam === 0 ? 0x1f4fa0 : 0x9a2e22)); } }
-      if (m.back && state !== 'lobby' && state !== 'connecting') enterLobby(); else if (state === 'lobby') refreshLobby();
+      if (m.back && state !== 'lobby' && state !== 'connecting' && state !== 'rooms') enterLobby(); else if (state === 'lobby') refreshLobby();
       break;
     case 'roster': onRoster(m.list); break;
     case 's': onSnap(m); break;
@@ -1004,15 +1049,25 @@ $('lbWeapons').addEventListener('click', e => {
 $('wbar').addEventListener('mousedown', e => { const b = e.target.closest('.wi'); if (b) { selectWeapon(b.dataset.w); e.preventDefault(); } });
 $('wbar').addEventListener('touchstart', e => { const b = e.target.closest('.wi'); if (b) selectWeapon(b.dataset.w); e.preventDefault(); e.stopPropagation(); }, { passive: false });
 $('startBtn').onclick = () => { lockPointer(); net({ type: 'start_match' }); };
+$('joinBtn').onclick = () => { lockPointer(); net({ type: 'join_match' }); };                  // from the lobby back into the running match
+$('leaveLobbyBtn').onclick = () => net({ type: 'leave_room' });                                 // out of the lobby -> room list
+$('lbList').addEventListener('click', e => { const b = e.target.closest('.mk'); if (b) net({ type: 'set_leader', id: +b.dataset.id }); });
+$('roomList').addEventListener('click', e => { const b = e.target.closest('.rjoin'); if (b && !b.disabled) { $('roomsErr').textContent = ''; net({ type: 'join_room', room: +b.dataset.room }); } });
+$('createBtn').onclick = () => { $('createBtn').disabled = true; net({ type: 'create_room' }); };
+$('roomsBack').onclick = backToMenu;
+$('leaveGameBtn').onclick = () => { $('pause').classList.remove('on'); net({ type: 'leave_game' }); };   // leave the running match, stay in the lobby
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') play(); });
 $('resumeBtn').onclick = () => { initAudio(); $('pause').classList.remove('on'); lockPointer(); };
 $('pause').addEventListener('click', e => { if (e.target === $('pause')) { $('pause').classList.remove('on'); lockPointer(); } });
 // show who is online on the menu
-(function poll() {
+let pollT = 0;
+function startPoll() { clearTimeout(pollT); poll(); }
+function poll() {
   if (state !== 'menu') return;
-  fetch('/status', { cache: 'no-store' }).then(r => r.json()).then(s => { if (state === 'menu') $('online').textContent = `${s.humans}/${s.max} players online` + (s.humans ? ' — ' + s.names.join(', ') : ''); }).catch(() => {});
-  setTimeout(poll, 3000);
-})();
+  fetch('/status', { cache: 'no-store' }).then(r => r.json()).then(s => { if (state === 'menu') $('online').textContent = `${s.humans} player${s.humans === 1 ? '' : 's'} in ${s.rooms} lobb${s.rooms === 1 ? 'y' : 'ies'}` + (s.humans ? ' — ' + s.names.join(', ') : ''); }).catch(() => {});
+  pollT = setTimeout(poll, 3000);
+}
+startPoll();
 
 /* ================= TOUCH CONTROLS ================= */
 const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, leanR: false };
@@ -1032,7 +1087,8 @@ const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, le
     else if (on && a === 'ads') { ads = !ads && gun.reloading <= 0 && !cur.melee; b.classList.toggle('on', ads); }
     else if (on && a === 'crouch') { touch.crouch = !touch.crouch; b.classList.toggle('on', touch.crouch); }
     else if (on && a === 'reload') startReload();
-    else if (a === 'nade') { if (on) startCook(); else cancelCook(true); }          // hold the button like the G key
+    else if (a === 'nade') { if (on) startCook(); else cancelCook(true); }
+    else if (on && a === 'leave') { if (confirm('Leave the match and go back to the lobby?')) net({ type: 'leave_game' }); }          // hold the button like the G key
     else if (on && a === 'view') { toggleView(); b.classList.toggle('on', tp); }
     if (a === 'fire' || a === 'jump' || a === 'leanL' || a === 'leanR' || a === 'nade') b.classList.toggle('down', on);
   };
@@ -1074,7 +1130,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = clamp((now - last) / 1000, 0, 0.05); last = now;
   V.update(now / 1000, camera);
-  if (state === 'lobby') { updateLobby(dt); renderer.render(scene, camera); return; }
+  if (state === 'lobby' || state === 'rooms') { updateLobby(dt); renderer.render(scene, camera); return; }
   const inGame = state === 'playing' || state === 'ended';
   if (inGame) {
     matchLeft -= dt;

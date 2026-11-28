@@ -100,6 +100,16 @@ button:disabled{opacity:.5;cursor:default}
 #cook small{display:block;font-size:10px;letter-spacing:1px;opacity:.8;white-space:nowrap}
 #cook.urgent .n{color:#ff4a30;animation:cookp .25s infinite alternate}#cook.urgent .bar i{background:#ff4a30}
 @keyframes cookp{to{transform:scale(1.18)}}
+/* ---- room list ---- */
+#roomList{width:min(660px,94vw);max-height:48vh;overflow:auto;margin:6px 0 10px;text-align:left}
+.rrow{display:flex;align-items:center;gap:14px;background:rgba(10,14,20,.78);border-left:4px solid #ff9d2e;padding:10px 14px;margin:6px 0}
+.rmain{flex:1;min-width:0}.rname{font-size:18px;font-weight:800;letter-spacing:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rsub{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;opacity:.9;margin-top:3px;letter-spacing:1px}
+.rs{font-weight:800;padding:0 7px;background:rgba(255,255,255,.18)}.rs.live{background:#d94a3a}.rs.lob{background:#3a8a4a}
+button.rjoin{margin:0;padding:9px 22px;font-size:14px;letter-spacing:2px}
+.rempty{opacity:.7;padding:26px;text-align:center;background:rgba(10,14,20,.6);letter-spacing:1px}
+#roomsErr{color:#ff7a66;min-height:20px;font-size:14px;letter-spacing:1px}
+button.ghost{background:transparent;color:#fff;border:2px solid rgba(255,255,255,.4);padding:10px 36px;font-size:15px;margin-top:8px}button.ghost:hover{background:rgba(255,255,255,.15)}
 #respawn{bottom:26%;left:50%;transform:translateX(-50%);font-size:26px;font-weight:700;text-align:center;display:none}
 #respawn small{display:block;font-size:14px;opacity:.7;margin-top:4px;font-weight:400}
 #stats{margin:12px 0;font-size:16px;opacity:.9;line-height:1.7}
@@ -125,7 +135,13 @@ body[data-state=lobby] #lobby{display:block}
 .pill.lead{color:#ffd24a}.pill.me{background:rgba(255,255,255,.18)}
 .mv{pointer-events:auto;margin:0 0 0 10px;padding:0 8px;letter-spacing:0;font-size:15px;font-weight:900;cursor:pointer;background:rgba(255,255,255,.2);border:0;color:#fff;border-radius:3px}.mv:disabled{opacity:.3;cursor:default}
 .lbcol.t1 .mv{margin:0 10px 0 0}
-#startBtn{pointer-events:auto;display:none;margin-top:4px}
+#startBtn,#joinBtn{pointer-events:auto;display:none;margin-top:4px}
+#leaveLobbyBtn{pointer-events:auto;position:fixed;left:16px;bottom:16px;margin:0;padding:8px 18px;font-size:13px;letter-spacing:2px;background:rgba(10,14,20,.75);color:#fff;border:2px solid rgba(255,255,255,.35)}
+#leaveLobbyBtn:hover{background:rgba(120,30,30,.85)}
+.pill .stt{font-style:normal;font-size:10px;letter-spacing:1px;margin-left:8px;padding:1px 6px;border-radius:2px}
+.pill .stt.ig{background:#d94a3a;color:#fff}.pill .stt.lb{background:rgba(255,255,255,.22)}
+.mk{pointer-events:auto;margin:0 0 0 6px;padding:0 6px;letter-spacing:0;font-size:12px;cursor:pointer;background:rgba(255,210,74,.25);border:0;border-radius:3px}.mk:hover{background:rgba(255,210,74,.6)}
+.lbcol.t1 .mk{margin:0 6px 0 0}
 #lbWeapons{display:flex;flex-wrap:wrap;justify-content:center;gap:5px;max-width:calc(100vw - 380px);margin:10px auto 0}
 #lbWeapons .wl{width:100%;font-size:12px;letter-spacing:2px;opacity:.8}
 .wchip{pointer-events:auto;margin:0;padding:7px 13px;font-size:12px;letter-spacing:1px;background:rgba(10,14,20,.7);color:#fff;border:2px solid rgba(255,255,255,.3)}
@@ -149,6 +165,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 #tbLeanL{left:38px;bottom:206px;width:50px;height:50px;font-size:9px}#tbLeanR{left:98px;bottom:206px;width:50px;height:50px;font-size:9px}
 #tbCrouch{right:200px;bottom:30px;width:52px;height:52px;font-size:9px}
 #tbView{right:206px;bottom:152px;width:44px;height:44px;font-size:9px}
+#tbLeave{left:10px;top:122px;width:34px;height:34px;font-size:14px}
 #rotate{position:fixed;inset:0;background:#05080e;z-index:50;display:none;align-items:center;justify-content:center;text-align:center;font-size:20px;letter-spacing:2px;line-height:2}
 #rotate div{font-size:18px}
 @media (orientation:portrait) and (pointer:coarse){#rotate{display:flex}}
@@ -191,10 +208,11 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 
 
 <div id="lobby">
+  <button id="leaveLobbyBtn">← LEAVE LOBBY</button>
   <div class="lb-top"><h2>LOBBY</h2><div id="lbCount">PLAYERS 1/8</div><div id="lbWeapons"></div></div>
   <div class="lb-bottom">
     <div id="lbList"></div>
-    <button id="startBtn">START MATCH</button>
+    <button id="startBtn">START MATCH</button><button id="joinBtn">JOIN MATCH</button>
     <div id="lbWait"></div>
     <div id="lbInvite"></div>
   </div>
@@ -212,6 +230,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
   <button class="tb" id="tbReload" data-act="reload">RELOAD</button>
   <button class="tb" id="tbNade" data-act="nade">💣</button>
   <button class="tb" id="tbView" data-act="view">VIEW</button>
+  <button class="tb" id="tbLeave" data-act="leave">✕</button>
 </div>
 <div id="rotate"><div>↻<br>Rotate your phone to landscape</div></div>
 
@@ -231,7 +250,9 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
   <div id="status"></div><div id="online"></div>
 </div>
 
-<div id="pause" class="screen"><h2>PAUSED</h2><p class="sub">CLICK TO CONTINUE</p><button id="resumeBtn">CONTINUE</button></div>
+<div id="pause" class="screen"><h2>PAUSED</h2><p class="sub">CLICK TO CONTINUE</p><button id="resumeBtn">CONTINUE</button><button id="leaveGameBtn" class="ghost">LEAVE MATCH</button></div>
+
+<div id="rooms" class="screen"><h2>LIVE LOBBIES</h2><p class="sub" id="roomsSub">JOIN A LOBBY OR CREATE YOUR OWN</p><div id="roomList"></div><div id="roomsErr"></div><button id="createBtn">CREATE LOBBY</button><button id="roomsBack" class="ghost">← BACK</button></div>
 
 <div id="disc" class="screen"><h2>DISCONNECTED</h2><p class="sub">THE SERVER CLOSED THE CONNECTION</p><button onclick="location.reload()">RECONNECT</button></div>
 

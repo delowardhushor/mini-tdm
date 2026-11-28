@@ -8,11 +8,14 @@ The console prints the addresses. The host opens `http://localhost:PORT`; friend
 Wi-Fi / LAN open `http://<host-computer-ip>:PORT` (PC browser or phone).
 
 ## How it plays
-* **Lobby:** up to **8 players** (4 per team). New players fill Blue first, then Red (whichever side has a free slot). The first player in is the
-  **leader** (crown): they can move any player between Blue and Red with the ← / → buttons (so friends can play
-  against each other) and press START MATCH. If the leader leaves, the next player becomes leader.
+* **Lobbies:** after you enter your name you see the list of **live lobbies** (and whether a match is running in them, with the time left). Join one that has a free slot,
+  or **create your own** — whoever creates a lobby is its **leader** (👑). Up to 8 players per lobby (4 per team), several lobbies run side by side (`MAX_ROOMS=6` by default, set the env var to change it).
+  The leader moves players between Blue and Red with ← / →, chooses the weapons, presses START MATCH and can **hand the crown to someone else** (the 👑 button next to a player).
+  If the leader leaves, the longest-staying player takes over. New players fill Blue first, then Red.
+* **Leaving:** you can leave a running match at any time (Esc → LEAVE MATCH, or ✕ on phones) and sit in the lobby, where you see who is still **IN GAME**. **JOIN MATCH** puts you back with your old kills/deaths.
+  **LEAVE LOBBY** takes you back to the list. If you reload or your connection drops you come back as a **new player** (stats are not restored). When the last player leaves a match it ends; the lobby stays until everyone has left.
 * **Match:** each team is topped up to 4 with bots (so with no human on Red, it's you vs 4 bots). First to 30 kills or the higher
-  score after 5:00 wins, then everyone returns to the lobby. Joining a running match drops you
+  score after 5:00 wins, then everyone returns to the lobby. Joining a lobby whose match is running drops you
   straight in as a teammate.
 * **Grenades (PUBG style):** every life starts with 2. **Hold G**: the grenade replaces your weapon, a **5 s** timer appears next to the crosshair and a dotted arc shows where it will blow up.
   **Release G** = put it back and your weapon returns. **Left click** (while holding G) throws it; it explodes when the fuse that is left runs out (throw with 1 s left and it blows 1 s later, mid-air if it is still flying).
