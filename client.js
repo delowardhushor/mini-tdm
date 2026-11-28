@@ -172,43 +172,53 @@ function kit(shadow) {
   const g = new THREE.Group();
   const box = (w, h, d, m, x, y, z, rx = 0) => { const me = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); me.position.set(x, y, z); me.rotation.x = rx; me.castShadow = shadow; g.add(me); return me; };
   const cyl = (r, len, m, x, y, z, sx = 1, seg = 12, sh = 1) => { const me = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), m); me.rotation.x = Math.PI / 2; me.scale.x = sx; me.scale.z = sh; me.position.set(x, y, z); me.castShadow = shadow; g.add(me); return me; };
-  return { g, box, cyl };
+  const dsteel = rm(0x5d626a, 0.4, 0.42), dblack = rm(0x26282c, 0.15, 0.6);
+  // red-dot sight on a rail sitting on `top` (the receiver's top surface) at z; returns the lens centre for aiming down sights
+  const redDot = (top, z) => {
+    box(0.024, 0.008, 0.16, dsteel, 0, top + 0.004, z); box(0.034, 0.016, 0.07, dblack, 0, top + 0.016, z);
+    box(0.005, 0.04, 0.05, dblack, 0.027, top + 0.044, z); box(0.005, 0.04, 0.05, dblack, -0.027, top + 0.044, z);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.036, 0.002), new THREE.MeshBasicMaterial({ color: 0x6fa8ff, transparent: true, opacity: 0.14, depthWrite: false, fog: false }));
+    glass.position.set(0, top + 0.044, z + 0.022); glass.rotation.x = -0.12; g.add(glass);
+    return { y: top + 0.044, z };
+  };
+  return { g, box, cyl, redDot };
 }
 function buildAK(shadow) {
-  const { g, box, cyl } = kit(shadow);
+  const { g, box, cyl, redDot } = kit(shadow);
   const steel = rm(0x3d4045, 0.5, 0.45), dark = rm(0x24262a, 0.2, 0.6), wood = rm(0x7a4e2a, 0.05, 0.75), woodD = rm(0x5e3a1f, 0.05, 0.8);
   box(0.048, 0.07, 0.32, steel, 0, 0, 0.02); box(0.044, 0.012, 0.3, dark, 0, 0.04, 0.03);       // receiver + dust cover
   cyl(0.011, 0.42, steel, 0, 0.014, 0.45, 1, 10); cyl(0.0085, 0.3, steel, 0, 0.05, 0.36, 1, 8);  // barrel + gas tube
   box(0.03, 0.04, 0.05, steel, 0, 0.03, 0.58); box(0.006, 0.035, 0.008, dark, 0, 0.065, 0.6);    // front sight base + post
-  box(0.036, 0.016, 0.03, dark, 0, 0.045, 0.13);                                                  // rear sight
+  const sightAK = redDot(0.046, 0.05);                                                            // red-dot sight on the dust cover
   cyl(0.016, 0.07, dark, 0, 0.014, 0.67, 1, 10);                                                  // muzzle device
   cyl(0.028, 0.22, wood, 0, -0.004, 0.32, 0.8, 12); box(0.045, 0.026, 0.2, woodD, 0, 0.034, 0.32);   // wooden handguard
   box(0.032, 0.1, 0.04, woodD, 0, -0.08, -0.06, 0.3); box(0.008, 0.006, 0.075, steel, 0, -0.052, 0.01);   // grip + trigger guard
   for (let i = 0; i < 5; i++) box(0.034, 0.05, 0.07, dark, 0, -0.06 - i * 0.045, 0.1 + i * i * 0.012, -i * 0.14);   // banana magazine
   g.userData.stock = [box(0.038, 0.085, 0.2, wood, 0, -0.01, -0.22, 0.06), box(0.04, 0.1, 0.02, dark, 0, -0.03, -0.33, 0.06)];
-  Object.assign(g.userData, { sight: { y: 0.058, z: 0.13 }, grip: { r: V3(0, -0.08, -0.06), l: V3(0, -0.04, 0.32) }, hold: [0, 0, -0.3], muzzle: 0.72, vmPos: [0, 0, 0], vmRot: [0, 0, 0] });
+  Object.assign(g.userData, { sight: sightAK, grip: { r: V3(0, -0.08, -0.06), l: V3(0, -0.04, 0.32) }, hold: [0, 0, -0.3], muzzle: 0.72, vmPos: [0, 0, 0], vmRot: [0, 0, 0] });
   return g;
 }
 function buildUzi(shadow) {
-  const { g, box, cyl } = kit(shadow);
+  const { g, box, cyl, redDot } = kit(shadow);
   const steel = rm(0x4a4e55, 0.45, 0.5), dark = rm(0x26282c, 0.2, 0.6), poly = rm(0x34373b, 0.05, 0.7);
   box(0.06, 0.085, 0.3, steel, 0, 0, 0.04); box(0.05, 0.02, 0.3, dark, 0, 0.052, 0.04);          // body + top cover
-  cyl(0.011, 0.12, steel, 0, 0.01, 0.25, 1, 10); box(0.03, 0.04, 0.03, dark, 0, 0.065, 0.19); box(0.03, 0.022, 0.04, dark, 0, 0.065, -0.06);   // barrel + sights
+  cyl(0.011, 0.12, steel, 0, 0.01, 0.25, 1, 10); box(0.03, 0.04, 0.03, dark, 0, 0.065, 0.19);   // barrel + front sight base
+  const sightUzi = redDot(0.062, 0.02);          // red-dot sight on the top cover
   box(0.034, 0.14, 0.05, poly, 0, -0.11, -0.03, 0.08); box(0.034, 0.13, 0.045, dark, 0, -0.2, -0.04, 0.08);   // grip + long straight magazine
   box(0.008, 0.006, 0.07, steel, 0, -0.052, 0.07);                                                  // trigger guard
   g.userData.stock = [box(0.012, 0.012, 0.2, steel, 0, 0.0, -0.22), box(0.03, 0.07, 0.012, steel, 0, -0.02, -0.33)];   // folded-out wire stock
-  Object.assign(g.userData, { sight: { y: 0.065, z: 0.0 }, grip: { r: V3(0, -0.11, -0.03), l: V3(0, -0.05, 0.17) }, hold: [0, -0.02, -0.24], muzzle: 0.38, vmPos: [0, 0.01, 0.05], vmRot: [0, 0, 0] });
+  Object.assign(g.userData, { sight: sightUzi, grip: { r: V3(0, -0.11, -0.03), l: V3(0, -0.05, 0.17) }, hold: [0, -0.02, -0.24], muzzle: 0.38, vmPos: [0, 0.01, 0.05], vmRot: [0, 0, 0] });
   return g;
 }
 function buildShotgun(shadow) {
-  const { g, box, cyl } = kit(shadow);
+  const { g, box, cyl, redDot } = kit(shadow);
   const steel = rm(0x45494f, 0.5, 0.45), steel2 = rm(0x5d626a, 0.45, 0.4), dark = rm(0x26282c, 0.15, 0.6), wood = rm(0x7a4e2a, 0.05, 0.75), woodD = rm(0x5e3a1f, 0.05, 0.8);
-  box(0.052, 0.08, 0.3, steel, 0, 0, 0.05); box(0.02, 0.008, 0.05, steel2, 0, 0.044, 0.02);       // receiver + rear notch
+  box(0.052, 0.08, 0.3, steel, 0, 0, 0.05); const sightSG = redDot(0.044, 0.03);                  // receiver + red-dot sight
   cyl(0.019, 0.74, steel2, 0, 0.022, 0.51, 1, 12); cyl(0.016, 0.5, steel, 0, -0.022, 0.4, 1, 12);   // barrel + magazine tube
   box(0.062, 0.052, 0.22, woodD, 0, -0.03, 0.4); box(0.006, 0.014, 0.006, steel2, 0, 0.047, 0.86);   // pump forend + bead sight
   box(0.03, 0.1, 0.04, wood, 0, -0.08, -0.07, 0.3); box(0.008, 0.006, 0.075, steel, 0, -0.052, 0.01);
   g.userData.stock = [box(0.04, 0.09, 0.22, wood, 0, -0.02, -0.22, 0.07), box(0.044, 0.11, 0.025, dark, 0, -0.035, -0.34, 0.07)];
-  Object.assign(g.userData, { sight: { y: 0.05, z: 0.06 }, grip: { r: V3(0, -0.08, -0.07), l: V3(0, -0.05, 0.4) }, hold: [0, 0, -0.3], muzzle: 0.9, vmPos: [0, 0, 0], vmRot: [0, 0, 0] });
+  Object.assign(g.userData, { sight: sightSG, grip: { r: V3(0, -0.08, -0.07), l: V3(0, -0.05, 0.4) }, hold: [0, 0, -0.3], muzzle: 0.9, vmPos: [0, 0, 0], vmRot: [0, 0, 0] });
   return g;
 }
 function buildSniper(shadow) {

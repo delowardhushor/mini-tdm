@@ -20,7 +20,7 @@ Wi-Fi / LAN open `http://<host-computer-ip>:PORT` (PC browser or phone).
 * **Weapons:** Assault Rifle, AK-47, UZI, Shotgun (8 pellets, falls off with distance), Sniper (scope, one-shot body kill), Knife and Frying Pan (melee).
   In the lobby the **leader turns weapons on/off** (at least one) for the match. In game pick from the bar at the top with **1-7**, the mouse wheel or a tap
   (also while dead). You respawn with the weapon you died with; a new match starts with the first enabled weapon.
-* **Aim:** right click / AIM zooms in through the rifle's **red-dot sight** (red dot replaces the crosshair).
+* **Aim:** right click / AIM zooms in through the gun's **red-dot sight** (red dot replaces the crosshair). Rifle, AK-47, UZI and shotgun have one; the sniper has a scope; knife and pan cannot aim.
 * **Peek / lean:** hold **Q** (left) or **E** (right) to lean around corners; phones have ◀ PEEK / PEEK ▶ buttons. Your shots and hitbox lean with you, and you can't lean into a wall.
 * **PC:** WASD, mouse, left click fire, right click aim, Shift sprint, C crouch, Space jump, R reload, Q/E lean, G grenade, **V third-person view** (aiming switches back to first person), Tab scoreboard.
 * **Phone (landscape):** left thumb = move (push fully forward to sprint), right side = look,
