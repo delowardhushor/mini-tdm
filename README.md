@@ -37,4 +37,5 @@ same network (guest Wi-Fi often isolates devices).
 * `shared.js` – map, collision, raycasts, pathfinding (used by both server and browser)
 * `client.js`, `index.html` – the game in the browser (3D lobby, HUD, touch controls)
 * `visuals.js` – procedural art: sky shader, terrain + hills, textures with bump maps, grass, trees, props, window details
+* `fx.js` – combat effects: GPU particles (dust/smoke/sparks/fire/blood), bullet-hole + scorch decals, shell casings, star muzzle flashes, grenade explosion
 * `vendor/` – three.js r128, GLTFLoader, SkeletonUtils and `Soldier.glb` (Mixamo "Vanguard" soldier from the three.js examples)

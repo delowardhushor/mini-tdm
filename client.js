@@ -23,6 +23,7 @@ const V = Visuals.init({ touch: IS_TOUCH }), lin = V.lin;
 V.makeSky(scene);
 scene.fog = new THREE.Fog(new THREE.Color(0.74, 0.82, 0.87).convertSRGBToLinear(), 60, 340);
 const camera = new THREE.PerspectiveCamera(78, 1, 0.05, 900); camera.rotation.order = 'YXZ'; scene.add(camera);
+FX.init({ scene, camera, renderer, touch: IS_TOUCH });
 scene.add(new THREE.HemisphereLight(lin(0xb9d2f0), lin(0x56603f), 0.9));
 const sun = new THREE.DirectionalLight(lin(0xfff0d6), 1.9);
 sun.position.copy(V.SUN).multiplyScalar(1.4); sun.castShadow = true; sun.shadow.mapSize.set(IS_TOUCH ? 1024 : 2048, IS_TOUCH ? 1024 : 2048);
@@ -103,6 +104,7 @@ function sfxThrow() { if (!AC) return; const t = AC.currentTime, o = sOut(0.4, 0
 function sfxPin() { if (!AC) return; const t = AC.currentTime, o = sOut(0.5, 0); sNoise(o, t, 0.03, 3500, 2500, 'bandpass', 1.2); sNoise(o, t + 0.09, 0.05, 2500, 1500, 'bandpass', 1); }
 function sfxTick(urgent) { if (!AC) return; const t = AC.currentTime, o = sOut(0.3, 0); sTone(o, t, 0.05, urgent ? 1900 : 1400, urgent ? 1700 : 1200, 'square', 0.4); }
 function sfxBoom(vol, pan) { if (!AC || vol < 0.02) return; const t = AC.currentTime, o = sOut(vol, pan); sNoise(o, t, 0.9, 3500, 120, 'lowpass', 1.6); sTone(o, t, 0.6, 110, 28, 'sine', 1.8); sNoise(o, t, 0.12, 6000, 1500, 'highpass', 0.5); }
+function sfxTink(vol) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, 0); sTone(o, t, 0.05, rand(4200, 5200), rand(2800, 3400), 'triangle', 0.6); }
 function sfxStep(vol) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, 0); sNoise(o, t, 0.07, 700, 200, 'lowpass', 1); }
 
 /* ================= STATE ================= */
@@ -257,7 +259,7 @@ const WEAPON_BUILD = { rifle: buildRifle, ak47: buildAK, uzi: buildUzi, shotgun:
 function makeWeapon(id, shadow = true) {
   const g = WEAPON_BUILD[id](shadow), u = g.userData;
   if (id === 'rifle') Object.assign(u, { grip: { r: V3(0, -0.08, -0.06), l: V3(0, -0.045, 0.27) }, hold: [0, 0, -0.28], muzzle: 0.68, vmPos: [0, 0, 0], vmRot: [0, 0, 0] });
-  const flash = new THREE.Mesh(new THREE.SphereGeometry(id === 'shotgun' || id === 'sniper' ? 0.09 : 0.07, 6, 6), new THREE.MeshBasicMaterial({ color: 0xffd25a, fog: false }));
+  const flash = FX.makeFlash(id === 'shotgun' || id === 'sniper' ? 0.06 : 0.045);
   flash.position.set(0, 0.004, u.muzzle); flash.visible = false; g.add(flash); u.flash = flash;
   const gren = new THREE.Group();                      // shown instead of the weapon while the grenade is held (third person)
   gren.add(new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), rm(0x3b4a2c, 0.2, 0.7)));
@@ -356,7 +358,7 @@ function makeBlocky(team) {
   for (const s of [-1, 1]) { const lg = new THREE.Group(); lg.position.set(s * 0.13, 0.72, 0); add(0.2, 0.72, 0.22, dark, 0, -0.36, 0, lg); g.add(lg); legs.push(lg); }
   add(0.14, 0.6, 0.14, col, -0.34, 1.1, -0.2); add(0.14, 0.6, 0.14, col, 0.34, 1.1, -0.2);
   add(0.08, 0.13, 0.72, gunC, 0.05, 1.18, -0.55);
-  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 6), new THREE.MeshBasicMaterial({ color: 0xffd25a, fog: false })); flash.position.set(0.05, 1.2, -0.98); flash.visible = false; g.add(flash);
+  const flash = FX.makeFlash(0.06); flash.rotation.y = Math.PI; flash.position.set(0.05, 1.2, -0.98); g.add(flash);
   let ph = 0;
   const ch = { root, flash, aim() {}, setWeapon() {}, setHeld() {}, update(dt, speed, alive) { if (!alive) return; ph += speed * dt * 2.4; const sw = Math.sin(ph) * 0.75 * Math.min(1, speed / 3); legs[0].rotation.x = sw; legs[1].rotation.x = -sw; }, setCrouch(c) { g.scale.y = c ? 0.7 : 1; } };
   root.userData.char = ch; return ch;
@@ -374,11 +376,11 @@ function makeChar(team, name, showName, ally = true, marker = true) {
 
 /* ================= FX ================= */
 const tracers = [];
-const trMat = new THREE.MeshBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.85, fog: false }), trGeo = new THREE.BoxGeometry(1, 1, 1);
+const trCore = new THREE.MeshBasicMaterial({ color: 0xfff6d0, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), trGlow = new THREE.MeshBasicMaterial({ color: 0xff9a30, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), trGeo = new THREE.BoxGeometry(1, 1, 1);
 const _a = new THREE.Vector3(), _b = new THREE.Vector3();
 function tracer(ax, ay, az, bx, by, bz) {
   const len = Math.hypot(bx - ax, by - ay, bz - az); if (len < 1) return;
-  const m = new THREE.Mesh(trGeo, trMat); scene.add(m);
+  const m = new THREE.Group(), gl = new THREE.Mesh(trGeo, trGlow); gl.scale.set(4.5, 4.5, 1); m.add(new THREE.Mesh(trGeo, trCore), gl); scene.add(m);
   tracers.push({ m, ax, ay, az, dx: (bx - ax) / len, dy: (by - ay) / len, dz: (bz - az) / len, len, pos: 0 });
 }
 function updateTracers(dt) {
@@ -482,9 +484,8 @@ let flashMesh, flashLight, sleeveMat, vmGun = null; const VH = {};
   VH.rh = add(0.048, 0.06, 0.07, glove, 0.38); VH.trig = add(0.026, 0.026, 0.05, glove); VH.lh = add(0.07, 0.05, 0.11, glove); VH.lt = add(0.034, 0.03, 0.07, glove);   // hands + fingers (placed per weapon)
   VH.rf = add(0.056, 0.056, 0.16, sleeveMat, -0.35); VH.lf = add(0.058, 0.058, 0.16, sleeveMat, 0.2);                                                             // forearms
   muzzle.position.set(0, 0.004, -0.66); vm.add(muzzle);
-  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(.3, '#ffd060'); gr.addColorStop(1, 'rgba(255,120,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-  flashMat.map = new THREE.CanvasTexture(c);
-  flashMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.28), flashMat); flashMesh.position.set(0, 0.004, -0.7); vm.add(flashMesh);
+  flashMat.map = FX.starTex();
+  flashMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.36), flashMat); flashMesh.position.set(0, 0.004, -0.7); vm.add(flashMesh);
   flashLight = new THREE.PointLight(0xffb050, 0, 12); flashLight.position.set(0, 0.05, -0.8); vm.add(flashLight);
   vm.traverse(o => { if (o.isMesh) o.renderOrder = 5; });
 })();
@@ -711,7 +712,7 @@ function onShot(m) {
   if (m.id === myId) return;                         // own tracer is drawn locally
   const r = remotes.get(m.id); if (r) { r.flashT = 0.05; r.lastShot = nowS(); }
   tracer(m.a[0], m.a[1], m.a[2], m.b[0], m.b[1], m.b[2]);
-  if (m.k === 1) burst(m.b[0], m.b[1], m.b[2], 5, 'blood', 3); else if (m.k === 0) burst(m.b[0], m.b[1], m.b[2], 4, 'spark', 3);
+  if (m.k === 1) FX.blood(m.b[0], m.b[1], m.b[2], false); else if (m.k === 0) FX.impact(m.b[0], m.b[1], m.b[2], !!m.n);
   const dx = m.a[0] - P.x, dz = m.a[2] - P.z, dd = Math.hypot(dx, dz), pan = (dx * Math.cos(P.yaw) - dz * Math.sin(P.yaw)) / (dd + 1);
   if (!m.n) sfxShot(clamp((m.w === 3 || m.w === 4 ? 1.5 : 1.1) / (1 + dd * 0.09), 0, 0.9), pan, m.w | 0);      // shotgun: one bang for all pellets
 }
@@ -746,13 +747,14 @@ function updateRemotes(dt) {
     } else {
       r.deadT = 0; ch.update(dt, r.speed, true); ch.setCrouch(r.crouch); ch.setWeapon((WEAPONS[c.wi | 0] || WEAPONS[0]).id);
       m.rotation.set(0, r.yaw, -r.lean * LEAN_TILT); m.position.set(r.x + Math.cos(r.yaw) * r.lean * LEAN_BODY, r.y, r.z - Math.sin(r.yaw) * r.lean * LEAN_BODY); { const sw = r.swing0 ? (nowS() - r.swing0) / 0.45 : 1; ch.aim(r.pitch || 0, sw > 0 && sw < 1 ? sw : 0); }
-      if (r.flashT > 0) { r.flashT -= dt; ch.flash.visible = r.flashT > 0; } else ch.flash.visible = false;
+      if (r.flashT > 0) { r.flashT -= dt; ch.flash.visible = r.flashT > 0; ch.flash.rotation.z = Math.random() * TAU; } else ch.flash.visible = false;
     }
     m.visible = true;
   }
 }
 
 /* ================= GRENADES ================= */
+FX.onTink = sfxTink;
 const nadeMeshes = new Map(), booms = [];
 const nGeo = new THREE.SphereGeometry(0.11, 10, 8), nCap = new THREE.CylinderGeometry(0.04, 0.04, 0.07, 8), nMat = new THREE.MeshLambertMaterial({ color: lin(0x3b4a2c) }), nMat2 = new THREE.MeshLambertMaterial({ color: lin(0x777a80) });
 const boomLight = new THREE.PointLight(0xff9040, 0, 28); boomLight.position.set(0, -50, 0); scene.add(boomLight);
@@ -777,12 +779,10 @@ function updateNades(dt) {
   }
   if (boomLight.intensity > 0) { boomLight.intensity = Math.max(0, boomLight.intensity - dt * 160); if (boomLight.intensity === 0) boomLight.position.y = -50; }
 }
-function clearNades() { for (const n of nadeMeshes.values()) scene.remove(n.m); nadeMeshes.clear(); for (const b of booms) scene.remove(b.m); booms.length = 0; }
+function clearNades() { for (const n of nadeMeshes.values()) scene.remove(n.m); nadeMeshes.clear(); for (const b of booms) scene.remove(b.m); booms.length = 0; FX.clear(); }
 function onBoom(m) {
-  const f = new THREE.Mesh(fireGeo, new THREE.MeshBasicMaterial({ color: 0xffa24a, transparent: true, opacity: 0.9, fog: false, depthWrite: false }));
-  f.position.set(m.x, m.y + 0.3, m.z); scene.add(f); booms.push({ m: f, t: 0 });
   boomLight.position.set(m.x, m.y + 1.5, m.z); boomLight.intensity = 90;
-  burst(m.x, m.y + 0.3, m.z, 26, 'spark', 12); burst(m.x, m.y + 0.3, m.z, 10, 'smoke', 5);
+  FX.boom(m.x, m.y, m.z);
   const dx = m.x - P.x, dz = m.z - P.z, dd = Math.hypot(dx, dz), pan = (dx * Math.cos(P.yaw) - dz * Math.sin(P.yaw)) / (dd + 1);
   sfxBoom(clamp(1.6 / (1 + dd * 0.07), 0, 1.2), pan);
   if (dd < 24) camShake = Math.max(camShake, 0.035 * (1 - dd / 24));
@@ -883,9 +883,10 @@ function playerFire() {
     const res = worldShot(list, { team: myTeam }, _o, _p, 300);
     const hx = _o.x + _p.x * res.t, hy = _o.y + _p.y * res.t, hz = _o.z + _p.z * res.t;
     tracer(_a.x, _a.y, _a.z, hx, hy, hz);
-    if (res.ent) burst(hx, hy, hz, res.head ? 9 : 6, 'blood', 3); else if (res.t < 299) burst(hx, hy, hz, 5, 'spark', 3);
+    if (res.ent) FX.blood(hx, hy, hz, res.head); else if (res.t < 299) FX.impact(hx, hy, hz, n > 1);
   }
   net({ type: 'fire', d: dir, rt });
+  ejectCasing();
   sfxShot(0.9, 0, WIDX[curId]);
   bloom = Math.min(bloom + cur.bloom, cur.bloomMax);
   const k = adsT > 0.5 ? 0.7 : 1;
@@ -893,6 +894,15 @@ function playerFire() {
   const heavy = cur.kick > 0.02;
   vmKick = Math.min(vmKick + (heavy ? 2 : 1), heavy ? 2.6 : 1.6); camShake = heavy ? 0.012 : 0.004; flashT = 0.045;
   if (gun.ammo <= 0) startReload();
+}
+const _cp = new THREE.Vector3(), _cv = new THREE.Vector3(), _cr = new THREE.Vector3(), _cu = new THREE.Vector3();
+function ejectCasing() {
+  if (cur.melee) return;
+  camera.updateMatrixWorld(true);
+  if (tpView && selfChar) { selfChar.flash.getWorldPosition(_cp); _cp.addScaledVector(_d, -0.4); } else _cp.set(0.12, -0.08, -0.36).applyMatrix4(camera.matrixWorld);
+  _cr.set(1, 0, 0).applyQuaternion(camera.quaternion); _cu.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  _cv.copy(_cr).multiplyScalar(rand(1.7, 3)).addScaledVector(_cu, rand(1.4, 2.6)).addScaledVector(_d, rand(-0.5, 0.6));
+  FX.casing(_cp, _cv, cur.id === 'shotgun' ? 1 : cur.id === 'sniper' ? 2 : 0);
 }
 function startReload() { if (cooking || cur.melee || gun.reloading > 0 || gun.ammo >= gun.mag || !P.alive) return; gun.reloading = gun.reloadT; sfxReload(); ads = false; }
 
@@ -966,7 +976,7 @@ function updateCamera(dt) {
   vmDip *= Math.exp(-dt * 7); py -= vmDip * 0.25 + cookF * 0.75; rx -= vmDip * 0.45 + cookF * 0.9;                                                                                           // weapon switch
   vm.position.set(px, py, pz); vm.rotation.set(rx, ry, rz); vm.visible = P.alive && !tpView && !(cur.scope && adsT > 0.85);
   for (const s of STOCK) s.visible = adsT < 0.3;                      // stock would block the sight picture
-  if (flashT > 0) { flashT -= dt; flashMat.opacity = 1; flashMesh.rotation.z = Math.random() * TAU; flashLight.intensity = 1.6; flashMesh.visible = true; }
+  if (flashT > 0) { flashT -= dt; flashMat.opacity = 1; flashMesh.rotation.z = Math.random() * TAU; flashMesh.scale.setScalar(rand(0.75, 1.35)); flashLight.intensity = 1.6; flashMesh.visible = true; }
   else { flashMat.opacity = 0; flashLight.intensity = 0; flashMesh.visible = false; }
 }
 
@@ -1136,7 +1146,7 @@ function frame(now) {
     matchLeft -= dt;
     updatePlayer(dt, locked && state === 'playing');
     updateRemotes(dt);
-    updateTracers(dt); updateParts(dt); updateNades(dt);
+    updateTracers(dt); updateParts(dt); updateNades(dt); FX.update(dt);
     if (state === 'ended') { nextIn = Math.max(0, nextIn - dt); $('endNext').textContent = `NEXT MATCH IN ${Math.ceil(nextIn)}`; }
   }
   updateCamera(dt); updateSelf(dt); updateCook(dt);
