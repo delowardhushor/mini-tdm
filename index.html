@@ -89,10 +89,6 @@ button:disabled{opacity:.5;cursor:default}
 #wbar .wi.sel{background:rgba(255,157,46,.88);color:#111;border-bottom-color:#fff}#wbar .wi.sel b{opacity:.7}
 #wbar.pulse{animation:wpulse .5s 5}
 @keyframes wpulse{50%{box-shadow:0 0 16px 4px rgba(255,157,46,.95)}}
-#scope{inset:0;z-index:3;opacity:0;background:radial-gradient(circle at 50% 50%,transparent 0,transparent 31vmin,rgba(0,0,0,.97) 31.6vmin)}
-#scope::before,#scope::after{content:"";position:absolute;background:#000;left:50%;top:50%}
-#scope::before{width:62vmin;height:1px;margin:-.5px 0 0 -31vmin}
-#scope::after{width:1px;height:62vmin;margin:-31vmin 0 0 -.5px}
 #cook{left:calc(50% + 46px);top:calc(50% - 30px);display:none;text-align:left;min-width:92px}
 #cook .n{font-size:34px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;color:#ffd070}
 #cook .bar{height:4px;background:rgba(0,0,0,.55);margin:4px 0;border:1px solid rgba(255,255,255,.25)}
@@ -120,6 +116,12 @@ body:not([data-state=playing]):not([data-state=ended]) :is(.hud,#cross,#hit){dis
 html,body{touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 #vignette{position:fixed;inset:0;pointer-events:none;z-index:2;background:radial-gradient(ellipse at center,transparent 58%,rgba(0,0,0,.38) 100%)}
 .touch #vignette{display:none}
+#scope{inset:0;z-index:3;opacity:0;background:radial-gradient(circle at 50% 50%,transparent 0,transparent 30.6vmin,rgba(0,0,0,.9) 30.8vmin,rgba(0,0,0,.9) 31.5vmin,rgba(0,0,0,.14) 32vmin,rgba(0,0,0,.24) 100%)}
+#scope::before,#scope::after{content:"";position:absolute;background:#000;left:50%;top:50%}
+#scope::before{width:62vmin;height:1px;margin:-.5px 0 0 -31vmin}
+#scope::after{width:1px;height:62vmin;margin:-31vmin 0 0 -.5px}
+#rays{position:fixed;inset:0;pointer-events:none;z-index:2;opacity:0;mix-blend-mode:screen;--rx:50%;--ry:20%;--rot:0deg;background:radial-gradient(circle at var(--rx) var(--ry),rgba(255,238,200,.5),rgba(255,222,160,.16) 9%,transparent 40%),repeating-conic-gradient(from var(--rot) at var(--rx) var(--ry),rgba(255,236,190,.13) 0 2.5deg,transparent 2.5deg 8deg);-webkit-mask-image:radial-gradient(circle at var(--rx) var(--ry),#000 0,rgba(0,0,0,.5) 45%,transparent 80%);mask-image:radial-gradient(circle at var(--rx) var(--ry),#000 0,rgba(0,0,0,.5) 45%,transparent 80%)}
+.touch #rays{display:none}
 /* ---- lobby ---- */
 #lobby{position:fixed;inset:0;display:none;pointer-events:none;z-index:10;text-shadow:0 2px 6px rgba(0,0,0,.7)}
 body[data-state=lobby] #lobby{display:block}
@@ -190,11 +192,12 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 
 <div id="topbar" class="hud"><div class="b" id="sB">0</div><div class="t"><span id="timer">5:00</span><small>FIRST TO 30</small></div><div class="r" id="sR">0</div></div>
 <div id="rdot" class="hud"></div>
-<div id="scope" class="hud"></div>
+
 <div id="cook" class="hud"><div class="n" id="cookT">5.0</div><div class="bar"><i id="cookBar"></i></div><small>💣 HOLD [G] · [CLICK] THROW · RELEASE = PUT BACK</small></div>
 <div id="wbar" class="hud"></div>
 <div id="cross"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i></div>
 <div id="hit"></div>
+<div id="scope" class="hud"></div>
 <div id="flash" class="hud"></div>
 <div id="dirs" class="hud"></div>
 <div id="feed" class="hud"></div>
@@ -218,7 +221,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
   </div>
 </div>
 
-<div id="vignette"></div>
+<div id="vignette"></div><div id="rays"></div>
 <div id="touch">
   <div id="joy"><div id="joyKnob"></div></div>
   <button class="tb" id="tbFire" data-act="fire">FIRE</button>

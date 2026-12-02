@@ -260,8 +260,15 @@ V.makeSky = function (scene) {
       }`,
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), mat);
-  sky.frustumCulled = false; sky.renderOrder = -1000; scene.add(sky); V.sky = sky; return sky;
+  sky.frustumCulled = false; sky.renderOrder = -1000; scene.add(sky); V.sky = sky;
+  const gc = document.createElement('canvas'); gc.width = gc.height = 128; const g = gc.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.08, 'rgba(255,245,215,0.9)'); gr.addColorStop(0.25, 'rgba(255,215,150,0.35)'); gr.addColorStop(0.6, 'rgba(255,190,120,0.08)'); gr.addColorStop(1, 'rgba(255,170,100,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(gc), color: 0xffe2a8, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0.6 }));
+  glow.scale.setScalar(150); glow.renderOrder = -999; scene.add(glow); V.sunGlow = glow; V.glowBase = 0.6;      // sun glow follows the sun on the sky dome
+  return sky;
 };
+V.rays = 0.8;                                   // strength of the light-shaft overlay (client.js updateRays)
 V.horizonLinear = () => new THREE.Color(0.74 * 0.92, 0.82 * 0.92, 0.87 * 0.92).convertSRGBToLinear();
 
 /* ---------- terrain (flat arena + hills outside the walls) ---------- */
@@ -550,6 +557,14 @@ V.decorBuildings = function (group, list) {
   cap(0, -60.5, 124, 1.5); cap(0, 60.5, 124, 1.5); cap(-60.5, 0, 1.5, 122); cap(60.5, 0, 1.5, 122);
 };
 
-V.update = function (t, camera) { V.timeU.value = t; if (V.sky) V.sky.position.copy(camera.position); };
+const _cd = new THREE.Vector3(), _sd = new THREE.Vector3();
+V.update = function (t, camera) {
+  V.timeU.value = t; if (!V.sky) return; V.sky.position.copy(camera.position);
+  if (V.sunGlow) {                                 // glow flares up when you look at the sun
+    _sd.copy(V.SUN).normalize(); V.sunGlow.position.copy(camera.position).addScaledVector(_sd, 440);
+    camera.getWorldDirection(_cd); const f = Math.max(0, _cd.dot(_sd));
+    V.sunGlow.material.opacity = V.glowBase * (0.4 + 0.6 * f * f * f); V.sunGlow.scale.setScalar(150 + 140 * f * f * f);
+  }
+};
 return V;
 })();
