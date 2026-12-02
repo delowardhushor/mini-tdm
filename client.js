@@ -738,7 +738,7 @@ function onShot(m) {
   if (m.id === myId) return;                         // own tracer is drawn locally
   const r = remotes.get(m.id); if (r) { r.flashT = 0.05; r.lastShot = nowS(); }
   tracer(m.a[0], m.a[1], m.a[2], m.b[0], m.b[1], m.b[2]);
-  if (m.k === 1) { FX.blood(m.b[0], m.b[1], m.b[2], false); let nr = null, nd = 1.6; for (const q of remotes.values()) { if (!q.alive) continue; const d = Math.hypot(q.x - m.b[0], q.z - m.b[2]); if (d < nd && m.b[1] > q.y - 0.1 && m.b[1] < q.y + 2.1) { nd = d; nr = q; } } if (nr) nr.hitT = 0.12; } else if (m.k === 0) FX.impact(m.b[0], m.b[1], m.b[2], !!m.n);
+  if (m.k === 1) { { const bx = m.b[0] - m.a[0], by = m.b[1] - m.a[1], bz = m.b[2] - m.a[2], bl = Math.hypot(bx, by, bz) || 1; FX.blood(m.b[0], m.b[1], m.b[2], false, bx / bl, by / bl, bz / bl); } let nr = null, nd = 1.6; for (const q of remotes.values()) { if (!q.alive) continue; const d = Math.hypot(q.x - m.b[0], q.z - m.b[2]); if (d < nd && m.b[1] > q.y - 0.1 && m.b[1] < q.y + 2.1) { nd = d; nr = q; } } if (nr) nr.hitT = 0.12; } else if (m.k === 0) FX.impact(m.b[0], m.b[1], m.b[2], !!m.n);
   const dx = m.a[0] - P.x, dz = m.a[2] - P.z, dd = Math.hypot(dx, dz), pan = (dx * Math.cos(P.yaw) - dz * Math.sin(P.yaw)) / (dd + 1);
   if (!m.n) sfxShot(clamp((m.w === 3 || m.w === 4 ? 1.5 : 1.1) / (1 + dd * 0.09), 0, 0.9), pan, m.w | 0);      // shotgun: one bang for all pellets
 }
@@ -914,7 +914,7 @@ function playerFire() {
     const res = worldShot(list, { team: myTeam }, _o, _p, 300);
     const hx = _o.x + _p.x * res.t, hy = _o.y + _p.y * res.t, hz = _o.z + _p.z * res.t;
     tracer(_a.x, _a.y, _a.z, hx, hy, hz);
-    if (res.ent) { res.ent.hitT = 0.12; FX.blood(hx, hy, hz, res.head); } else if (res.t < 299) FX.impact(hx, hy, hz, n > 1);
+    if (res.ent) { res.ent.hitT = 0.12; FX.blood(hx, hy, hz, res.head, _p.x, _p.y, _p.z); } else if (res.t < 299) FX.impact(hx, hy, hz, n > 1);
   }
   net({ type: 'fire', d: dir, rt });
   ejectCasing();

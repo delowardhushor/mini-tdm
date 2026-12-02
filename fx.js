@@ -200,13 +200,26 @@ void main(){ vec2 d=gl_PointCoord-0.5; float r=length(d)*2.0; if(r>=1.0) discard
       smoke.emit({ x, y, z, vx: nx * sp + rnd(-1.5, 1.5), vy: ny * sp + rnd(0, 2.5), vz: nz * sp + rnd(-1.5, 1.5), life: rnd(0.35, 0.7), s0: 0.035, s1: 0.03, c0: ground ? DIRT : CHIP, a: 1, drag: 0.5, grav: 16, fp: 0.4 });
     }
   }
-  function blood(x, y, z, head) {
+  function blood(x, y, z, head, dx, dy, dz) {      // (dx,dy,dz) = unit direction the bullet was travelling (optional)
     if (!scene) return;
-    for (let i = head ? 10 : 6; i--;) {
-      const sp = rnd(1.5, 4.5);
-      smoke.emit({ x, y, z, vx: rnd(-1, 1) * sp, vy: rnd(0, 1.2) * sp, vz: rnd(-1, 1) * sp, life: rnd(0.4, 0.8), s0: 0.06, s1: 0.035, c0: BLOOD, a: 0.95, drag: 1.2, grav: 12, fp: 0.4 });
+    const dir = dx !== undefined, q = TOUCH ? 0.6 : 1, k = head ? 1.5 : 1;
+    // spray that carries on through the body, along the bullet direction
+    for (let i = Math.round((head ? 16 : 10) * q); i--;) {
+      const sp = rnd(2.5, 7) * k;
+      smoke.emit({ x, y, z, vx: (dir ? dx * sp : 0) + rnd(-1.8, 1.8), vy: (dir ? dy * sp : 0) + rnd(-0.3, 2.2) + 0.4, vz: (dir ? dz * sp : 0) + rnd(-1.8, 1.8),
+        life: rnd(0.45, 0.95), s0: 0.075, s1: 0.04, c0: BLOOD, a: 0.95, drag: 0.8, grav: 13, fp: 0.35 });
     }
-    for (let i = 2; i--;) smoke.emit({ x, y, z, vx: rnd(-0.8, 0.8), vy: rnd(0, 1), vz: rnd(-0.8, 0.8), life: rnd(0.3, 0.55), s0: 0.12, s1: 0.36, c0: BLOOD2, a: 0.4, drag: 3 });
+    // splash back toward the shooter
+    if (dir) for (let i = Math.round(4 * q); i--;) {
+      const sp = rnd(1.2, 3.2);
+      smoke.emit({ x, y, z, vx: -dx * sp + rnd(-1, 1), vy: -dy * sp + rnd(0, 1.6), vz: -dz * sp + rnd(-1, 1), life: rnd(0.35, 0.7), s0: 0.06, s1: 0.035, c0: BLOOD, a: 0.9, drag: 1, grav: 12, fp: 0.4 });
+    }
+    // red mist that hangs in the air
+    for (let i = head ? 3 : 2; i--;) {
+      smoke.emit({ x, y, z, vx: (dir ? dx * 1.6 : 0) + rnd(-0.6, 0.6), vy: rnd(0, 0.9), vz: (dir ? dz * 1.6 : 0) + rnd(-0.6, 0.6), life: rnd(0.4, 0.7), s0: 0.2, s1: head ? 0.95 : 0.7, c0: BLOOD2, c1: BLOOD, a: 0.6, drag: 2.4, fp: 1.2 });
+    }
+    // quick bright flash so the hit reads at a glance (bigger on a headshot)
+    fire.emit({ x, y, z, life: head ? 0.16 : 0.1, s0: head ? 0.5 : 0.28, s1: head ? 1.2 : 0.7, c0: rgb(0xff3a24), c1: rgb(0x90100a), a: 0.7, fp: 1.4 });
   }
 
   const rings = []; let ringGeo = null;
