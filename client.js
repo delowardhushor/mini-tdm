@@ -80,19 +80,16 @@ const stage = new THREE.Group(); stage.visible = false; scene.add(stage);
 })();
 
 /* ================= AUDIO ================= */
-let AC = null, master = null, noiseBuf = null;
+let AC = null, noiseBuf = null;
 function initAudio() {
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
   try {
-    AC = new (window.AudioContext || window.webkitAudioContext)(); master = AC.createGain(); master.gain.value = 0.55; master.connect(AC.destination);
+    AC = new (window.AudioContext || window.webkitAudioContext)(); Aud.init(AC); applyAudioPrefs();
+    Aud.setOcclusion(w => !hasLOS(camera.position.x, camera.position.y, camera.position.z, w.x, w.y, w.z));   // a wall between you and a sound muffles it
     noiseBuf = AC.createBuffer(1, AC.sampleRate * 0.6, AC.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   } catch (e) { AC = null; }
 }
-function sOut(vol, pan) {
-  const g = AC.createGain(); g.gain.value = vol;
-  if (AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); g.connect(p); p.connect(master); } else g.connect(master);
-  return g;
-}
+function sOut(vol, where, opts) { return Aud.out(vol, where, opts); }      // where: null/number = centre/pan, {x,y,z} = a spot in the world (see audio.js)
 function sNoise(out, t, dur, f0, f1, type = 'lowpass', gain = 1) {
   const n = AC.createBufferSource(); n.buffer = noiseBuf; n.playbackRate.value = 0.8 + Math.random() * 0.4;
   const f = AC.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
@@ -104,8 +101,8 @@ function sTone(out, t, dur, f0, f1, type = 'sine', gain = 1) {
   const e = AC.createGain(); e.gain.setValueAtTime(gain, t); e.gain.exponentialRampToValueAtTime(0.001, t + dur);
   o.connect(e); e.connect(out); o.start(t); o.stop(t + dur + 0.02);
 }
-function sfxShot(vol, pan, wi = 0) {
-  if (!AC || vol < 0.02) return; const t = AC.currentTime, o = sOut(vol, pan);
+function sfxShot(vol, where, wi = 0) {
+  if (!AC || vol < 0.02) return; const t = AC.currentTime, o = sOut(vol, where, { ref: wi === 3 || wi === 4 ? 16 : wi === 2 ? 7 : 11, roll: 1.1 });   // loud guns carry further
   switch (wi) {
     case 1: sNoise(o, t, 0.19, 5200, 380, 'lowpass', 1.2); sTone(o, t, 0.13, 190, 38, 'sine', 1.4); sNoise(o, t, 0.05, 2600, 1200, 'highpass', 0.3); break;                 // AK-47: heavier
     case 2: sNoise(o, t, 0.09, 7500, 900, 'lowpass', 0.9); sTone(o, t, 0.06, 240, 90, 'sine', 0.8); sNoise(o, t, 0.03, 4000, 2000, 'highpass', 0.3); break;                 // UZI: snappy
@@ -114,7 +111,7 @@ function sfxShot(vol, pan, wi = 0) {
     default: sNoise(o, t, 0.16, 6000, 500, 'lowpass', 1); sTone(o, t, 0.1, 160, 45, 'sine', 1.1); sNoise(o, t, 0.05, 3000, 1500, 'highpass', 0.3);
   }
 }
-function sfxSwing(vol = 0.5, pan = 0) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, pan); sNoise(o, t, 0.16, 500, 3500, 'bandpass', 0.9); }
+function sfxSwing(vol = 0.5, where = 0) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, where, { ref: 3, roll: 1.6 }); sNoise(o, t, 0.16, 500, 3500, 'bandpass', 0.9); }
 function sfxReload() { if (!AC) return; const t = AC.currentTime, o = sOut(0.5, 0); sNoise(o, t + 0.1, 0.05, 2500, 1200, 'bandpass', 1); sNoise(o, t + 0.8, 0.06, 3000, 1000, 'bandpass', 1); sNoise(o, t + 1.7, 0.08, 1800, 700, 'bandpass', 1.2); }
 function sfxEmpty() { if (!AC) return; const t = AC.currentTime, o = sOut(0.4, 0); sNoise(o, t, 0.04, 3000, 1500, 'bandpass', 1); }
 function sfxHit(head, kill) { if (!AC) return; const t = AC.currentTime, o = sOut(0.35, 0); sTone(o, t, 0.07, head ? 1900 : 1300, head ? 1500 : 1000, 'square', 0.5); if (kill) sTone(o, t + 0.07, 0.12, 900, 500, 'square', 0.5); }
@@ -122,9 +119,10 @@ function sfxHurt() { if (!AC) return; const t = AC.currentTime, o = sOut(0.7, 0)
 function sfxThrow() { if (!AC) return; const t = AC.currentTime, o = sOut(0.4, 0); sNoise(o, t, 0.18, 900, 2500, 'bandpass', 0.7); }
 function sfxPin() { if (!AC) return; const t = AC.currentTime, o = sOut(0.5, 0); sNoise(o, t, 0.03, 3500, 2500, 'bandpass', 1.2); sNoise(o, t + 0.09, 0.05, 2500, 1500, 'bandpass', 1); }
 function sfxTick(urgent) { if (!AC) return; const t = AC.currentTime, o = sOut(0.3, 0); sTone(o, t, 0.05, urgent ? 1900 : 1400, urgent ? 1700 : 1200, 'square', 0.4); }
-function sfxBoom(vol, pan) { if (!AC || vol < 0.02) return; const t = AC.currentTime, o = sOut(vol, pan); sNoise(o, t, 0.9, 3500, 120, 'lowpass', 1.6); sTone(o, t, 0.6, 110, 28, 'sine', 1.8); sNoise(o, t, 0.12, 6000, 1500, 'highpass', 0.5); }
+function sfxBoom(vol, where) { if (!AC || vol < 0.02) return; const t = AC.currentTime, o = sOut(vol, where, { ref: 28, roll: 0.9, rev: 1.6 }); sNoise(o, t, 0.9, 3500, 120, 'lowpass', 1.6); sTone(o, t, 0.6, 110, 28, 'sine', 1.8); sNoise(o, t, 0.12, 6000, 1500, 'highpass', 0.5); }
 function sfxTink(vol) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, 0); sTone(o, t, 0.05, rand(4200, 5200), rand(2800, 3400), 'triangle', 0.6); }
-function sfxStep(vol) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, 0); sNoise(o, t, 0.07, 700, 200, 'lowpass', 1); }
+function sfxWhiz(where) { if (!AC) return; const t = AC.currentTime, o = sOut(0.9, where, { ref: 3, roll: 1, rev: 0.2 }); sNoise(o, t, 0.14, 4200, 1400, 'bandpass', 1.4); sTone(o, t, 0.1, 1800, 700, 'sine', 0.25); }   // bullet passing close to your head
+function sfxStep(vol, where) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, where || 0, where ? { ref: 2.5, roll: 1.7, rev: 0.4 } : null); sNoise(o, t, 0.07, 700, 200, 'lowpass', 1); }
 
 /* ================= STATE ================= */
 let state = 'menu';              // menu | connecting | lobby | playing | ended
@@ -734,19 +732,24 @@ function onSnap(m) {
     if (r.buf.length > 24) r.buf.shift();
   }
 }
+let lastWhiz = 0;
 function onShot(m) {
   if (m.id === myId) return;                         // own tracer is drawn locally
   const r = remotes.get(m.id); if (r) { r.flashT = 0.05; r.lastShot = nowS(); }
   tracer(m.a[0], m.a[1], m.a[2], m.b[0], m.b[1], m.b[2]);
   if (m.k === 1) { { const bx = m.b[0] - m.a[0], by = m.b[1] - m.a[1], bz = m.b[2] - m.a[2], bl = Math.hypot(bx, by, bz) || 1; FX.blood(m.b[0], m.b[1], m.b[2], false, bx / bl, by / bl, bz / bl); } let nr = null, nd = 1.6; for (const q of remotes.values()) { if (!q.alive) continue; const d = Math.hypot(q.x - m.b[0], q.z - m.b[2]); if (d < nd && m.b[1] > q.y - 0.1 && m.b[1] < q.y + 2.1) { nd = d; nr = q; } } if (nr) nr.hitT = 0.12; } else if (m.k === 0) FX.impact(m.b[0], m.b[1], m.b[2], !!m.n);
-  const dx = m.a[0] - P.x, dz = m.a[2] - P.z, dd = Math.hypot(dx, dz), pan = (dx * Math.cos(P.yaw) - dz * Math.sin(P.yaw)) / (dd + 1);
-  if (!m.n) sfxShot(clamp((m.w === 3 || m.w === 4 ? 1.5 : 1.1) / (1 + dd * 0.09), 0, 0.9), pan, m.w | 0);      // shotgun: one bang for all pellets
+  if (!m.n) sfxShot(m.w === 3 || m.w === 4 ? 1.25 : 0.9, { x: m.a[0], y: m.a[1], z: m.a[2] }, m.w | 0);      // 3D: comes from the shooter's muzzle. Shotgun: one bang for all pellets
+  if (!m.n && P.alive && nowS() - lastWhiz > 0.08) {                              // a bullet that passes close to your head: whizz from the closest point of its path
+    const bx = m.b[0] - m.a[0], by = m.b[1] - m.a[1], bz = m.b[2] - m.a[2], hy = P.y + P.eye * 0.9;
+    const tt = clamp(((P.x - m.a[0]) * bx + (hy - m.a[1]) * by + (P.z - m.a[2]) * bz) / (bx * bx + by * by + bz * bz || 1), 0, 1);
+    const cx = m.a[0] + bx * tt, cy = m.a[1] + by * tt, cz = m.a[2] + bz * tt;
+    if (Math.hypot(cx - P.x, cy - hy, cz - P.z) < 3.2 && tt > 0.02) { lastWhiz = nowS(); sfxWhiz({ x: cx, y: cy, z: cz }); }
+  }
 }
 function onSwing(m) {                                // another player's knife / pan swing
   if (m.id === myId) return;
   const r = remotes.get(m.id); if (r) { r.swing0 = nowS(); r.lastShot = nowS(); }
-  const px = r ? r.x : P.x, pz = r ? r.z : P.z, dx = px - P.x, dz = pz - P.z, dd = Math.hypot(dx, dz), pan = (dx * Math.cos(P.yaw) - dz * Math.sin(P.yaw)) / (dd + 1);
-  sfxSwing(clamp(0.9 / (1 + dd * 0.15), 0, 0.7), pan);
+  if (r) sfxSwing(0.9, { x: r.x, y: r.y + 1.2, z: r.z });
 }
 function setDead(killer) {
   if (!P.alive) return;
@@ -777,6 +780,7 @@ function updateRemotes(dt) {
     } else {
       r.deadT = 0; r.deadFx = false; if (ch.hit) { const hf = r.hitT > 0 ? (r.hitT -= dt, Math.max(0, r.hitT) / 0.12) : 0; if (hf > 0 || r.hitOn) { ch.hit(hf); r.hitOn = hf > 0; } }
       ch.update(dt, r.speed, true); ch.setCrouch(r.crouch); ch.setWeapon((WEAPONS[c.wi | 0] || WEAPONS[0]).id);
+      if (r.speed > 1.5 && !r.crouch) { r.stepT = (r.stepT || 0) - dt * (r.speed / 5); if (r.stepT <= 0) { r.stepT = 0.42; sfxStep(r.speed > 6 ? 1.5 : 0.85, { x: r.x, y: r.y + 0.1, z: r.z }); } }   // other players' footsteps, in 3D
       m.rotation.set(0, r.yaw, -r.lean * LEAN_TILT); m.position.set(r.x + Math.cos(r.yaw) * r.lean * LEAN_BODY, r.y, r.z - Math.sin(r.yaw) * r.lean * LEAN_BODY); { const sw = r.swing0 ? (nowS() - r.swing0) / 0.45 : 1; ch.aim(r.pitch || 0, sw > 0 && sw < 1 ? sw : 0); }
       if (r.flashT > 0) { r.flashT -= dt; ch.flash.visible = r.flashT > 0; ch.flash.rotation.z = Math.random() * TAU; } else ch.flash.visible = false;
     }
@@ -814,8 +818,8 @@ function clearNades() { for (const n of nadeMeshes.values()) scene.remove(n.m); 
 function onBoom(m) {
   boomLight.position.set(m.x, m.y + 1.5, m.z); boomLight.intensity = 90;
   FX.boom(m.x, m.y, m.z);
-  const dx = m.x - P.x, dz = m.z - P.z, dd = Math.hypot(dx, dz), pan = (dx * Math.cos(P.yaw) - dz * Math.sin(P.yaw)) / (dd + 1);
-  sfxBoom(clamp(1.6 / (1 + dd * 0.07), 0, 1.2), pan);
+  const dd = Math.hypot(m.x - P.x, m.z - P.z);
+  sfxBoom(1.8, { x: m.x, y: m.y + 0.5, z: m.z });
   if (dd < 24) camShake = Math.max(camShake, 0.035 * (1 - dd / 24));
 }
 /* ---- PUBG-style grenade ----
@@ -1071,6 +1075,13 @@ document.addEventListener('pointerlockchange', () => {
   else $('pause').classList.remove('on');
 });
 $('sens').addEventListener('input', e => sens = parseFloat(e.target.value));
+const aPrefs = { vol: 0.55, mode: 'hrtf' };
+try { const v = parseFloat(localStorage.getItem('tdm_vol')), m = localStorage.getItem('tdm_amode'); if (v >= 0 && v <= 1) aPrefs.vol = v; if (m === 'stereo' || m === 'hrtf') aPrefs.mode = m; } catch (e) {}
+function applyAudioPrefs() { Aud.setVolume(aPrefs.vol); Aud.setMode(aPrefs.mode); }
+applyAudioPrefs(); $('vol').value = aPrefs.vol; $('amode').value = aPrefs.mode;
+$('vol').addEventListener('input', e => { aPrefs.vol = parseFloat(e.target.value); applyAudioPrefs(); });
+$('amode').addEventListener('change', e => { aPrefs.mode = e.target.value; applyAudioPrefs(); });
+addEventListener('change', e => { if (e.target.id === 'vol' || e.target.id === 'amode') try { localStorage.setItem('tdm_vol', aPrefs.vol); localStorage.setItem('tdm_amode', aPrefs.mode); } catch (er) {} });
 try { const n = localStorage.getItem('tdm_name'); if (n) $('name').value = n; const s = localStorage.getItem('tdm_sens'); if (s) { $('sens').value = s; sens = parseFloat(s); } } catch (e) {}
 $('sens').addEventListener('change', e => { try { localStorage.setItem('tdm_sens', e.target.value); } catch (er) {} });
 function play() {
@@ -1201,8 +1212,10 @@ function frame(now) {
     tlT -= dt; if (tlT <= 0) { updateTeamLists(); tlT = 0.25; }
     if (showBoard) { boardT -= dt; if (boardT <= 0) { el.board.innerHTML = '<h3>SCOREBOARD</h3>' + boardHTML(); el.board.style.display = 'block'; boardT = 0.3; } }
   }
+  { const _f = camera.getWorldDirection(_lf), _u = _lu.set(0, 1, 0).applyQuaternion(camera.quaternion); Aud.listen(camera.position.x, camera.position.y, camera.position.z, _f.x, _f.y, _f.z, _u.x, _u.y, _u.z); }   // ears = the camera
   renderer.render(scene, camera);
 }
+const _lf = new THREE.Vector3(), _lu = new THREE.Vector3();
 P.x = 0; P.z = 52; P.alive = false;
 requestAnimationFrame(frame);
 window.__g = { startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play };
