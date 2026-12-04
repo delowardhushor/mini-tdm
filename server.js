@@ -19,16 +19,16 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const rnd2 = v => Math.round(v * 100) / 100;
 
 /* ================= HTTP (static) ================= */
-const FILES = { '/': 'index.html', '/index.html': 'index.html', '/shared.js': 'shared.js', '/client.js': 'client.js', '/visuals.js': 'visuals.js', '/fx.js': 'fx.js', '/post.js': 'post.js' };
+const FILES = { '/': 'index.html', '/index.html': 'index.html', '/shared.js': 'shared.js', '/client.js': 'client.js', '/visuals.js': 'visuals.js', '/fx.js': 'fx.js', '/post.js': 'post.js', '/audio.js': 'audio.js', '/voice.js': 'voice.js' };
 for (const f of ['three.min.js', 'GLTFLoader.js', 'SkeletonUtils.js', 'Soldier.glb']) FILES['/vendor/' + f] = 'vendor/' + f;
 try { for (const f of fs.readdirSync(path.join(__dirname, 'vendor', 'post'))) if (f.endsWith('.js')) FILES['/vendor/post/' + f] = 'vendor/post/' + f; } catch (e) {}   // post-processing scripts (three examples)
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.glb': 'model/gltf-binary' };
-const server = http.createServer((req, res) => {
+const handler = (req, res) => {
   const url = req.url.split('?')[0];
   if (url === '/status') {
     const all = [...rooms.values()].flatMap(r => r.ents.filter(e => !e.bot));
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ humans: all.length, rooms: rooms.size, maxRooms: MAX_ROOMS, names: all.map(h => h.name) }));
+    return res.end(JSON.stringify({ humans: all.length, rooms: rooms.size, maxRooms: MAX_ROOMS, names: all.map(h => h.name), https: TLS ? HTTPS_PORT : 0 }));
   }
   const f = FILES[url];
   if (!f) { res.writeHead(404); return res.end('Not found'); }
@@ -37,8 +37,31 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': f.endsWith('.glb') ? 'public, max-age=86400' : 'no-cache' });
     res.end(data);
   });
-});
-const wss = new WebSocketServer({ server, maxPayload: 4096 });
+};
+/* The microphone (voice chat) only works on a "secure" page: http://localhost is fine, but friends on the LAN need https. So next to the plain
+   http server we also run an https one with a self-signed certificate (made with the openssl that ships with macOS/Linux, stored in certs/,
+   re-made when this computer's LAN addresses change). Browsers show a warning once: Advanced -> Proceed. NO_HTTPS=1 turns it off. */
+const HTTPS_PORT = parseInt(process.env.HTTPS_PORT, 10) || PORT + 443;
+const lanIps = () => Object.values(os.networkInterfaces()).flatMap(l => l || []).filter(i => i.family === 'IPv4' && !i.internal).map(i => i.address).sort();
+function loadTls() {
+  if (process.env.NO_HTTPS) return null;
+  try {
+    const dir = path.join(__dirname, 'certs'), kp = path.join(dir, 'key.pem'), cp = path.join(dir, 'cert.pem'), ipf = path.join(dir, 'ips.txt'), ips = lanIps().join(',');
+    if (!(fs.existsSync(kp) && fs.existsSync(cp) && fs.existsSync(ipf) && fs.readFileSync(ipf, 'utf8') === ips)) {
+      fs.mkdirSync(dir, { recursive: true });
+      const cfg = path.join(dir, 'openssl.cnf');
+      fs.writeFileSync(cfg, `[req]\ndistinguished_name=dn\nx509_extensions=v3\nprompt=no\n[dn]\nCN=Mini TDM\n[v3]\nsubjectAltName=${['DNS:localhost', 'IP:127.0.0.1', ...lanIps().map(i => 'IP:' + i)].join(',')}\n`);
+      require('child_process').execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', kp, '-out', cp, '-days', '825', '-config', cfg], { stdio: 'ignore' });
+      fs.writeFileSync(ipf, ips);
+    }
+    return { key: fs.readFileSync(kp), cert: fs.readFileSync(cp) };
+  } catch (e) { console.log('  (https is off: ' + e.message + ')'); return null; }
+}
+const TLS = loadTls();
+const server = http.createServer(handler);
+const httpsServer = TLS ? require('https').createServer(TLS, handler) : null;
+const wss = new WebSocketServer({ noServer: true, maxPayload: 16384 });      // 16 KB: voice-chat signalling (SDP) is a few KB
+for (const sv of [server, httpsServer]) if (sv) sv.on('upgrade', (req, sock, head) => wss.handleUpgrade(req, sock, head, ws => wss.emit('connection', ws, req)));
 
 /* ================= STATE ================= */
 /* The game logic below works on the "current room". enter(room) loads that room's state into these module variables and save() stores
@@ -65,7 +88,7 @@ function bcast(obj) { const s = JSON.stringify(obj); for (const e of ents) if (!
 function bcastRoom(obj) { const s = JSON.stringify(obj); for (const e of ents) if (e.ws && e.ws.readyState === 1) e.ws.send(s); }                 // lobby events: everybody in the room
 const leader = () => humans().find(h => h.id === R.leaderId);
 function ensureLeader() { if (!leader()) { const hs = humans().sort((a, b) => a.join - b.join); R.leaderId = hs.length ? hs[0].id : -1; } }     // the oldest member takes over when the leader leaves
-const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots }; };
+const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0, vc: h.voice ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots }; };
 const rosterMsg = () => ({ type: 'roster', list: ents.filter(e => !e.away).map(e => ({ id: e.id, name: e.name, team: e.team, bot: e.bot })) });
 /* live room list for everybody who is on the room-list screen */
 function roomsMsg() {
@@ -465,6 +488,12 @@ wss.on('connection', ws => {
 /* messages from a member of the current room (call inside inRoom) */
 function roomMsg(conn, m) {
   const me = conn.me;
+  if (m.type === 'voice') { const on = !!m.on; if (!!me.voice !== on) { me.voice = on; bcastRoom(lobbyMsg()); } return; }                 // joined / left the voice chat (the audio itself goes peer-to-peer)
+  if (m.type === 'rtc') {                                   // WebRTC signalling (offer / answer / ICE) relayed to one person in the same lobby
+    const to = ents.find(e => !e.bot && e.id === m.to && e.ws);
+    if (to && to !== me && m.data && typeof m.data === 'object') send(to, { type: 'rtc', from: me.id, data: m.data });
+    return;
+  }
   if (m.type === 'st') {
     if (me.away || !me.alive || m.ep !== me.ep) return;
     const n = [m.x, m.y, m.z, m.yaw, m.pitch, m.vx, m.vz]; if (!n.every(Number.isFinite)) return;
@@ -517,7 +546,10 @@ function roomMsg(conn, m) {
 server.listen(PORT, '0.0.0.0', () => {
   console.log('\n  MINI TDM server running\n');
   console.log(`  This computer :  http://localhost:${PORT}`);
+  if (httpsServer) httpsServer.listen(HTTPS_PORT, '0.0.0.0');
   for (const list of Object.values(os.networkInterfaces()))
     for (const i of list || []) if (i.family === 'IPv4' && !i.internal) console.log(`  Other devices :  http://${i.address}:${PORT}   (same Wi-Fi / LAN)`);
+  if (httpsServer) { console.log(`\n  Voice chat needs a secure page: http://localhost:${PORT} works on this computer; on other devices open the https address below`); console.log('  (the browser warns about the certificate once: Advanced -> Proceed)');
+    console.log(`  Voice (https)  :  https://localhost:${HTTPS_PORT}`); for (const ip of lanIps()) console.log(`  Voice (https)  :  https://${ip}:${HTTPS_PORT}`); }
   console.log(`\n  Up to ${MAX_ROOMS} lobbies at once (change with MAX_ROOMS=n), 8 players each (4 per team). Whoever creates a lobby is its leader: they pick the teams and weapons, can hand over the crown, and start the match.\n  Empty squad slots and the whole enemy team are bots.\n`);
 });
