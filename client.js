@@ -24,6 +24,9 @@ V.makeSky(scene);
 scene.fog = new THREE.Fog(new THREE.Color(0.74, 0.82, 0.87).convertSRGBToLinear(), 60, 340);
 const camera = new THREE.PerspectiveCamera(78, 1, 0.05, 900); camera.rotation.order = 'YXZ'; scene.add(camera);
 FX.init({ scene, camera, renderer, touch: IS_TOUCH });
+/* graphics setting: 'high' = post-processing (bloom, vignette, MSAA; see post.js), 'low' = plain rendering. Phones always use low. */
+let gfx = IS_TOUCH ? 'low' : 'high'; try { const g = localStorage.getItem('tdm_gfx'); if (!IS_TOUCH && (g === 'low' || g === 'high')) gfx = g; } catch (e) {}
+Post.init(renderer, scene, camera, innerWidth, innerHeight, renderer.getPixelRatio());
 const hemi = new THREE.HemisphereLight(lin(0xb9d2f0), lin(0x56603f), 0.9); scene.add(hemi);
 const sun = new THREE.DirectionalLight(lin(0xfff0d6), 1.9);
 sun.position.copy(V.SUN).multiplyScalar(1.4); sun.castShadow = true; sun.shadow.mapSize.set(IS_TOUCH ? 1024 : 2048, IS_TOUCH ? 1024 : 2048);
@@ -48,8 +51,8 @@ function updateRays(dt, on) {
   if (raysA < 0.01) { if (raysEl.style.opacity !== '0') raysEl.style.opacity = '0'; return; }
   raysRot += dt * 2; raysEl.style.setProperty('--rot', raysRot.toFixed(1) + 'deg'); raysEl.style.opacity = raysA.toFixed(3);
 }
-function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
-addEventListener('resize', resize); resize();
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); Post.resize(innerWidth, innerHeight, renderer.getPixelRatio()); }
+addEventListener('resize', resize); resize(); Post.enable(gfx === 'high');
 
 /* ================= WORLD ================= */
 const world = new THREE.Group(); scene.add(world);
@@ -1071,6 +1074,7 @@ document.addEventListener('pointerlockchange', () => {
   else $('pause').classList.remove('on');
 });
 $('sens').addEventListener('input', e => sens = parseFloat(e.target.value));
+if (IS_TOUCH) $('gfxRow').style.display = 'none'; else { $('gfx').value = Post.on ? 'high' : 'low'; $('gfx').addEventListener('change', e => { gfx = e.target.value; Post.enable(gfx === 'high'); try { localStorage.setItem('tdm_gfx', gfx); } catch (er) {} }); }
 try { const n = localStorage.getItem('tdm_name'); if (n) $('name').value = n; const s = localStorage.getItem('tdm_sens'); if (s) { $('sens').value = s; sens = parseFloat(s); } } catch (e) {}
 $('sens').addEventListener('change', e => { try { localStorage.setItem('tdm_sens', e.target.value); } catch (er) {} });
 function play() {
@@ -1172,7 +1176,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = clamp((now - last) / 1000, 0, 0.05); last = now;
   V.update(now / 1000, camera);
-  if (state === 'lobby' || state === 'rooms') { updateLobby(dt); updateRays(dt, false); renderer.render(scene, camera); return; }
+  if (state === 'lobby' || state === 'rooms') { updateLobby(dt); updateRays(dt, false); Post.render(dt); return; }
   const inGame = state === 'playing' || state === 'ended';
   if (inGame) {
     matchLeft -= dt;
@@ -1201,7 +1205,7 @@ function frame(now) {
     tlT -= dt; if (tlT <= 0) { updateTeamLists(); tlT = 0.25; }
     if (showBoard) { boardT -= dt; if (boardT <= 0) { el.board.innerHTML = '<h3>SCOREBOARD</h3>' + boardHTML(); el.board.style.display = 'block'; boardT = 0.3; } }
   }
-  renderer.render(scene, camera);
+  Post.render(dt);
 }
 P.x = 0; P.z = 52; P.alive = false;
 requestAnimationFrame(frame);

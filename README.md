@@ -26,6 +26,7 @@ Wi-Fi / LAN open `http://<host-computer-ip>:PORT` (PC browser or phone).
 * **Aim:** right click / AIM zooms in through the gun's **red-dot sight** (red dot replaces the crosshair). Rifle, AK-47, UZI and shotgun have one; the sniper has a scope; knife and pan cannot aim.
 * **Scope (sniper):** aiming zooms the whole screen and shows a thin scope circle with a reticle; the area outside the circle stays visible (only slightly dimmed).
 * **Bots toggle:** the lobby leader can turn **BOTS ON / OFF**. Off = empty slots and the enemy team stay empty (only real players).
+* **Graphics:** the menu has a **Graphics** setting. **High** (default on PC) adds post-processing: bloom (glow on the sun, muzzle flashes, explosions), 4x anti-aliasing, a light vignette and colour grade. **Low** is the plain renderer. Phones always use Low; if the GPU can't do High it falls back automatically.
 * **Sun:** looking at the sun shows a glow and light shafts (desktop).
 * **Hit feedback:** enemies flash white when you hit them and fall away from the shooter when killed.
 * **Peek / lean:** hold **Q** (left) or **E** (right) to lean around corners; phones have ◀ PEEK / PEEK ▶ buttons. Your shots and hitbox lean with you, and you can't lean into a wall.
@@ -42,4 +43,5 @@ same network (guest Wi-Fi often isolates devices).
 * `client.js`, `index.html` – the game in the browser (3D lobby, HUD, touch controls)
 * `visuals.js` – procedural art: sky shader, terrain + hills, textures with bump maps, grass, trees, props, window details
 * `fx.js` – combat effects: GPU particles (dust/smoke/sparks/fire/blood), bullet-hole + scorch decals, shell casings, star muzzle flashes, grenade explosion
+* `post.js` – the High-graphics post-processing pipeline (bloom + grade); uses the three.js example passes in `vendor/post/`
 * `vendor/` – three.js r128, GLTFLoader, SkeletonUtils and `Soldier.glb` (Mixamo "Vanguard" soldier from the three.js examples)

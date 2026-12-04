@@ -79,6 +79,7 @@ button:hover{background:#ffb257}
 .keys b{display:inline-block;min-width:74px;background:rgba(255,255,255,.14);padding:2px 8px;margin-right:8px;text-align:center;font-size:12px}
 .sens{margin-top:14px;font-size:13px;opacity:.85}
 .sens input{vertical-align:middle;margin-left:8px}
+.sens select{margin-left:8px;padding:5px 8px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:#fff;font:inherit;font-size:13px;outline:0}.sens select option{color:#111}
 #status{margin-top:12px;color:#ff9d2e;min-height:18px;font-size:14px;letter-spacing:1px}
 #online{margin-top:4px;opacity:.6;font-size:12px;letter-spacing:1px;min-height:16px}
 .sens input[type=text]{width:170px;padding:7px 10px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.3);color:#fff;font:inherit;font-size:15px;outline:0;user-select:text;-webkit-user-select:text}
@@ -248,6 +249,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
     <div><b>Q / E</b>Lean (peek) left / right</div><div><b>HOLD G</b>Cook grenade (release = put back)</div><div><b>CLICK</b>(holding G) throw</div><div><b>1 – 7 / WHEEL</b>Pick weapon</div><div><b>V</b>Third-person view</div><div><b>TAB</b>Scoreboard</div><div><b>ESC</b>Pause</div>
   </div>
   <div class="sens">Sensitivity <input id="sens" type="range" min="0.3" max="3" step="0.05" value="1"></div>
+  <div class="sens" id="gfxRow">Graphics <select id="gfx"><option value="high">High (bloom, smooth edges)</option><option value="low">Low (faster)</option></select></div>
   <div class="sens">Name <input id="name" type="text" maxlength="14" placeholder="Player" autocomplete="off" spellcheck="false"></div>
   <button id="playBtn">JOIN GAME</button>
   <div id="status"></div><div id="online"></div>
@@ -262,11 +264,19 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <div id="end" class="screen"><h2 id="endTitle">VICTORY</h2><p class="sub" id="endSub"></p><div id="endboard"></div><div id="stats"></div><p class="sub" id="endNext"></p></div>
 
 <script src="vendor/three.min.js"></script>
+<script src="vendor/post/CopyShader.js"></script>
+<script src="vendor/post/LuminosityHighPassShader.js"></script>
+<script src="vendor/post/EffectComposer.js"></script>
+<script src="vendor/post/MaskPass.js"></script>
+<script src="vendor/post/ShaderPass.js"></script>
+<script src="vendor/post/RenderPass.js"></script>
+<script src="vendor/post/UnrealBloomPass.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/SkeletonUtils.js"></script>
 <script src="shared.js"></script>
 <script src="visuals.js"></script>
 <script src="fx.js"></script>
+<script src="post.js"></script>
 <script src="client.js"></script>
 </body>
 </html>
