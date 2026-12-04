@@ -26,6 +26,8 @@ Wi-Fi / LAN open `http://<host-computer-ip>:PORT` (PC browser or phone).
 * **Aim:** right click / AIM zooms in through the gun's **red-dot sight** (red dot replaces the crosshair). Rifle, AK-47, UZI and shotgun have one; the sniper has a scope; knife and pan cannot aim.
 * **Scope (sniper):** aiming zooms the whole screen and shows a thin scope circle with a reticle; the area outside the circle stays visible (only slightly dimmed).
 * **Bots toggle:** the lobby leader can turn **BOTS ON / OFF**. Off = empty slots and the enemy team stay empty (only real players).
+* **3D sound:** every sound has a place in the world. Other players' shots, melee, explosions and **footsteps** come from where they happen (left/right, front/back, above/below), get quieter and duller with distance, have a little echo when far away, and are **muffled when a wall is in between**. A bullet passing close to your head whizzes. The menu has **Volume** and **Sound: Headphones (3D) / Speakers (stereo)** (use Headphones for the real 3D effect).
+* **Voice chat:** in the lobby press **🎤 JOIN VOICE CHAT** (✕ leaves). In the lobby everybody who joined hears each other; during a match you hear only your teammates who are in the match (people waiting in the lobby are a separate group). **M** mutes/unmutes, a green glow / 🔊 shows who is talking, the menu has a voice volume slider. Audio goes peer-to-peer (WebRTC) so it works on the same Wi-Fi / LAN, not over the internet. **The browser only allows the microphone on a secure page:** `http://localhost:3000` works on the host computer; on other devices open the **https** address the server prints (e.g. `https://192.168.1.5:3443`) and accept the certificate warning once (Advanced → Proceed). The server makes that self-signed certificate itself with `openssl` (stored in `certs/`, not committed); `NO_HTTPS=1` turns https off. Wear headphones to avoid echo.
 * **Sun:** looking at the sun shows a glow and light shafts (desktop).
 * **Hit feedback:** enemies flash white when you hit them and fall away from the shooter when killed.
 * **Peek / lean:** hold **Q** (left) or **E** (right) to lean around corners; phones have ◀ PEEK / PEEK ▶ buttons. Your shots and hitbox lean with you, and you can't lean into a wall.
@@ -42,4 +44,5 @@ same network (guest Wi-Fi often isolates devices).
 * `client.js`, `index.html` – the game in the browser (3D lobby, HUD, touch controls)
 * `visuals.js` – procedural art: sky shader, terrain + hills, textures with bump maps, grass, trees, props, window details
 * `fx.js` – combat effects: GPU particles (dust/smoke/sparks/fire/blood), bullet-hole + scorch decals, shell casings, star muzzle flashes, grenade explosion
+* `audio.js` – the 3D audio engine (panners, distance, muffling, echo); `voice.js` – the WebRTC voice chat (the server only relays the set-up messages)
 * `vendor/` – three.js r128, GLTFLoader, SkeletonUtils and `Soldier.glb` (Mixamo "Vanguard" soldier from the three.js examples)

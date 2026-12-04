@@ -126,7 +126,7 @@ function sfxStep(vol, where) { if (!AC) return; const t = AC.currentTime, o = sO
 
 /* ================= STATE ================= */
 let state = 'menu';              // menu | connecting | lobby | playing | ended
-function setState(v) { state = v; document.body.dataset.state = v; }
+function setState(v) { state = v; document.body.dataset.state = v; if ((v === 'rooms' || v === 'menu' || v === 'connecting') && Voice.on) Voice.leave(); }
 let locked = AUTO || IS_TOUCH, ws = null, myId = -1, myTeam = 0, ep = 0;
 let clockOff = 0, clockInit = false, matchLeft = 300, nextIn = 0, targetScore = 30;
 const score = [0, 0];
@@ -464,7 +464,7 @@ function updateTeamLists() {
     const alive = id => id === myId ? P.alive : (remotes.get(id) || {}).alive;
     const n = rows.filter(([id]) => alive(id)).length;
     $('tl' + team).innerHTML = `<h4>${team === 0 ? 'BLUE' : 'RED'} · ${n}/${rows.length}</h4>` + rows.map(([id, e]) =>
-      `<div class="p${id === myId ? ' me' : ''}${alive(id) ? '' : ' dead'}"><span>${esc(e.name)}</span><i>${e.kills}</i></div>`).join('');
+      `<div class="p${id === myId ? ' me' : ''}${alive(id) ? '' : ' dead'}"><span>${esc(e.name)}${(id === myId ? Voice.localTalking : Voice.isTalking(id)) ? ' 🔊' : ''}</span><i>${e.kills}</i></div>`).join('');
   }
 }
 
@@ -545,6 +545,38 @@ function setLoadout(list) {
 }
 setViewWeapon('rifle'); renderWbar();
 
+/* ================= VOICE CHAT UI ================= */
+function voiceCanHear(p) {                         // lobby: everybody; during a match: only teammates who are also in the match (people sitting in the lobby are a separate group)
+  const mine = lobby.players.find(q => q.id === myId); if (!mine) return false;
+  if (!!mine.ig !== !!p.ig) return false;
+  return mine.ig && lobby.st === 'playing' ? p.team === mine.team : true;
+}
+Voice.init({ send: net, canHear: voiceCanHear });
+function voiceUI() {
+  const b = $('voiceBtn'), off = $('voiceOff'), hud = $('micHud'); if (!b) return;
+  b.textContent = !Voice.on ? '🎤 JOIN VOICE CHAT' : Voice.muted ? '🔇 MUTED — click to unmute' : '🎤 MIC ON — click to mute'; b.classList.toggle('on', Voice.on && !Voice.muted); b.classList.toggle('muted', Voice.on && Voice.muted);
+  off.style.display = Voice.on ? 'inline-block' : 'none';
+  hud.style.display = Voice.on ? 'block' : 'none'; hud.textContent = Voice.muted ? '🔇 MUTED [M]' : (Voice.localTalking ? '🎤 TALKING' : '🎤 MIC ON [M]'); hud.classList.toggle('talk', Voice.localTalking && !Voice.muted); hud.classList.toggle('muted', Voice.muted);
+  for (const el of document.querySelectorAll('#lbList .pill[data-pid]')) { const id = +el.dataset.pid; el.classList.toggle('talk', id === myId ? Voice.localTalking : Voice.isTalking(id)); }
+}
+Voice.st.onChange = voiceUI;
+function voiceMsg(t) { const el = $('voiceMsg'); el.textContent = t || ''; el.style.display = t ? 'block' : 'none'; }
+$('voiceBtn').onclick = async () => {
+  initAudio(); voiceMsg('');
+  if (Voice.on) { Voice.toggleMute(); return; }
+  if (!Voice.available()) {                          // plain http on another device: the browser blocks the microphone
+    let port = 0; try { port = (await (await fetch('/status')).json()).https; } catch (e) {}
+    voiceMsg(window.isSecureContext ? 'This browser has no microphone support.' : port ? `The microphone needs a secure page. Open https://${location.hostname}:${port} instead (the browser warns about the certificate once: Advanced → Proceed).` : 'The microphone needs a secure page (https). The host can run the server with openssl installed to get one.');
+    return;
+  }
+  try { await Voice.join(); } catch (e) { voiceMsg(e && e.name === 'NotAllowedError' ? 'Microphone permission was denied. Allow it in the browser address bar and try again.' : e && e.name === 'NotFoundError' ? 'No microphone found.' : 'Could not start the microphone.'); }
+  voiceUI();
+};
+$('voiceOff').onclick = () => { Voice.leave(); voiceUI(); };
+{ const vv = parseFloat(localStorage.getItem('tdm_vvol')); if (vv >= 0 && vv <= 1) { $('vvol').value = vv; Voice.setVolume(vv); } }
+$('vvol').addEventListener('input', e => Voice.setVolume(parseFloat(e.target.value)));
+$('vvol').addEventListener('change', e => { try { localStorage.setItem('tdm_vvol', e.target.value); } catch (er) {} });
+
 /* ================= LOBBY ================= */
 const lobby = { players: [], leader: -1, st: 'lobby', tl: 0, t0: 0, rname: '' }, lobbyChars = new Map(); let lobbyT = 0;
 function labelSprite(text, color) { const sp = nameSprite(text, color); sp.scale.set(2.1, 0.52, 1); sp.position.y = 2.2; return sp; }
@@ -556,7 +588,7 @@ function refreshLobby() {
   const inMatch = lobby.st === 'playing', ending = lobby.st === 'ended', meIn = mine && mine.ig;
   $('lbCount').textContent = `${lobby.rname} · PLAYERS ${n}/8`;
   const col = (list, team) => `<div class="lbcol t${team}"><h3>${team === 0 ? 'BLUE TEAM' : 'RED TEAM'} · ${list.length}</h3>` + list.map(p =>
-    `<span class="pill${p.id === lobby.leader ? ' lead' : ''}${p.id === myId ? ' me' : ''}">${p.id === lobby.leader ? '👑 ' : ''}${esc(p.name)}${p.id === myId ? ' (you)' : ''}` +
+    `<span class="pill${p.id === lobby.leader ? ' lead' : ''}${p.id === myId ? ' me' : ''}" data-pid="${p.id}">${p.id === lobby.leader ? '👑 ' : ''}${esc(p.name)}${p.id === myId ? ' (you)' : ''}${p.vc ? ' <i class="mic">🎤</i>' : ''}` +
     (inMatch || ending ? `<i class="stt ${p.ig ? 'ig' : 'lb'}">${p.ig ? 'IN GAME' : 'LOBBY'}</i>` : '') +
     (amLeader && !inMatch && !ending ? `<button class="mv" data-id="${p.id}" data-team="${1 - team}"${(team === 0 ? t1 : t0).length >= 4 ? ' disabled' : ''}>${team === 0 ? '→' : '←'}</button>` : '') +
     (amLeader && p.id !== myId ? `<button class="mk" data-id="${p.id}" title="Make leader">👑</button>` : '') + `</span>`).join('') + '</div>';
@@ -674,11 +706,13 @@ function onMsg(m) {
       else enterLobby();
       break;
     case 'lobby':
+      Voice.sync(m.players, myId);
       lobby.bots = m.bots !== false; lobby.players = m.players; lobby.leader = m.leader; lobby.st = m.st; lobby.tl = m.tl; lobby.t0 = nowS(); lobby.rname = m.rname; if (m.weapons) setLoadout(m.weapons);
       { const mine = m.players.find(p => p.id === myId); if (mine && mine.team !== myTeam) { myTeam = P.team = mine.team; sleeveMat.color.copy(lin(myTeam === 0 ? 0x1f4fa0 : 0x9a2e22)); } }
       if (m.back && state !== 'lobby' && state !== 'connecting' && state !== 'rooms') enterLobby(); else if (state === 'lobby') refreshLobby();
       break;
     case 'roster': onRoster(m.list); break;
+    case 'rtc': Voice.signal(m.from, m.data); break;                          // voice-chat set-up message from another player
     case 's': onSnap(m); break;
     case 'spawn':
       P.x = m.x; P.y = m.y; P.z = m.z; P.yaw = m.yaw; P.pitch = 0; P.vx = P.vz = P.vy = 0; ep = m.ep; P.hp = 100; P.alive = true;
@@ -1053,6 +1087,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Tab') { e.preventDefault(); showBoard = true; }
   if (e.repeat) return;
   keys[e.code] = true;
+  if (e.code === 'KeyM' && Voice.on) { Voice.toggleMute(); showMsg(Voice.muted ? 'MIC MUTED' : 'MIC ON', '#fff', 800); }
   if (e.code === 'KeyR' && state === 'playing' && locked) startReload();
   if (e.code === 'KeyG' && state === 'playing' && locked) startCook();
   if (/^Digit[1-7]$/.test(e.code) && state === 'playing' && locked) selectWeapon(loadoutIds[+e.code.slice(5) - 1]);
@@ -1181,7 +1216,7 @@ setInterval(() => {
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = clamp((now - last) / 1000, 0, 0.05); last = now;
+  const dt = clamp((now - last) / 1000, 0, 0.05); last = now; Voice.tick(dt);
   V.update(now / 1000, camera);
   if (state === 'lobby' || state === 'rooms') { updateLobby(dt); updateRays(dt, false); renderer.render(scene, camera); return; }
   const inGame = state === 'playing' || state === 'ended';
