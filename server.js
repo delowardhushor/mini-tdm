@@ -6,7 +6,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
 const { WebSocketServer } = require('ws');
 const S = require('./shared.js');
-const { clamp, angDiff, hasLOS, resolve, groundAt, findPath, worldShot, rayWorld, grenadeStep, POIS, HALF } = S;
+const { clamp, angDiff, hasLOS, resolve, groundAt, findPath, worldShot, rayWorld, grenadeStep, POIS, HALF, POSE_H, eyeH, midH } = S;
 
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const TEAM_SIZE = 4, MAX_HUMANS = 8, TARGET = 30, MATCH_TIME = 300, INTERMISSION = 12;
@@ -81,7 +81,7 @@ const BOT_NAMES = [['Alpha', 'Bravo', 'Charlie', 'Delta'], ['Raider', 'Viper', '
 
 function mkEnt(name, team, bot) {
   return { id: nextId++, join: joinCounter++, name, team, bot, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, h: 1.8, r: 0.4, hp: 100, alive: false, kills: 0, deaths: 0,
-    crouch: false, speed: 0, lean: 0, nades: 0, lastNade: -99, cook: null, ep: 0, respawnT: 0, lastDamageT: -99, lastFire: -99, weapon: 'rifle', wpnReady: 0, hist: [], ws: null };
+    crouch: false, prone: false, speed: 0, lean: 0, nades: 0, lastNade: -99, cook: null, ep: 0, respawnT: 0, lastDamageT: -99, lastFire: -99, weapon: 'rifle', wpnReady: 0, hist: [], ws: null };
 }
 function send(e, obj) { if (e.ws && e.ws.readyState === 1) e.ws.send(JSON.stringify(obj)); }
 function bcast(obj) { const s = JSON.stringify(obj); for (const e of ents) if (!e.away && e.ws && e.ws.readyState === 1) e.ws.send(s); }          // game events: only players in the match
@@ -109,7 +109,7 @@ function spawnPoint(team) {
 }
 function respawn(e, at) {
   const sp = at || spawnPoint(e.team);
-  e.x = sp.x; e.z = sp.z; e.y = 0; e.vx = e.vz = 0; e.hp = 100; e.alive = true; e.crouch = false; e.h = 1.8;
+  e.x = sp.x; e.z = sp.z; e.y = 0; e.vx = e.vz = 0; e.hp = 100; e.alive = true; e.crouch = false; e.prone = false; e.h = 1.8;
   e.yaw = e.team === 0 ? 0 : Math.PI; e.pitch = 0; e.lastDamageT = -99; e.ep++; e.hist.length = 0; e.nades = NADE_COUNT; e.lean = 0; e.cook = null;
   if (e.bot) { e.weapon = loadout[(Math.random() * loadout.length) | 0]; Object.assign(e, { target: null, visible: false, path: [], burstLeft: 0, idleT: rand(0.2, 1.5), reactT: 0, stuckT: 0 }); }
   else { if (!loadout.includes(e.weapon)) e.weapon = loadout[0]; send(e, { type: 'spawn', x: rnd2(e.x), y: 0, z: rnd2(e.z), yaw: e.yaw, ep: e.ep, n: e.nades, w: e.weapon }); }   // you respawn with the weapon you died with
@@ -144,15 +144,15 @@ const BOT_HIT = { rifle: [0.62, 0.0085, 0.1, 0.6], ak47: [0.58, 0.0085, 0.1, 0.5
 function botShoot(b, t, d) {
   const W = WBY[b.weapon] || WBY.rifle, wi = WIDX[W.id] | 0;
   if (W.melee) {                                            // knife / pan: swing at anything within reach
-    const hit = d <= W.range + 0.3 && hasLOS(b.x, b.y + 1.4, b.z, t.x, t.y + (t.crouch ? 0.6 : 1.0), t.z) && Math.random() < 0.8;
+    const hit = d <= W.range + 0.3 && hasLOS(b.x, b.y + 1.4, b.z, t.x, t.y + (t.prone ? 0.3 : t.crouch ? 0.6 : 1.0), t.z) && Math.random() < 0.8;
     bcast({ type: 'swing', id: b.id, w: wi, h: hit ? 1 : 0 });
     if (hit) hurt(t, b, W.dmg * 0.5, false);
     return;
   }
   const [mx, my, mz] = botMuzzle(b);
-  const tx = t.x, ty = t.y + (t.crouch ? 0.8 : 1.25), tz = t.z;
+  const tx = t.x, ty = t.y + midH(t), tz = t.z;
   const moving = Math.hypot(t.vx, t.vz) > 1.5, H = BOT_HIT[W.id] || BOT_HIT.rifle;
-  let p = clamp(H[0] - d * H[1], H[2], H[3]) * b.diff; if (moving) p *= 0.72; if (t.crouch) p *= 0.85;
+  let p = clamp(H[0] - d * H[1], H[2], H[3]) * b.diff; if (moving) p *= 0.72; if (t.crouch) p *= 0.85; if (t.prone) p *= 0.8;
   const los = hasLOS(mx, my, mz, tx, ty, tz), n = W.pellets || 1, dmgMul = W.id === 'sniper' ? 0.5 : 0.33;
   let total = 0, anyHead = false;
   for (let i = 0; i < n; i++) {
@@ -193,7 +193,7 @@ function updateBot(b, dt) {
     for (const e of ents) {
       if (!e.alive || e.team === b.team) continue;
       const d = Math.hypot(e.x - b.x, e.z - b.z); if (d > 78 || d >= bd) continue;
-      if (hasLOS(b.x, b.y + 1.6, b.z, e.x, e.y + (e.crouch ? 0.9 : 1.3), e.z)) { best = e; bd = d; }
+      if (hasLOS(b.x, b.y + 1.6, b.z, e.x, e.y + (e.prone ? 0.4 : e.crouch ? 0.9 : 1.3), e.z)) { best = e; bd = d; }
     }
     if (best) { if (b.target !== best || !b.visible) { if (b.target !== best || T - b.lastSeen > 1) b.reactT = rand(0.35, 0.75) / b.diff; } b.target = best; b.visible = true; b.lastKnown.x = best.x; b.lastKnown.z = best.z; b.lastSeen = T; }
     else { b.visible = false; if (b.target && (!b.target.alive || T - b.lastSeen > 6)) b.target = null; }
@@ -231,7 +231,7 @@ function updateBot(b, dt) {
     if (v) { mvx = v[0]; mvz = v[1]; wantYaw = Math.atan2(-mvx, -mvz); }
   }
   if (wantYaw !== null) b.yaw += clamp(angDiff(b.yaw, wantYaw), -7 * dt, 7 * dt);
-  b.pitch = b.target && b.visible ? clamp(Math.atan2(b.target.y + (b.target.crouch ? 0.8 : 1.25) - (b.y + 1.2), Math.hypot(b.target.x - b.x, b.target.z - b.z) || 1), -0.6, 0.6) : 0;   // for the gun pose only
+  b.pitch = b.target && b.visible ? clamp(Math.atan2(b.target.y + midH(b.target) - (b.y + 1.2), Math.hypot(b.target.x - b.x, b.target.z - b.z) || 1), -0.6, 0.6) : 0;   // for the gun pose only
   b.vx += (mvx - b.vx) * Math.min(1, dt * 9); b.vz += (mvz - b.vz) * Math.min(1, dt * 9);
   b.x += b.vx * dt; b.z += b.vz * dt; resolve(b); b.y = groundAt(b);
   b.speed = Math.hypot(b.vx, b.vz);
@@ -276,7 +276,7 @@ function onFire(e, m) {
   if (!Array.isArray(m.d) || m.d.length !== 3 || !m.d.every(Number.isFinite)) return;
   e.lastFire = T;
   let [dx, dy, dz] = m.d; const l = Math.hypot(dx, dy, dz); if (l < 0.5) return; dx /= l; dy /= l; dz /= l;
-  const eye = e.crouch ? 1.12 : 1.65, o = { x: e.x, y: e.y + eye, z: e.z };
+  const eye = eyeH(e), o = { x: e.x, y: e.y + eye, z: e.z };
   if (e.lean) { const lx = e.x + Math.cos(e.yaw) * e.lean * LEAN_EYE, lz = e.z - Math.sin(e.yaw) * e.lean * LEAN_EYE; if (hasLOS(e.x, o.y, e.z, lx, o.y, lz)) { o.x = lx; o.z = lz; } }   // shots come from the leaned eye
   const rt = clamp(Number.isFinite(m.rt) ? m.rt : T, T - REWIND_MAX, T);
   const maxT = W.melee ? W.range : 300, pellets = W.melee ? 1 : (W.pellets || 1), wi = WIDX[W.id] | 0, hits = new Map();
@@ -311,7 +311,7 @@ function onFire(e, m) {
 
 /* ================= GRENADES ================= */
 function throwNade(e, dir, speed, fuse = NADE_FUSE) {
-  const eye = e.crouch ? 1.12 : 1.65, ox = e.x, oy = e.y + eye, oz = e.z;
+  const eye = eyeH(e), ox = e.x, oy = e.y + eye, oz = e.z;
   let sx = ox + dir.x * 0.55, sy = oy - 0.1 + dir.y * 0.55, sz = oz + dir.z * 0.55;
   if (!hasLOS(ox, oy, oz, sx, sy, sz)) { sx = ox; sy = oy; sz = oz; }       // thrown from right at a wall: start from the eye
   grenades.push({ id: nextGid++, owner: e, x: sx, y: sy, z: sz, vx: dir.x * speed + e.vx * 0.5, vy: dir.y * speed + 2.5, vz: dir.z * speed + e.vz * 0.5, fuse });
@@ -342,7 +342,7 @@ function explode(g) {
   bcast({ type: 'boom', x: rnd2(g.x), y: rnd2(g.y), z: rnd2(g.z) });
   for (const v of ents.slice()) {
     if (!v.alive || (v.team === o.team && v !== o)) continue;       // no team damage, but you can hurt yourself
-    const cy = v.y + (v.crouch ? 0.6 : 0.95), d = Math.hypot(v.x - g.x, cy - g.y, v.z - g.z);
+    const cy = v.y + (v.prone ? 0.3 : v.crouch ? 0.6 : 0.95), d = Math.hypot(v.x - g.x, cy - g.y, v.z - g.z);
     if (d > NADE_RADIUS) continue;
     if (d > 0.9 && !hasLOS(g.x, g.y + 0.15, g.z, v.x, cy, v.z) && !hasLOS(g.x, g.y + 0.15, g.z, v.x, v.y + 0.25, v.z)) continue;   // walls shield you
     let dmg = NADE_DMG * (1 - d / NADE_RADIUS); if (v === o) dmg *= 0.5;
@@ -408,7 +408,7 @@ function tick(dt) {
   for (const e of ents) { const lo = e.lean * LEAN_HIT; e.hist.push({ t: T, x: e.x + Math.cos(e.yaw) * lo, y: e.y, z: e.z - Math.sin(e.yaw) * lo }); if (e.hist.length > 40) e.hist.shift(); }
   const live = ents.filter(e => !e.away);                      // players sitting in the lobby are not part of the world
   const snap = JSON.stringify({ type: 's', t: rnd2(T), tl: Math.max(0, rnd2(matchLeft)), sc: score, e: live.map(e =>
-    [e.id, rnd2(e.x), rnd2(e.y), rnd2(e.z), rnd2(e.yaw), Math.round(e.hp), e.alive ? 1 : 0, e.crouch ? 1 : 0, e.kills, e.deaths, rnd2(e.speed), e.ep, rnd2(e.lean), rnd2(e.pitch), WIDX[e.weapon] | 0]), g: grenades.map(g => [g.id, rnd2(g.x), rnd2(g.y), rnd2(g.z)]) });
+    [e.id, rnd2(e.x), rnd2(e.y), rnd2(e.z), rnd2(e.yaw), Math.round(e.hp), e.alive ? 1 : 0, e.prone ? 2 : e.crouch ? 1 : 0, e.kills, e.deaths, rnd2(e.speed), e.ep, rnd2(e.lean), rnd2(e.pitch), WIDX[e.weapon] | 0]), g: grenades.map(g => [g.id, rnd2(g.x), rnd2(g.y), rnd2(g.z)]) });
   for (const e of live) if (e.ws && e.ws.readyState === 1) e.ws.send(snap);
 }
 let lastT = Date.now();
@@ -499,7 +499,7 @@ function roomMsg(conn, m) {
     const n = [m.x, m.y, m.z, m.yaw, m.pitch, m.vx, m.vz]; if (!n.every(Number.isFinite)) return;
     me.x = clamp(m.x, -HALF + 0.4, HALF - 0.4); me.z = clamp(m.z, -HALF + 0.4, HALF - 0.4); me.y = clamp(m.y, 0, 12);
     me.yaw = m.yaw; me.pitch = clamp(m.pitch, -1.5, 1.5); me.vx = m.vx; me.vz = m.vz; me.speed = Math.hypot(m.vx, m.vz);
-    me.crouch = !!m.c; me.h = me.crouch ? 1.2 : 1.8;
+    const pose = m.c === 2 ? 2 : m.c ? 1 : 0; me.crouch = pose > 0; me.prone = pose === 2; me.h = POSE_H[pose];       // c: 0 standing, 1 crouching, 2 prone
     me.lean = Number.isFinite(m.l) ? clamp(m.l, -1, 1) : 0;
   } else if (m.type === 'fire') { if (!me.away) onFire(me, m); }
   else if (m.type === 'set_team') {                         // leader splits the lobby into two teams
