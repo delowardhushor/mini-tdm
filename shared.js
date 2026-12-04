@@ -130,7 +130,22 @@ function groundAt(e) {
   }
   return g;
 }
+/* body poses: 0 standing, 1 crouching, 2 prone (lying flat, head toward the facing direction). e.crouch is true for both crouch and prone, e.prone only for prone. */
+const POSE_H = [1.8, 1.2, 0.6];
+const eyeH = e => e.prone ? 0.5 : e.crouch ? 1.12 : 1.65;          // eye height above the feet
+const midH = e => e.prone ? 0.3 : e.crouch ? 0.8 : 1.25;           // where bots aim at (chest)
+function raySphere(o, d, cx, cy, cz, rr, tmax) {
+  const ox = o.x - cx, oy = o.y - cy, oz = o.z - cz, b = ox * d.x + oy * d.y + oz * d.z, c = ox * ox + oy * oy + oz * oz - rr * rr, disc = b * b - c;
+  if (disc < 0) return -1; const t = -b - Math.sqrt(disc); return t > 0 && t < tmax ? t : -1;
+}
 function hitEnt(e, o, d, tmax) {
+  if (e.prone) {                                                    // lying down: a head sphere in front and a row of body spheres behind it, along the facing direction
+    const fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw), th = raySphere(o, d, e.x + fx * 0.78, e.y + 0.26, e.z + fz * 0.78, 0.2, tmax);
+    let tb = -1; for (const k of [0.4, 0.05, -0.3, -0.65, -0.95]) { const t = raySphere(o, d, e.x + fx * k, e.y + 0.24, e.z + fz * k, 0.27, tmax); if (t > 0 && (tb < 0 || t < tb)) tb = t; }
+    if (th < 0 && tb < 0) return null;
+    if (th >= 0 && (tb < 0 || th <= tb + 0.4)) return { t: th, head: true };
+    return { t: tb, head: false };
+  }
   let th = -1;
   { const cx = e.x, cy = e.y + e.h - 0.2, cz = e.z, rr = 0.24; const ox = o.x - cx, oy = o.y - cy, oz = o.z - cz;
     const b = ox * d.x + oy * d.y + oz * d.z, c = ox * ox + oy * oy + oz * oz - rr * rr, disc = b * b - c;
@@ -250,5 +265,5 @@ const NADE_SPEED = 23, NADE_TOTAL = 5;   // 18 -> 23 m/s: ~1.5x the old throw di
 const WIDX = {}; WEAPONS.forEach((w, i) => { WIDX[w.id] = i; });
 const POIS = [[0, 14], [0, -14], [-17, 0], [17, 0], [-34, 24], [-34, 4], [34, -6], [34, -26], [26, 24], [-26, -24], [0, 0], [-20, -34], [20, 34], [-24, 30], [24, -30], [0, 32], [0, -32], [-45, 0], [45, 0], [-10, 20], [10, -20]];
 
-return { HALF, STEP, boxes, trees, buildings, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL };
+return { HALF, STEP, boxes, trees, buildings, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL };
 });

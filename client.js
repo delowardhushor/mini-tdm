@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const S = Shared;
-const { boxes, HALF, resolve, groundAt, worldShot, hasLOS, clamp, angDiff, TAU, LEAN_EYE, LEAN_BODY, LEAN_TILT, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL } = S;
+const { boxes, HALF, resolve, groundAt, worldShot, hasLOS, clamp, angDiff, TAU, LEAN_EYE, LEAN_BODY, LEAN_TILT, POSE_H, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL } = S;
 const WB = {}; for (const w of WEAPONS) WB[w.id] = w;
 const AUTO = /[?&]auto/.test(location.search);
 const $ = id => document.getElementById(id);
@@ -134,7 +134,7 @@ let clockOff = 0, clockInit = false, matchLeft = 300, nextIn = 0, targetScore = 
 const score = [0, 0];
 const info = new Map();          // id -> {name,team,bot,kills,deaths}
 const remotes = new Map();       // id -> render proxy of another player/bot
-const P = { x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, yaw: 0, pitch: 0, r: 0.4, h: 1.8, eye: 1.65, hp: 100, alive: false, onGround: true, crouch: false, respawnT: 0, shots: 0, hits: 0, hs: 0, team: 0, lean: 0 };
+const P = { x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, yaw: 0, pitch: 0, r: 0.4, h: 1.8, eye: 1.65, hp: 100, alive: false, onGround: true, crouch: false, prone: false, respawnT: 0, shots: 0, hits: 0, hs: 0, team: 0, lean: 0 };
 let lastKillerName = '';
 
 /* ================= CHARACTER MODELS ================= */
@@ -302,7 +302,7 @@ function makeSoldier(team) {
   root.add(model);
   // rifle is held at the right shoulder and follows the aim pitch; both arms are solved with two-bone IK onto its grips (see ch.aim)
   const pivot = new THREE.Group(); pivot.rotation.order = 'YXZ'; pivot.position.set(0.17, 1.38, 0); root.add(pivot);
-  let wg = null, curW = '', held = false;
+  let wg = null, curW = '', held = false, pose = 0;
   const applyHeld = () => { if (!wg) return; for (const c of wg.children) { if (c === wg.userData.flash) continue; c.visible = c === wg.userData.gren ? held : !held; } };
   const tcol = team === 0 ? 0x2f7bff : 0xff3322, bandM = new THREE.MeshBasicMaterial({ color: tcol, fog: false });
   for (const bn of ['mixamorigLeftArm', 'mixamorigRightArm']) {       // bright team armbands (geometry in cm: bone space)
@@ -328,11 +328,16 @@ function makeSoldier(team) {
     hit(f) { for (const m of bodyMats) m.emissive.copy(m.userData.base).lerp(HIT_C, f); },      // f 1 -> white flash, 0 -> normal
     update(dt, speed, alive) {
       if (!alive) return;
-      const w = speed < 0.3 ? 'Idle' : speed < 2.8 ? 'Walk' : 'Run'; play(w);
+      const w = pose === 2 || speed < 0.3 ? 'Idle' : speed < 2.8 ? 'Walk' : 'Run'; play(w);
       if (cur) cur.timeScale = w === 'Walk' ? clamp(speed / 1.6, 0.6, 1.8) : w === 'Run' ? clamp(speed / 4.4, 0.7, 1.6) : 1;
       mixer.update(dt);
     },
-    setCrouch(c) { model.scale.y = c ? 0.74 : 1; pivot.position.y = c ? 1.02 : 1.38; },
+    setPose(p) {                                   // 0 standing, 1 crouching, 2 prone: the body lies flat on its belly with the head pointing forward (-Z), centred on the root
+      if (p === pose) return; pose = p;
+      if (p === 2) { model.rotation.x = -Math.PI / 2; model.position.set(0, 0.14, 0.85); model.scale.y = 1; pivot.position.set(0.17, 0.3, -0.5); }
+      else { model.rotation.x = 0; model.position.set(0, 0, 0); model.scale.y = p === 1 ? 0.74 : 1; pivot.position.set(0.17, p === 1 ? 1.02 : 1.38, 0); }
+    },
+    setCrouch(c) { ch.setPose(c ? 1 : 0); },
     aim(pitch, swing = 0) {                        // call after the root has its final position/rotation for this frame; swing 0..1 = melee animation
       pivot.rotation.set(-pitch + (swing > 0 ? swingAng(swing) : 0), 0, 0); root.updateMatrixWorld(true);
       root.getWorldQuaternion(_rq);
@@ -382,7 +387,7 @@ function makeBlocky(team) {
   add(0.08, 0.13, 0.72, gunC, 0.05, 1.18, -0.55);
   const flash = FX.makeFlash(0.06); flash.rotation.y = Math.PI; flash.position.set(0.05, 1.2, -0.98); g.add(flash);
   let ph = 0;
-  const ch = { root, flash, aim() {}, setWeapon() {}, setHeld() {}, update(dt, speed, alive) { if (!alive) return; ph += speed * dt * 2.4; const sw = Math.sin(ph) * 0.75 * Math.min(1, speed / 3); legs[0].rotation.x = sw; legs[1].rotation.x = -sw; }, setCrouch(c) { g.scale.y = c ? 0.7 : 1; } };
+  const ch = { root, flash, aim() {}, setWeapon() {}, setHeld() {}, update(dt, speed, alive) { if (!alive) return; ph += speed * dt * 2.4; const sw = Math.sin(ph) * 0.75 * Math.min(1, speed / 3); legs[0].rotation.x = sw; legs[1].rotation.x = -sw; }, setCrouch(c) { g.scale.y = c ? 0.7 : 1; }, setPose(p) { g.scale.y = p === 2 ? 0.35 : p === 1 ? 0.7 : 1; } };
   root.userData.char = ch; return ch;
 }
 function makeChar(team, name, showName, ally = true, marker = true) {
@@ -476,7 +481,7 @@ let curId = 'rifle', cur = WB.rifle, loadoutIds = WEAPONS.map(w => w.id), swapT 
 const ammoBy = {};                                   // remembered ammo per weapon until you respawn
 let cooking = false, cook0 = 0, cookF = 0, cookTick = -1;     // grenade: pin pulled (cooking) since cook0, cookF = hand-raise animation 0..1
 let nadeCD = 0, bloom = 0, adsT = 0, sprintT = 0, vmKick = 0, walkT = 0, stepT = 0, deathCam = 0, camShake = 0, flashT = 0;
-const keys = {}; let mouseDown = false, ads = false, sens = 1;
+const keys = {}; let mouseDown = false, ads = false, sens = 1, proneOn = false, jumpBlock = false;
 
 /* ---- third-person view (V): camera behind the shoulder, your own soldier is drawn. Aiming (ADS) switches back to first person ---- */
 let tp = false, tpView = false, tpDist = 0, selfChar = null, selfTeam = -1;
@@ -490,7 +495,7 @@ function updateSelf(dt) {
   }
   const ch = selfChar, m = ch.root;
   m.visible = tpDist > 1.0;                                   // camera squeezed against a wall: hide the body so it doesn't fill the screen
-  ch.update(dt, Math.hypot(P.vx, P.vz), true); ch.setCrouch(P.crouch);
+  ch.update(dt, Math.hypot(P.vx, P.vz), true); ch.setPose(P.prone ? 2 : P.crouch ? 1 : 0);
   m.rotation.set(0, P.yaw, -P.lean * LEAN_TILT);
   m.position.set(P.x + Math.cos(P.yaw) * P.lean * LEAN_BODY, P.y, P.z - Math.sin(P.yaw) * P.lean * LEAN_BODY);
   ch.setWeapon(curId); ch.setHeld(cooking); ch.aim(P.pitch, swingT > 0 ? clamp(1 - swingT / swingDur, 0, 1) : 0); ch.flash.visible = flashT > 0 && !cur.melee;
@@ -718,7 +723,7 @@ function onRoster(list) {
     info.set(e.id, { name: e.name, team: e.team, bot: e.bot, kills: old ? old.kills : 0, deaths: old ? old.deaths : 0 });
     if (e.id === myId || remotes.has(e.id)) continue;
     const mesh = makeChar(e.team, e.name, true, e.team === myTeam).root; mesh.visible = false; scene.add(mesh);
-    remotes.set(e.id, { id: e.id, team: e.team, mesh, buf: [], x: 0, y: 0, z: 0, yaw: 0, h: 1.8, alive: false, crouch: false, speed: 0, ep: -1, walkPh: 0, deadT: 0, flashT: 0, lastShot: -99, seen: false });
+    remotes.set(e.id, { id: e.id, team: e.team, mesh, buf: [], x: 0, y: 0, z: 0, yaw: 0, h: 1.8, alive: false, crouch: false, prone: false, speed: 0, ep: -1, walkPh: 0, deadT: 0, flashT: 0, lastShot: -99, seen: false });
   }
 }
 function onSnap(m) {
@@ -730,7 +735,7 @@ function onSnap(m) {
     const id = a[0], i = info.get(id); if (i) { i.kills = a[8]; i.deaths = a[9]; }
     if (id === myId) { P.hp = a[5]; if (!a[6] && P.alive && state !== 'menu') setDead(''); continue; }
     const r = remotes.get(id); if (!r) continue;
-    r.buf.push({ t: m.t, x: a[1], y: a[2], z: a[3], yaw: a[4], alive: !!a[6], crouch: !!a[7], speed: a[10], ep: a[11], lean: a[12] || 0, pitch: a[13] || 0, wi: a[14] | 0 });
+    r.buf.push({ t: m.t, x: a[1], y: a[2], z: a[3], yaw: a[4], alive: !!a[6], crouch: !!a[7], pose: a[7] | 0, speed: a[10], ep: a[11], lean: a[12] || 0, pitch: a[13] || 0, wi: a[14] | 0 });
     if (r.buf.length > 24) r.buf.shift();
   }
 }
@@ -766,7 +771,7 @@ function updateRemotes(dt) {
     if (a.ep !== b.ep) { a = b; f = 0; }                       // respawn: don't slide across the map
     r.x = a.x + (b.x - a.x) * f; r.y = a.y + (b.y - a.y) * f; r.z = a.z + (b.z - a.z) * f;
     r.yaw = a.yaw + angDiff(a.yaw, b.yaw) * f; r.lean = (a.lean || 0) + ((b.lean || 0) - (a.lean || 0)) * f; r.pitch = (a.pitch || 0) + ((b.pitch || 0) - (a.pitch || 0)) * f;
-    const c = f >= 0.5 ? b : a; r.alive = c.alive; r.crouch = c.crouch; r.speed = b.speed; r.h = r.crouch ? 1.2 : 1.8;
+    const c = f >= 0.5 ? b : a; r.alive = c.alive; r.crouch = c.crouch; r.prone = c.pose === 2; r.speed = b.speed; r.h = POSE_H[c.pose | 0];
     const m = r.mesh, ch = m.userData.char;
     if (!r.alive) {
       if (ch.hit && r.hitOn) { ch.hit(0); r.hitOn = false; }
@@ -776,7 +781,7 @@ function updateRemotes(dt) {
       m.rotation.set(-df * A, r.yaw + (r.twist || 0) * e, -dr * A); m.position.set(r.x, r.y + e * 0.12, r.z); ch.flash.visible = false;
     } else {
       r.deadT = 0; r.deadFx = false; if (ch.hit) { const hf = r.hitT > 0 ? (r.hitT -= dt, Math.max(0, r.hitT) / 0.12) : 0; if (hf > 0 || r.hitOn) { ch.hit(hf); r.hitOn = hf > 0; } }
-      ch.update(dt, r.speed, true); ch.setCrouch(r.crouch); ch.setWeapon((WEAPONS[c.wi | 0] || WEAPONS[0]).id);
+      ch.update(dt, r.speed, true); ch.setPose(r.prone ? 2 : r.crouch ? 1 : 0); ch.setWeapon((WEAPONS[c.wi | 0] || WEAPONS[0]).id);
       m.rotation.set(0, r.yaw, -r.lean * LEAN_TILT); m.position.set(r.x + Math.cos(r.yaw) * r.lean * LEAN_BODY, r.y, r.z - Math.sin(r.yaw) * r.lean * LEAN_BODY); { const sw = r.swing0 ? (nowS() - r.swing0) / 0.45 : 1; ch.aim(r.pitch || 0, sw > 0 && sw < 1 ? sw : 0); }
       if (r.flashT > 0) { r.flashT -= dt; ch.flash.visible = r.flashT > 0; ch.flash.rotation.z = Math.random() * TAU; } else ch.flash.visible = false;
     }
@@ -824,7 +829,7 @@ function onBoom(m) {
 const _nd = new THREE.Vector3();
 function nadeLaunch() {                               // start position + velocity, exactly like the server's throwNade
   camera.updateMatrixWorld(true); _nd.set(0, 0, -1).applyQuaternion(camera.quaternion);
-  const dx = _nd.x, dy = _nd.y, dz = _nd.z, ox = P.x, oy = P.y + (P.crouch ? 1.12 : 1.65), oz = P.z;
+  const dx = _nd.x, dy = _nd.y, dz = _nd.z, ox = P.x, oy = P.y + (P.prone ? 0.5 : P.crouch ? 1.12 : 1.65), oz = P.z;
   let sx = ox + dx * 0.55, sy = oy - 0.1 + dy * 0.55, sz = oz + dz * 0.55;
   if (!hasLOS(ox, oy, oz, sx, sy, sz)) { sx = ox; sy = oy; sz = oz; }
   return { d: [dx, dy, dz], g: { x: sx, y: sy, z: sz, vx: dx * NADE_SPEED + P.vx * 0.5, vy: dy * NADE_SPEED + 2.5, vz: dz * NADE_SPEED + P.vz * 0.5 } };
@@ -880,7 +885,7 @@ function updateCook(dt) {
 /* ================= PLAYER ================= */
 function curSpread(cross) {
   let s = cur.spread + Math.min(Math.hypot(P.vx, P.vz) / 8, 1) * cur.move + bloom;
-  if (!P.onGround) s += 0.035; if (P.crouch) s *= 0.65; if (adsT > 0.5) s *= cur.adsMul || 0.45;
+  if (!P.onGround) s += 0.035; if (P.crouch) s *= 0.65; if (P.prone) s *= 0.7; if (adsT > 0.5) s *= cur.adsMul || 0.45;
   if (cross && cur.cone) s += cur.cone;                // shotgun: crosshair shows the pellet cone
   return s;
 }
@@ -938,14 +943,17 @@ function ejectCasing() {
 function startReload() { if (cooking || cur.melee || gun.reloading > 0 || gun.ammo >= gun.mag || !P.alive) return; gun.reloading = gun.reloadT; sfxReload(); ads = false; }
 
 function updatePlayer(dt, ctl) {
-  if (!P.alive) { P.lean = 0; deathCam = Math.min(deathCam + dt * 2, 1); P.respawnT = Math.max(0, P.respawnT - dt); el.resp.innerHTML = `Respawning in ${Math.max(1, Math.ceil(P.respawnT))}<small>${lastKillerName ? 'Eliminated by ' + esc(lastKillerName) : ''}</small>`; return; }
+  if (!P.alive) { proneOn = false; P.prone = false; P.lean = 0; deathCam = Math.min(deathCam + dt * 2, 1); P.respawnT = Math.max(0, P.respawnT - dt); el.resp.innerHTML = `Respawning in ${Math.max(1, Math.ceil(P.respawnT))}<small>${lastKillerName ? 'Eliminated by ' + esc(lastKillerName) : ''}</small>`; return; }
   const K = ctl ? keys : {};
   let fwd = (K.KeyW ? 1 : 0) - (K.KeyS ? 1 : 0), str = (K.KeyD ? 1 : 0) - (K.KeyA ? 1 : 0);
   if (IS_TOUCH && ctl) { fwd = touch.moveY; str = touch.moveX; }
-  P.crouch = !!(K.KeyC || K.ControlLeft || (IS_TOUCH && ctl && touch.crouch));
+  /* prone (Z toggles; C / Ctrl / Space stand you up again - Space doesn't jump on that press) */
+  let stoodUp = false; const jumpHeld = !!(K.Space || (IS_TOUCH && ctl && touch.jump)); if (!jumpHeld) jumpBlock = false;
+  if (proneOn && (K.Space || K.KeyC || K.ControlLeft || (IS_TOUCH && ctl && (touch.jump || touch.crouch)))) { proneOn = false; stoodUp = true; if (jumpHeld) jumpBlock = true; if (IS_TOUCH) { $('tbProne').classList.remove('on'); $('tbCrouch').classList.remove('on'); touch.crouch = false; } }
+  P.prone = proneOn; P.crouch = proneOn || !!(K.KeyC || K.ControlLeft || (IS_TOUCH && ctl && touch.crouch));
   const moving = Math.hypot(fwd, str) > 0.12;
   let wantLean = ((K.KeyE ? 1 : 0) - (K.KeyQ ? 1 : 0)) + (IS_TOUCH && ctl ? (touch.leanR ? 1 : 0) - (touch.leanL ? 1 : 0) : 0);
-  wantLean = clamp(wantLean, -1, 1);
+  wantLean = P.prone ? 0 : clamp(wantLean, -1, 1);                  // no leaning while lying down
   if (wantLean) {                                                    // can't lean into a wall
     const ey = P.y + P.eye, rx = Math.cos(P.yaw) * wantLean, rz = -Math.sin(P.yaw) * wantLean;
     if (!hasLOS(P.x, ey, P.z, P.x + rx * (LEAN_EYE + 0.15), ey, P.z + rz * (LEAN_EYE + 0.15))) wantLean = 0;
@@ -954,14 +962,14 @@ function updatePlayer(dt, ctl) {
   const wantSprint = (K.ShiftLeft || (IS_TOUCH && touch.moveY > 0.85 && Math.abs(touch.moveX) < 0.55)) && fwd > 0 && !P.crouch && !(mouseDown && (cur.melee || gun.ammo > 0)) && gun.reloading <= 0;
   sprintT += ((wantSprint && moving ? 1 : 0) - sprintT) * Math.min(1, dt * 10);
   const sprinting = sprintT > 0.5;
-  let speed = sprinting ? 8.2 : 5.3; if (P.crouch) speed = 2.6; if (ads) speed *= 0.6; if (gun.reloading > 0) speed *= 0.85; speed *= cur.speed;
+  let speed = sprinting ? 8.2 : 5.3; if (P.crouch) speed = 2.6; if (P.prone) speed = 1.1; if (ads) speed *= 0.6; if (gun.reloading > 0) speed *= 0.85; speed *= cur.speed;
   let wx = 0, wz = 0;
   if (moving) { const l = Math.hypot(fwd, str), mg = Math.min(1, l), f = fwd / l * mg, s = str / l * mg; wx = -Math.sin(P.yaw) * f + Math.cos(P.yaw) * s; wz = -Math.cos(P.yaw) * f + -Math.sin(P.yaw) * s; }
   const acc = P.onGround ? (moving ? 14 : 10) : 2.5;
   P.vx += (wx * speed - P.vx) * Math.min(1, acc * dt); P.vz += (wz * speed - P.vz) * Math.min(1, acc * dt);
-  if ((K.Space || (ctl && touch.jump)) && P.onGround) { P.vy = 7.3; P.onGround = false; }
-  P.h = P.crouch ? 1.2 : 1.8;
-  const eyeT = P.crouch ? 1.12 : 1.65; P.eye += (eyeT - P.eye) * Math.min(1, dt * 12);
+  if ((K.Space || (ctl && touch.jump)) && P.onGround && !stoodUp && !jumpBlock) { P.vy = 7.3; P.onGround = false; }
+  P.h = POSE_H[P.prone ? 2 : P.crouch ? 1 : 0];
+  const eyeT = P.prone ? 0.5 : P.crouch ? 1.12 : 1.65; P.eye += (eyeT - P.eye) * Math.min(1, dt * 12);
   P.x += P.vx * dt; P.z += P.vz * dt; resolve(P);
   P.x = clamp(P.x, -HALF + 0.4, HALF - 0.4); P.z = clamp(P.z, -HALF + 0.4, HALF - 0.4);
   P.vy -= 21 * dt; P.y += P.vy * dt;
@@ -1049,6 +1057,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Tab') { e.preventDefault(); showBoard = true; }
   if (e.repeat) return;
   keys[e.code] = true;
+  if (e.code === 'KeyZ' && state === 'playing' && locked && P.alive) { proneOn = !proneOn; showMsg(proneOn ? 'PRONE' : 'STANDING', '#fff', 500); }
   if (e.code === 'KeyR' && state === 'playing' && locked) startReload();
   if (e.code === 'KeyG' && state === 'playing' && locked) startCook();
   if (/^Digit[1-7]$/.test(e.code) && state === 'playing' && locked) selectWeapon(loadoutIds[+e.code.slice(5) - 1]);
@@ -1127,6 +1136,7 @@ const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, le
     else if (a === 'leanL') touch.leanL = on;
     else if (a === 'leanR') touch.leanR = on;
     else if (on && a === 'ads') { ads = !ads && gun.reloading <= 0 && !cur.melee; b.classList.toggle('on', ads); }
+    else if (on && a === 'prone') { proneOn = !proneOn && P.alive; b.classList.toggle('on', proneOn); }
     else if (on && a === 'crouch') { touch.crouch = !touch.crouch; b.classList.toggle('on', touch.crouch); }
     else if (on && a === 'reload') startReload();
     else if (a === 'nade') { if (on) startCook(); else cancelCook(true); }
@@ -1164,7 +1174,7 @@ const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, le
 /* ================= MAIN LOOP ================= */
 setInterval(() => {
   if (!P.alive || (state !== 'playing' && state !== 'ended')) return;
-  net({ type: 'st', x: +P.x.toFixed(3), y: +P.y.toFixed(3), z: +P.z.toFixed(3), yaw: +P.yaw.toFixed(4), pitch: +P.pitch.toFixed(4), vx: +P.vx.toFixed(2), vz: +P.vz.toFixed(2), c: P.crouch ? 1 : 0, l: +P.lean.toFixed(2), ep });
+  net({ type: 'st', x: +P.x.toFixed(3), y: +P.y.toFixed(3), z: +P.z.toFixed(3), yaw: +P.yaw.toFixed(4), pitch: +P.pitch.toFixed(4), vx: +P.vx.toFixed(2), vz: +P.vz.toFixed(2), c: P.prone ? 2 : P.crouch ? 1 : 0, l: +P.lean.toFixed(2), ep });
 }, 33);
 
 let last = performance.now();

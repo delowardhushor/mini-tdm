@@ -165,7 +165,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 #tbReload{right:128px;bottom:98px;width:52px;height:52px;font-size:10px}
 #tbNade{right:200px;bottom:92px;width:52px;height:52px;font-size:20px}
 #tbLeanL{left:38px;bottom:206px;width:50px;height:50px;font-size:9px}#tbLeanR{left:98px;bottom:206px;width:50px;height:50px;font-size:9px}
-#tbCrouch{right:200px;bottom:30px;width:52px;height:52px;font-size:9px}
+#tbCrouch{right:200px;bottom:30px;width:52px;height:52px;font-size:9px}#tbProne{right:262px;bottom:30px;width:52px;height:52px;font-size:9px}
 #tbView{right:206px;bottom:152px;width:44px;height:44px;font-size:9px}
 #tbLeave{left:10px;top:122px;width:34px;height:34px;font-size:14px}
 #rotate{position:fixed;inset:0;background:#05080e;z-index:50;display:none;align-items:center;justify-content:center;text-align:center;font-size:20px;letter-spacing:2px;line-height:2}
@@ -228,6 +228,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
   <button class="tb" id="tbAds" data-act="ads">AIM</button>
   <button class="tb" id="tbJump" data-act="jump">JUMP</button>
   <button class="tb" id="tbCrouch" data-act="crouch">CROUCH</button>
+  <button class="tb" id="tbProne" data-act="prone">PRONE</button>
   <button class="tb" id="tbLeanL" data-act="leanL">◀ PEEK</button>
   <button class="tb" id="tbLeanR" data-act="leanR">PEEK ▶</button>
   <button class="tb" id="tbReload" data-act="reload">RELOAD</button>
@@ -244,7 +245,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
     <div><b>W A S D</b>Move</div><div><b>MOUSE</b>Aim</div>
     <div><b>LEFT CLICK</b>Fire</div><div><b>RIGHT CLICK</b>Aim down sights</div>
     <div><b>SHIFT</b>Sprint</div><div><b>C</b>Crouch</div>
-    <div><b>SPACE</b>Jump</div><div><b>R</b>Reload</div>
+    <div><b>Z</b>Prone (lie down, you can shoot)</div><div><b>SPACE</b>Jump / stand up</div><div><b>R</b>Reload</div>
     <div><b>Q / E</b>Lean (peek) left / right</div><div><b>HOLD G</b>Cook grenade (release = put back)</div><div><b>CLICK</b>(holding G) throw</div><div><b>1 – 7 / WHEEL</b>Pick weapon</div><div><b>V</b>Third-person view</div><div><b>TAB</b>Scoreboard</div><div><b>ESC</b>Pause</div>
   </div>
   <div class="sens">Sensitivity <input id="sens" type="range" min="0.3" max="3" step="0.05" value="1"></div>
