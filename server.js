@@ -9,7 +9,7 @@ const S = require('./shared.js');
 const { clamp, angDiff, hasLOS, resolve, groundAt, findPath, worldShot, rayWorld, grenadeStep, POIS, HALF, POSE_H, eyeH, midH } = S;
 
 const PORT = parseInt(process.env.PORT, 10) || 3000;
-const SPAWN_PROT = 4;                                            // seconds nobody can hurt you after (re)spawning
+const SPAWN_PROT = 5;                                           // seconds nobody can hurt you after (re)spawning
 const REJOIN_GRACE = 90;                                         // seconds your seat (team, kills, deaths) is kept after a reload / dropped connection
 const TEAM_SIZE = 4, MAX_HUMANS = 8, TARGET = 30, MATCH_TIME = 300, INTERMISSION = 12;
 const MAX_ROOMS = parseInt(process.env.MAX_ROOMS, 10) || 6;      // each room runs its own 30 Hz simulation + bots, so cap them for small servers
