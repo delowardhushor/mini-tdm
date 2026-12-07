@@ -121,6 +121,15 @@ button.ghost{background:transparent;color:#fff;border:2px solid rgba(255,255,255
 #stats{margin:12px 0;font-size:16px;opacity:.9;line-height:1.7}
 #endboard{width:620px;max-width:95vw;margin-top:8px}
 
+#prot{bottom:34%;left:50%;transform:translateX(-50%);font-size:15px;font-weight:800;letter-spacing:2px;color:#9fd2ff;display:none;padding:4px 14px;background:rgba(20,60,110,.55);border:1px solid rgba(150,210,255,.6)}
+#prot b{font-variant-numeric:tabular-nums;margin-left:6px}
+body.prot #vitals .bar{border-color:#8cf;box-shadow:0 0 8px #6bf}body.prot #vitals .bar i{background:#6bd0ff!important}
+#controls{z-index:40}
+#ctlList{width:min(520px,94vw);max-height:62vh;overflow:auto;margin:6px 0 10px;text-align:left}
+.crow{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:5px 12px;background:rgba(10,14,20,.78);margin:3px 0;font-size:15px}
+.ckey{margin:0;min-width:130px;padding:6px 14px;font-size:13px;letter-spacing:1px;background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.35)}.ckey:hover{background:rgba(255,255,255,.28)}
+.ckey.wait{background:#ff9d2e;color:#111;border-color:#ff9d2e}
+.cfix{font-size:12px;opacity:.65;padding:8px 4px;letter-spacing:1px;text-align:center}
 /* ---- state-based visibility ---- */
 body:not([data-state=playing]):not([data-state=ended]) :is(.hud,#cross,#hit){display:none}
 html,body{touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
@@ -203,7 +212,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <div id="topbar" class="hud"><div class="b" id="sB">0</div><div class="t"><span id="timer">5:00</span><small>FIRST TO 30</small></div><div class="r" id="sR">0</div></div>
 <div id="rdot" class="hud"></div>
 
-<div id="cook" class="hud"><div class="n" id="cookT">5.0</div><div class="bar"><i id="cookBar"></i></div><small>💣 HOLD [G] · [CLICK] THROW · RELEASE = PUT BACK</small></div>
+<div id="cook" class="hud"><div class="n" id="cookT">5.0</div><div class="bar"><i id="cookBar"></i></div><small>💣 HOLD [<span class="kb-nade">G</span>] · [CLICK] THROW · RELEASE = PUT BACK</small></div>
 <div id="wbar" class="hud"></div>
 <div id="cross"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i></div>
 <div id="hit"></div>
@@ -214,8 +223,9 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <div id="msg" class="hud"></div>
 <div id="mmwrap" class="hud"><canvas id="mm" width="340" height="340"></canvas></div>
 <div id="vitals" class="hud"><div class="num"><span id="hp">100</span></div><div class="bar"><i id="hpbar"></i></div></div>
-<div id="ammo" class="hud"><div class="n"><span id="mag">30</span> <small id="ammoSub">/ ∞</small></div><div class="w" id="wname">ASSAULT RIFLE</div><div id="gren">💣 <span id="nades">2</span> &nbsp;<small>[G]</small></div></div>
+<div id="ammo" class="hud"><div class="n"><span id="mag">30</span> <small id="ammoSub">/ ∞</small></div><div class="w" id="wname">ASSAULT RIFLE</div><div id="gren">💣 <span id="nades">2</span> &nbsp;<small>[<span class="kb-nade">G</span>]</small></div></div>
 <div id="respawn" class="hud"></div>
+<div id="prot" class="hud">🛡 SPAWN PROTECTION <b id="protT">4.0</b></div>
 <div id="board" class="hud"></div>
 <div id="tl0" class="hud tl b"></div><div id="tl1" class="hud tl r"></div>
 
@@ -253,13 +263,8 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <div id="menu" class="screen on">
   <h1>MINI <span>TDM</span></h1>
   <p class="sub">UP TO 8 PLAYERS (4 vs 4) &nbsp;·&nbsp; BOTS FILL EMPTY SLOTS &nbsp;·&nbsp; FIRST TO 30 KILLS OR 5 MINUTES</p>
-  <div class="keys">
-    <div><b>W A S D</b>Move</div><div><b>MOUSE</b>Aim</div>
-    <div><b>LEFT CLICK</b>Fire</div><div><b>RIGHT CLICK</b>Aim down sights</div>
-    <div><b>SHIFT</b>Sprint</div><div><b>C</b>Crouch</div>
-    <div><b>Z</b>Prone (lie down, you can shoot)</div><div><b>SPACE</b>Jump / stand up</div><div><b>R</b>Reload</div>
-    <div><b>Q / E</b>Lean (peek) left / right</div><div><b>HOLD G</b>Cook grenade (release = put back)</div><div><b>CLICK</b>(holding G) throw</div><div><b>1 – 7 / WHEEL</b>Pick weapon</div><div><b>V</b>Third-person view</div><div><b>TAB</b>Scoreboard</div><div><b>ESC</b>Pause</div>
-  </div>
+  <div class="keys" id="keysHelp"></div>
+  <button class="ghost" data-open-controls style="margin:2px 0 0;padding:7px 22px;font-size:13px">⌨ CHANGE CONTROLS</button>
   <div class="sens">Sensitivity <input id="sens" type="range" min="0.3" max="3" step="0.05" value="1"></div>
   <div class="sens" id="gfxRow">Graphics <select id="gfx"><option value="high">High (bloom, smooth edges)</option><option value="low">Low (faster)</option></select></div>
   <div class="sens">Volume <input id="vol" type="range" min="0" max="1" step="0.05" value="0.55"></div>
@@ -270,11 +275,13 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
   <div id="status"></div><div id="online"></div>
 </div>
 
-<div id="pause" class="screen"><h2>PAUSED</h2><p class="sub">CLICK TO CONTINUE</p><button id="resumeBtn">CONTINUE</button><button id="leaveGameBtn" class="ghost">LEAVE MATCH</button></div>
+<div id="pause" class="screen"><h2>PAUSED</h2><p class="sub">CLICK TO CONTINUE</p><button id="resumeBtn">CONTINUE</button><button id="leaveGameBtn" class="ghost">LEAVE MATCH</button><button class="ghost" data-open-controls>⌨ CHANGE CONTROLS</button></div>
 
 <div id="rooms" class="screen"><h2>LIVE LOBBIES</h2><p class="sub" id="roomsSub">JOIN A LOBBY OR CREATE YOUR OWN</p><div id="roomList"></div><div id="roomsErr"></div><button id="createBtn">CREATE LOBBY</button><button id="roomsBack" class="ghost">← BACK</button></div>
 
-<div id="disc" class="screen"><h2>DISCONNECTED</h2><p class="sub">THE SERVER CLOSED THE CONNECTION</p><button onclick="location.reload()">RECONNECT</button></div>
+<div id="disc" class="screen"><h2>DISCONNECTED</h2><p class="sub">THE CONNECTION WAS LOST · YOUR TEAM AND KILLS ARE KEPT FOR 90 SECONDS</p><button onclick="location.reload()">RECONNECT</button></div>
+
+<div id="controls" class="screen"><h2>CONTROLS</h2><p class="sub">CLICK A KEY, THEN PRESS THE NEW ONE · SAVED ON THIS DEVICE</p><div id="ctlList"></div><div><button id="ctlReset" class="ghost">RESET TO DEFAULT</button> <button id="ctlDone">DONE</button></div></div>
 
 <div id="end" class="screen"><h2 id="endTitle">VICTORY</h2><p class="sub" id="endSub"></p><div id="endboard"></div><div id="stats"></div><p class="sub" id="endNext"></p></div>
 
@@ -293,6 +300,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <script src="fx.js"></script>
 <script src="post.js"></script>
 <script src="voice.js"></script>
+<script src="binds.js"></script>
 <script src="audio.js"></script>
 <script src="client.js"></script>
 </body>

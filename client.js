@@ -564,7 +564,7 @@ function voiceUI() {
   const b = $('voiceBtn'), off = $('voiceOff'), hud = $('micHud'); if (!b) return;
   b.textContent = !Voice.on ? '🎤 JOIN VOICE CHAT' : Voice.muted ? '🔇 MUTED — click to unmute' : '🎤 MIC ON — click to mute'; b.classList.toggle('on', Voice.on && !Voice.muted); b.classList.toggle('muted', Voice.on && Voice.muted);
   off.style.display = Voice.on ? 'inline-block' : 'none';
-  hud.style.display = Voice.on ? 'block' : 'none'; hud.textContent = Voice.muted ? '🔇 MUTED [M]' : (Voice.localTalking ? '🎤 TALKING' : '🎤 MIC ON [M]'); hud.classList.toggle('talk', Voice.localTalking && !Voice.muted); hud.classList.toggle('muted', Voice.muted);
+  hud.style.display = Voice.on ? 'block' : 'none'; hud.textContent = Voice.muted ? `🔇 MUTED [${Binds.key('mute')}]` : (Voice.localTalking ? '🎤 TALKING' : `🎤 MIC ON [${Binds.key('mute')}]`); hud.classList.toggle('talk', Voice.localTalking && !Voice.muted); hud.classList.toggle('muted', Voice.muted);
   for (const el of document.querySelectorAll('#lbList .pill[data-pid]')) { const id = +el.dataset.pid; el.classList.toggle('talk', id === myId ? Voice.localTalking : Voice.isTalking(id)); }
 }
 Voice.st.onChange = voiceUI;
@@ -654,12 +654,16 @@ const serverNow = () => nowS() + clockOff;
 const renderTime = () => serverNow() - 0.1;      // remote players are drawn 100ms in the past
 function net(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 
+/* random id of this browser tab, kept across reloads (sessionStorage): when the page is reloaded or the connection drops, the server hands you the same seat back (team, kills, deaths) */
+function sessionToken() {
+  try { let t = sessionStorage.getItem('tdm_tok'); if (!t) { t = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''); sessionStorage.setItem('tdm_tok', t); } return t; } catch (e) { return null; }
+}
 function connect(name) {
   setState('connecting'); setStatus('Connecting…');
   let sock; try { sock = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host); }
   catch (e) { return fail('Could not open connection'); }
   let opened = false;
-  ws.onopen = () => { opened = true; net({ type: 'hello', name }); };       // the server answers with the list of lobbies
+  ws.onopen = () => { opened = true; net({ type: 'hello', name, token: sessionToken() }); };       // the server answers with the list of lobbies
   ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
   ws.onclose = () => {
     if (sock !== ws) return;                                                // we closed it ourselves (BACK to the menu)
@@ -723,7 +727,7 @@ function onMsg(m) {
     case 'rtc': Voice.signal(m.from, m.data); break;                          // voice-chat set-up message from another player
     case 's': onSnap(m); break;
     case 'spawn':
-      P.x = m.x; P.y = m.y; P.z = m.z; P.yaw = m.yaw; P.pitch = 0; P.vx = P.vz = P.vy = 0; ep = m.ep; P.hp = 100; P.alive = true;
+      P.x = m.x; P.y = m.y; P.z = m.z; P.yaw = m.yaw; P.pitch = 0; P.vx = P.vz = P.vy = 0; ep = m.ep; P.hp = 100; P.alive = true; P.prot = m.prot || 0;
       cooking = false; for (const k in ammoBy) delete ammoBy[k]; if (m.w) selectWeapon(m.w, true); swapT = 0; gun.cd = 0; vmDip = 0;      // you respawn with the weapon you died with; every weapon has a full mag again
       if (loadoutIds.length > 1) { const wb = $('wbar'); wb.classList.remove('pulse'); void wb.offsetWidth; wb.classList.add('pulse'); }   // reminder: pick a weapon from the bar
       gun.ammo = gun.mag; gun.reloading = 0; gun.nades = m.n == null ? 2 : m.n; nadeCD = 0; bloom = 0; deathCam = 0; el.resp.style.display = 'none';
@@ -733,6 +737,7 @@ function onMsg(m) {
     case 'nades': gun.nades = m.n; break;
     case 'boom': onBoom(m); break;
     case 'hit': P.hits++; if (m.h) P.hs++; hitmarker(!!m.h, !!m.k); sfxHit(!!m.h, !!m.k); break;
+    case 'shield': showMsg('🛡 SPAWN PROTECTED', '#9fd2ff', 500); break;                     // the enemy you shot has just spawned
     case 'dmg': damageFlash(); dirIndicator(m.ax, m.az); sfxHurt(); break;
     case 'kill': {
       feed(m.a, m.v, m.h, m.g);
@@ -770,7 +775,7 @@ function onSnap(m) {
     const id = a[0], i = info.get(id); if (i) { i.kills = a[8]; i.deaths = a[9]; }
     if (id === myId) { P.hp = a[5]; if (!a[6] && P.alive && state !== 'menu') setDead(''); continue; }
     const r = remotes.get(id); if (!r) continue;
-    r.buf.push({ t: m.t, x: a[1], y: a[2], z: a[3], yaw: a[4], alive: !!a[6], crouch: !!a[7], pose: a[7] | 0, speed: a[10], ep: a[11], lean: a[12] || 0, pitch: a[13] || 0, wi: a[14] | 0 });
+    r.buf.push({ t: m.t, x: a[1], y: a[2], z: a[3], yaw: a[4], alive: !!a[6], crouch: !!a[7], pose: a[7] | 0, speed: a[10], ep: a[11], lean: a[12] || 0, pitch: a[13] || 0, wi: a[14] | 0, prot: a[15] | 0 });
     if (r.buf.length > 24) r.buf.shift();
   }
 }
@@ -795,7 +800,7 @@ function onSwing(m) {                                // another player's knife /
 }
 function setDead(killer) {
   if (!P.alive) return;
-  cooking = false; P.alive = false; P.hp = 0; P.respawnT = 4; deathCam = 0; lastKillerName = killer; mouseDown = false; ads = false;
+  cooking = false; P.alive = false; P.prot = 0; P.hp = 0; P.respawnT = 4; deathCam = 0; lastKillerName = killer; mouseDown = false; ads = false;
   el.resp.style.display = 'block';
 }
 
@@ -986,21 +991,22 @@ function startReload() { if (cooking || cur.melee || gun.reloading > 0 || gun.am
 function updatePlayer(dt, ctl) {
   if (!P.alive) { proneOn = false; P.prone = false; P.lean = 0; deathCam = Math.min(deathCam + dt * 2, 1); P.respawnT = Math.max(0, P.respawnT - dt); el.resp.innerHTML = `Respawning in ${Math.max(1, Math.ceil(P.respawnT))}<small>${lastKillerName ? 'Eliminated by ' + esc(lastKillerName) : ''}</small>`; return; }
   const K = ctl ? keys : {};
-  let fwd = (K.KeyW ? 1 : 0) - (K.KeyS ? 1 : 0), str = (K.KeyD ? 1 : 0) - (K.KeyA ? 1 : 0);
+  const kc = Binds.map;
+  let fwd = (K[kc.fwd] ? 1 : 0) - (K[kc.back] ? 1 : 0), str = (K[kc.right] ? 1 : 0) - (K[kc.left] ? 1 : 0);
   if (IS_TOUCH && ctl) { fwd = touch.moveY; str = touch.moveX; }
-  /* prone (Z toggles; C / Ctrl / Space stand you up again - Space doesn't jump on that press) */
-  let stoodUp = false; const jumpHeld = !!(K.Space || (IS_TOUCH && ctl && touch.jump)); if (!jumpHeld) jumpBlock = false;
-  if (proneOn && (K.Space || K.KeyC || K.ControlLeft || (IS_TOUCH && ctl && (touch.jump || touch.crouch)))) { proneOn = false; stoodUp = true; if (jumpHeld) jumpBlock = true; if (IS_TOUCH) { $('tbProne').classList.remove('on'); $('tbCrouch').classList.remove('on'); touch.crouch = false; } }
-  P.prone = proneOn; P.crouch = proneOn || !!(K.KeyC || K.ControlLeft || (IS_TOUCH && ctl && touch.crouch));
+  /* prone (the prone key toggles; crouch / Ctrl / jump stand you up again - Space doesn't jump on that press) */
+  let stoodUp = false; const jumpHeld = !!(K[kc.jump] || (IS_TOUCH && ctl && touch.jump)); if (!jumpHeld) jumpBlock = false;
+  if (proneOn && (K[kc.jump] || K[kc.crouch] || K.ControlLeft || (IS_TOUCH && ctl && (touch.jump || touch.crouch)))) { proneOn = false; stoodUp = true; if (jumpHeld) jumpBlock = true; if (IS_TOUCH) { $('tbProne').classList.remove('on'); $('tbCrouch').classList.remove('on'); touch.crouch = false; } }
+  P.prone = proneOn; P.crouch = proneOn || !!(K[kc.crouch] || K.ControlLeft || (IS_TOUCH && ctl && touch.crouch));
   const moving = Math.hypot(fwd, str) > 0.12;
-  let wantLean = ((K.KeyE ? 1 : 0) - (K.KeyQ ? 1 : 0)) + (IS_TOUCH && ctl ? (touch.leanR ? 1 : 0) - (touch.leanL ? 1 : 0) : 0);
+  let wantLean = ((K[kc.leanR] ? 1 : 0) - (K[kc.leanL] ? 1 : 0)) + (IS_TOUCH && ctl ? (touch.leanR ? 1 : 0) - (touch.leanL ? 1 : 0) : 0);
   wantLean = P.prone ? 0 : clamp(wantLean, -1, 1);                  // no leaning while lying down
   if (wantLean) {                                                    // can't lean into a wall
     const ey = P.y + P.eye, rx = Math.cos(P.yaw) * wantLean, rz = -Math.sin(P.yaw) * wantLean;
     if (!hasLOS(P.x, ey, P.z, P.x + rx * (LEAN_EYE + 0.15), ey, P.z + rz * (LEAN_EYE + 0.15))) wantLean = 0;
   }
   P.lean += (wantLean - P.lean) * Math.min(1, dt * 12);
-  const wantSprint = (K.ShiftLeft || (IS_TOUCH && touch.moveY > 0.85 && Math.abs(touch.moveX) < 0.55)) && fwd > 0 && !P.crouch && !(mouseDown && (cur.melee || gun.ammo > 0)) && gun.reloading <= 0;
+  const wantSprint = (K[kc.sprint] || (IS_TOUCH && touch.moveY > 0.85 && Math.abs(touch.moveX) < 0.55)) && fwd > 0 && !P.crouch && !(mouseDown && (cur.melee || gun.ammo > 0)) && gun.reloading <= 0;
   sprintT += ((wantSprint && moving ? 1 : 0) - sprintT) * Math.min(1, dt * 10);
   const sprinting = sprintT > 0.5;
   let speed = sprinting ? 8.2 : 5.3; if (P.crouch) speed = 2.6; if (P.prone) speed = 1.1; if (ads) speed *= 0.6; if (gun.reloading > 0) speed *= 0.85; speed *= cur.speed;
@@ -1008,7 +1014,7 @@ function updatePlayer(dt, ctl) {
   if (moving) { const l = Math.hypot(fwd, str), mg = Math.min(1, l), f = fwd / l * mg, s = str / l * mg; wx = -Math.sin(P.yaw) * f + Math.cos(P.yaw) * s; wz = -Math.cos(P.yaw) * f + -Math.sin(P.yaw) * s; }
   const acc = P.onGround ? (moving ? 14 : 10) : 2.5;
   P.vx += (wx * speed - P.vx) * Math.min(1, acc * dt); P.vz += (wz * speed - P.vz) * Math.min(1, acc * dt);
-  if ((K.Space || (ctl && touch.jump)) && P.onGround && !stoodUp && !jumpBlock) { P.vy = 7.3; P.onGround = false; }
+  if ((K[kc.jump] || (ctl && touch.jump)) && P.onGround && !stoodUp && !jumpBlock) { P.vy = 7.3; P.onGround = false; }
   P.h = POSE_H[P.prone ? 2 : P.crouch ? 1 : 0];
   const eyeT = P.prone ? 0.5 : P.crouch ? 1.12 : 1.65; P.eye += (eyeT - P.eye) * Math.min(1, dt * 12);
   P.x += P.vx * dt; P.z += P.vz * dt; resolve(P);
@@ -1095,18 +1101,19 @@ function lockPointer() { if (AUTO || IS_TOUCH) return; try { const r = canvas.re
 
 addEventListener('keydown', e => {
   if (e.target && e.target.tagName === 'INPUT') return;
-  if (e.code === 'Tab') { e.preventDefault(); showBoard = true; }
+  const kc = Binds.map;
+  if (e.code === kc.board) { e.preventDefault(); showBoard = true; }
   if (e.repeat) return;
   keys[e.code] = true;
-  if (e.code === 'KeyM' && Voice.on) { Voice.toggleMute(); showMsg(Voice.muted ? 'MIC MUTED' : 'MIC ON', '#fff', 800); }
-  if (e.code === 'KeyZ' && state === 'playing' && locked && P.alive) { proneOn = !proneOn; showMsg(proneOn ? 'PRONE' : 'STANDING', '#fff', 500); }
-  if (e.code === 'KeyR' && state === 'playing' && locked) startReload();
-  if (e.code === 'KeyG' && state === 'playing' && locked) startCook();
+  if (e.code === kc.mute && Voice.on) { Voice.toggleMute(); showMsg(Voice.muted ? 'MIC MUTED' : 'MIC ON', '#fff', 800); }
+  if (e.code === kc.prone && state === 'playing' && locked && P.alive) { proneOn = !proneOn; showMsg(proneOn ? 'PRONE' : 'STANDING', '#fff', 500); }
+  if (e.code === kc.reload && state === 'playing' && locked) startReload();
+  if (e.code === kc.nade && state === 'playing' && locked) startCook();
   if (/^Digit[1-7]$/.test(e.code) && state === 'playing' && locked) selectWeapon(loadoutIds[+e.code.slice(5) - 1]);
-  if (e.code === 'KeyV' && state === 'playing' && locked) toggleView();
-  if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
+  if (e.code === kc.view && state === 'playing' && locked) toggleView();
+  if (['Space', 'ArrowUp', 'ArrowDown', kc.jump, kc.board].includes(e.code)) e.preventDefault();
 });
-addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'KeyG') cancelCook(true); if (e.code === 'Tab') { showBoard = false; el.board.style.display = 'none'; } });
+addEventListener('keyup', e => { keys[e.code] = false; if (e.code === Binds.map.nade) cancelCook(true); if (e.code === Binds.map.board) { showBoard = false; el.board.style.display = 'none'; } });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseDown = false; ads = false; cancelCook(true); });
 canvas.addEventListener('mousedown', e => { if (!locked) return; if (e.button === 0) { if (cooking) { throwNadeLocal(); return; } mouseDown = true; } if (e.button === 2) ads = gun.reloading <= 0 && !cur.melee && !cooking; });
 addEventListener('wheel', e => { if (!locked || state !== 'playing' || loadoutIds.length < 2) return; const i = loadoutIds.indexOf(curId); selectWeapon(loadoutIds[(i + (e.deltaY > 0 ? 1 : -1) + loadoutIds.length) % loadoutIds.length]); }, { passive: true });
@@ -1132,6 +1139,18 @@ $('amode').addEventListener('change', e => { aPrefs.mode = e.target.value; apply
 addEventListener('change', e => { if (e.target.id === 'vol' || e.target.id === 'amode') try { localStorage.setItem('tdm_vol', aPrefs.vol); localStorage.setItem('tdm_amode', aPrefs.mode); } catch (er) {} });
 try { const n = localStorage.getItem('tdm_name'); if (n) $('name').value = n; const s = localStorage.getItem('tdm_sens'); if (s) { $('sens').value = s; sens = parseFloat(s); } } catch (e) {}
 $('sens').addEventListener('change', e => { try { localStorage.setItem('tdm_sens', e.target.value); } catch (er) {} });
+/* on-screen key labels follow the chosen controls */
+Binds.refresh = () => {
+  for (const n of document.querySelectorAll('.kb-nade')) n.textContent = Binds.key('nade');
+  const K = a => Binds.key(a);
+  const move = ['fwd', 'left', 'back', 'right'].map(K).join(' ');
+  const rows = [[move, 'Move'], ['MOUSE', 'Aim'], ['LEFT CLICK', 'Fire'], ['RIGHT CLICK', 'Aim down sights'], [K('sprint'), 'Sprint'], [K('crouch'), 'Crouch'],
+    [K('prone'), 'Prone (lie down, you can shoot)'], [K('jump'), 'Jump / stand up'], [K('reload'), 'Reload'], [K('leanL') + ' / ' + K('leanR'), 'Lean (peek) left / right'],
+    ['HOLD ' + K('nade'), 'Cook grenade (release = put back)'], ['CLICK', '(holding ' + K('nade') + ') throw'], ['1 – 7 / WHEEL', 'Pick weapon'], [K('view'), 'Third-person view'],
+    [K('board'), 'Scoreboard'], ['ESC', 'Pause'], [K('mute'), 'Mute / unmute microphone']];
+  $('keysHelp').innerHTML = rows.map(([k, t]) => `<div><b>${esc(k)}</b>${esc(t)}</div>`).join('');
+};
+Binds.refresh();
 function play() {
   const name = ($('name').value || 'Player').trim().slice(0, 14) || 'Player';
   try { localStorage.setItem('tdm_name', name); } catch (e) {}
@@ -1228,6 +1247,7 @@ setInterval(() => {
 }, 33);
 
 let last = performance.now();
+let protOn = false;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = clamp((now - last) / 1000, 0, 0.05); last = now; Voice.tick(dt);
@@ -1242,6 +1262,8 @@ function frame(now) {
     if (state === 'ended') { nextIn = Math.max(0, nextIn - dt); $('endNext').textContent = `NEXT MATCH IN ${Math.ceil(nextIn)}`; }
   }
   updateCamera(dt); updateSelf(dt); updateCook(dt); updateRays(dt, state === 'playing');
+  if (P.prot > 0) P.prot = P.alive && inGame ? Math.max(0, P.prot - dt) : 0;
+  { const on = P.prot > 0; if (on !== protOn) { protOn = on; document.body.classList.toggle('prot', on); $('prot').style.display = on ? 'block' : 'none'; } if (on) $('protT').textContent = P.prot.toFixed(1); }
   const hp =Math.max(0, Math.ceil(P.hp));
   if (el.hp.textContent !== String(hp)) el.hp.textContent = hp;
   el.hpbar.style.width = hp + '%'; el.hpbar.style.background = hp > 60 ? '#7bd34a' : hp > 30 ? '#f0b73a' : '#e5483a';
