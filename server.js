@@ -3,7 +3,7 @@
    Serves the game over HTTP and runs the matches over WebSocket (same port).
    Many rooms (lobbies) run side by side; each room is an independent game with its own leader, loadout, bots and match clock.
    Humans report their own movement; the server owns health, hits, kills, bots and the match clock. */
-const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
+const http = require('http'), fs = require('fs'), path = require('path'), os = require('os'), zlib = require('zlib');
 const { WebSocketServer } = require('ws');
 const S = require('./shared.js');
 const { clamp, angDiff, hasLOS, resolve, groundAt, findPath, worldShot, rayWorld, grenadeStep, POIS, HALF, POSE_H, eyeH, midH } = S;
@@ -23,12 +23,21 @@ const rnd2 = v => Math.round(v * 100) / 100;
 /* ================= HTTP (static) ================= */
 const FILES = { '/': 'index.html', '/index.html': 'index.html', '/shared.js': 'shared.js', '/client.js': 'client.js', '/visuals.js': 'visuals.js', '/fx.js': 'fx.js', '/post.js': 'post.js', '/audio.js': 'audio.js', '/voice.js': 'voice.js', '/binds.js': 'binds.js' };
 for (const f of ['three.min.js', 'GLTFLoader.js', 'SkeletonUtils.js', 'Soldier.glb', 'anims.json']) FILES['/vendor/' + f] = 'vendor/' + f;
-FILES['/vendor/sound/footsteps.mp3'] = 'vendor/sound/freesound_community-concrete-footsteps-2wav-14794.mp3';          // real footsteps recording
-FILES['/vendor/sound/whiz.mp3'] = 'vendor/sound/dennish18-bullet-passing-by-fast-146492.mp3';                 // bullet passing close
-FILES['/vendor/sound/boom.mp3'] = 'vendor/sound/freesound_community-medium-explosion-40472.mp3';             // grenade explosion
-FILES['/vendor/sound/m249.mp3'] = 'vendor/sound/sovetsky_rastov72-m249-sound-effects-244559.mp3';          // real gun / reload recording
+for (const f of ['sfx.mp3', 'sfx.json']) FILES['/vendor/sound/' + f] = 'vendor/sound/' + f;                // all recorded sounds in one small file (tools/build-sfx.mjs)
 try { for (const f of fs.readdirSync(path.join(__dirname, 'vendor', 'post'))) if (f.endsWith('.js')) FILES['/vendor/post/' + f] = 'vendor/post/' + f; } catch (e) {}   // post-processing scripts (three examples)
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.glb': 'model/gltf-binary', '.json': 'application/json; charset=utf-8', '.mp3': 'audio/mpeg' };
+/* static files are read once (and gzip-compressed once if they are text: scripts, JSON, html shrink to ~25%), then re-read only when the file changes on disk */
+const fileCache = new Map(), GZ_TYPES = new Set(['.html', '.js', '.json', '.glb']);
+function fileEntry(f) {
+  try {
+    const full = path.join(__dirname, f), st = fs.statSync(full); let e = fileCache.get(f);
+    if (!e || e.mtime !== st.mtimeMs || e.size !== st.size) {
+      const raw = fs.readFileSync(full), gz = GZ_TYPES.has(path.extname(f)) && raw.length > 1024 ? zlib.gzipSync(raw, { level: 9 }) : null;
+      e = { mtime: st.mtimeMs, size: st.size, raw, gz, etag: `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"` }; fileCache.set(f, e);
+    }
+    return e;
+  } catch (err) { return null; }
+}
 const handler = (req, res) => {
   const url = req.url.split('?')[0];
   if (url === '/status') {
@@ -38,11 +47,14 @@ const handler = (req, res) => {
   }
   const f = FILES[url];
   if (!f) { res.writeHead(404); return res.end('Not found'); }
-  fs.readFile(path.join(__dirname, f), (err, data) => {
-    if (err) { res.writeHead(500); return res.end('Error'); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': f.endsWith('.glb') || f.endsWith('.mp3') ? 'public, max-age=86400' : 'no-cache' });
-    res.end(data);
-  });
+  const ent = fileEntry(f);
+  if (!ent) { res.writeHead(500); return res.end('Error'); }
+  const hdr = { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'ETag': ent.etag, 'Vary': 'Accept-Encoding' };   // no-cache = "ask before reusing": costs a tiny 304 instead of the whole file
+  if (req.headers['if-none-match'] === ent.etag) { res.writeHead(304, hdr); return res.end(); }
+  const gz = ent.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+  if (gz) hdr['Content-Encoding'] = 'gzip';
+  const body = gz ? ent.gz : ent.raw; hdr['Content-Length'] = body.length;
+  res.writeHead(200, hdr); res.end(body);
 };
 /* The microphone (voice chat) only works on a "secure" page: http://localhost is fine, but friends on the LAN need https. So next to the plain
    http server we also run an https one with a self-signed certificate (made with the openssl that ships with macOS/Linux, stored in certs/,

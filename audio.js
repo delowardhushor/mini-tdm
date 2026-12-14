@@ -5,7 +5,7 @@
    * everything goes through a compressor so loud moments never clip
    Sounds without a position (your own gun, UI beeps) play in the middle as before. */
 const Aud = (() => {
-  let ctx = null, bus = null, master = null, revIn = null, mode = 'hrtf', vol = 0.55, losFn = null, live = 0;
+  let ctx = null, bus = null, master = null, muff = null, ringOsc = null, ringG = null, revIn = null, mode = 'hrtf', vol = 0.55, losFn = null, live = 0;
   const L = { x: 0, y: 0, z: 0 };
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
   function makeIR(sec, decay) {                                  // synthetic room/air tail: decaying noise, getting duller over time
@@ -20,13 +20,24 @@ const Aud = (() => {
       if (ctx) return; ctx = c;
       bus = ctx.createGain();
       const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.knee.value = 12; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
-      master = ctx.createGain(); master.gain.value = vol; bus.connect(comp); comp.connect(master); master.connect(ctx.destination);
+      master = ctx.createGain(); master.gain.value = vol; muff = ctx.createBiquadFilter(); muff.type = 'lowpass'; muff.frequency.value = 20000; muff.Q.value = 0.5;   // muff = "hurt" muffling (wide open normally)
+      bus.connect(comp); comp.connect(muff); muff.connect(master); master.connect(ctx.destination);
       const conv = ctx.createConvolver(); conv.buffer = makeIR(0.7, 3.4); revIn = ctx.createGain(); revIn.connect(conv); const rg = ctx.createGain(); rg.gain.value = 0.45; conv.connect(rg); rg.connect(bus);
     },
     setMode(m) { mode = m === 'stereo' ? 'stereo' : 'hrtf'; },
     setVolume(v) { vol = clamp(v, 0, 1.5); if (master) master.gain.value = vol; },
+    /* 0..1: the high "ringing in your ears" tone (a pure 2 kHz sine, generated here: no sound file needed) that comes with low health. Straight to the speakers; stops completely when it is silent. */
+    setRing(a) {
+      if (!ctx) return;
+      if (a > 0.003) {
+        if (!ringOsc) { ringOsc = ctx.createOscillator(); ringOsc.type = 'sine'; ringOsc.frequency.value = 2000; ringG = ctx.createGain(); ringG.gain.value = 0; ringOsc.connect(ringG); ringG.connect(master); ringOsc.start(); }
+        ringG.gain.setTargetAtTime(0.14 * a * a, ctx.currentTime, 0.1);
+      } else if (ringOsc) { const o = ringOsc; ringG.gain.setTargetAtTime(0, ctx.currentTime, 0.05); o.stop(ctx.currentTime + 0.4); ringOsc = null; }
+    },
     /* fn(where) -> true when a wall is between the listener and `where` */
     setOcclusion(fn) { losFn = fn; },
+    /* 0 = normal ... 1 = everything blurred (low health): closes a low-pass filter on all world sounds; sounds played with where = 'dry' (the heartbeat) bypass it */
+    setMuffle(a) { if (!muff) return; const f = 20000 * Math.pow(0.02, clamp(a, 0, 1)); muff.frequency.setTargetAtTime(f, ctx.currentTime, 0.08); bus.gain.setTargetAtTime(1 - 0.3 * clamp(a, 0, 1), ctx.currentTime, 0.1); },
     /* call every frame with the camera position, the direction it looks in and its up vector */
     listen(x, y, z, fx, fy, fz, ux, uy, uz) {
       if (!ctx) return; L.x = x; L.y = y; L.z = z; const l = ctx.listener;
@@ -38,6 +49,7 @@ const Aud = (() => {
        Returns the gain node the sound's oscillators/noise should connect to. */
     out(v, where, opts) {
       const g = ctx.createGain(); g.gain.value = v;
+      if (where === 'dry') { g.connect(master); return g; }                                  // straight to the speakers, not blurred by the low-health filter
       if (where == null || typeof where === 'number') {
         if (typeof where === 'number' && where !== 0 && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = clamp(where, -1, 1); g.connect(p); p.connect(bus); } else g.connect(bus);
         return g;

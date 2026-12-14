@@ -83,15 +83,17 @@ const stage = new THREE.Group(); stage.visible = false; scene.add(stage);
 })();
 
 /* ================= AUDIO ================= */
-let AC = null, noiseBuf = null, gunBuf = null, footBuf = null, whizBuf = null, boomBuf = null;
+let AC = null, noiseBuf = null, sfxBuf = null, SFX = null;      // sfxBuf = every recorded sound in one buffer, SFX = where each piece is (see tools/build-sfx.mjs)
 function initAudio() {
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
   try {
     AC = new (window.AudioContext || window.webkitAudioContext)(); Aud.init(AC); applyAudioPrefs();
     Aud.setOcclusion(w => !hasLOS(camera.position.x, camera.position.y, camera.position.z, w.x, w.y, w.z));   // a wall between you and a sound muffles it
     noiseBuf = AC.createBuffer(1, AC.sampleRate * 0.6, AC.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    const load = (f, set) => fetch('vendor/sound/' + f).then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => AC.decodeAudioData(b, res, rej))).then(set).catch(() => {});      // real recordings; until one is loaded (or if it is missing) the synthesised sound plays
-    load('m249.mp3', b => { gunBuf = b; }); load('footsteps.mp3', b => { footBuf = b; }); load('whiz.mp3', b => { whizBuf = b; }); load('boom.mp3', b => { boomBuf = b; });
+    Promise.all([fetch('vendor/sound/sfx.json').then(r => r.json()), fetch('vendor/sound/sfx.mp3').then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => AC.decodeAudioData(b, res, rej)))]).then(([man, buf]) => {
+      const d = buf.getChannelData(0); let k = 0; while (k < d.length && Math.abs(d[k]) < 0.4) k++;          // every decoder shifts mp3 audio a little: the click at the start tells how much
+      man.d = k < d.length ? Math.max(0, k / buf.sampleRate - man.marker) : 0; SFX = man; sfxBuf = buf;
+    }).catch(() => {});                                                      // until it is loaded (or if it is missing) the synthesised sounds play
   } catch (e) { AC = null; }
 }
 function sOut(vol, where, opts) { return Aud.out(vol, where, opts); }      // where: null/number = centre/pan, {x,y,z} = a spot in the world (see audio.js)
@@ -106,24 +108,22 @@ function sTone(out, t, dur, f0, f1, type = 'sine', gain = 1) {
   const e = AC.createGain(); e.gain.setValueAtTime(gain, t); e.gain.exponentialRampToValueAtTime(0.001, t + dur);
   o.connect(e); e.connect(out); o.start(t); o.stop(t + dur + 0.02);
 }
-/* ---- real recording (vendor/sound/*.mp3, an M249 sound-effects clip) cut into pieces: three single shots and a reload. All gun sounds are made from these by changing pitch and length
-   (lower + longer = heavier gun). off/dur are seconds inside the file: find them again by looking at the waveform if you swap the file. ---- */
-const SHOT_AT = [0.038, 0.853, 1.760];                           // where the three single shots start in the file
-const RELOAD_AT = [9.15, 2.95];                                  // reload: start, length
+/* ---- recorded sounds: shots, reload, steps, bullet whizzes, explosion, heartbeat are cut from real recordings and packed into vendor/sound/sfx.mp3 (125 KB; made by tools/build-sfx.mjs).
+   All gun sounds are made from the 3 shots + reload by changing pitch and length (lower + longer = heavier gun). ---- */
 /* play part of the recording. rate = pitch/speed, dur = seconds of the file to use (the end fades out so the room echo that was recorded with it is cut off) */
-function sSample(off, dur, rate, vol, where, opts, fade = 0.12, buf = gunBuf) {
+function sSample(off, dur, rate, vol, where, opts, fade = 0.12) {
   const t = AC.currentTime, real = dur / rate, o = sOut(vol, where, opts), src = AC.createBufferSource(), e = AC.createGain();
-  src.buffer = buf; src.playbackRate.value = rate;
+  src.buffer = sfxBuf; src.playbackRate.value = rate;
   e.gain.setValueAtTime(1, t); e.gain.setValueAtTime(1, t + Math.max(0, real - fade)); e.gain.linearRampToValueAtTime(0.0001, t + real);
-  src.connect(e); e.connect(o); src.start(t, off, dur); src.stop(t + real + 0.02);
+  src.connect(e); e.connect(o); src.start(t, off + SFX.d, dur); src.stop(t + real + 0.02);
 }
 /* [pitch, length, volume, fade, which shots may be used] per weapon: rifle, AK-47, UZI, shotgun, sniper */
 const SHOT_MAP = [[1.0, 0.34, 1.0, 0.16, [0, 1, 2]], [0.82, 0.42, 1.1, 0.2, [0, 1, 2]], [1.32, 0.2, 0.85, 0.1, [0, 1]], [0.6, 0.7, 1.25, 0.35, [2]], [0.68, 1.15, 1.2, 0.6, [2]]];
 function sfxShot(vol, where, wi = 0) {
   if (!AC || vol < 0.02) return;
-  if (!gunBuf) { sfxShotSynth(vol, where, wi); return; }
+  if (!sfxBuf) { sfxShotSynth(vol, where, wi); return; }
   const [rate, len, k, fade, shots] = SHOT_MAP[wi] || SHOT_MAP[0];
-  sSample(SHOT_AT[shots[(Math.random() * shots.length) | 0]], len, rate * rand(0.97, 1.03), vol * k * 0.8, where, { ref: wi === 3 || wi === 4 ? 16 : wi === 2 ? 7 : 11, roll: 1.1, rev: 0.25 }, fade);   // loud guns carry further
+  sSample(SFX.shots[shots[(Math.random() * shots.length) | 0]][0], len, rate * rand(0.97, 1.03), vol * k * 0.8, where, { ref: wi === 3 || wi === 4 ? 16 : wi === 2 ? 7 : 11, roll: 1.1, rev: 0.25 }, fade);   // loud guns carry further
 }
 /* gunshot = a sharp CRACK (very short, bright noise: what your ear reads as "a gun"), a short mid BODY, a small low "thump" that dies fast (no long pitch-drop: that is what made it sound like a drum)
    and a quiet TAIL. Every shot is a little different (random filter/pitch) so a burst doesn't sound like one sample repeated. */
@@ -140,7 +140,7 @@ function sfxShotSynth(vol, where, wi = 0) {                       // fallback (r
 function sfxSwing(vol = 0.5, where = 0) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, where, { ref: 3, roll: 1.6 }); sNoise(o, t, 0.16, 500, 3500, 'bandpass', 0.9); }
 function sfxReload(total = 2.1, where = 0) {                      // total = how long the reload takes (the recording is sped up / slowed down to fit); where = a world position for other players' reloads
   if (!AC) return;
-  if (gunBuf) { const rate = clamp(RELOAD_AT[1] / total, 0.75, 1.6); sSample(RELOAD_AT[0], RELOAD_AT[1], rate, where ? 0.9 : 0.6, where, where ? { ref: 3, roll: 1.5, rev: 0.2 } : null, 0.1); return; }
+  if (sfxBuf) { const [rt, rl] = SFX.reload[0], rate = clamp(rl / total, 0.75, 1.6); sSample(rt, rl, rate, where ? 0.9 : 0.6, where, where ? { ref: 3, roll: 1.5, rev: 0.2 } : null, 0.1); return; }
   const t = AC.currentTime, o = sOut(0.5, 0); sNoise(o, t + 0.1, 0.05, 2500, 1200, 'bandpass', 1); sNoise(o, t + 0.8, 0.06, 3000, 1000, 'bandpass', 1); sNoise(o, t + 1.7, 0.08, 1800, 700, 'bandpass', 1.2);
 }
 function sfxEmpty() { if (!AC) return; const t = AC.currentTime, o = sOut(0.4, 0); sNoise(o, t, 0.04, 3000, 1500, 'bandpass', 1); }
@@ -151,26 +151,31 @@ function sfxPin() { if (!AC) return; const t = AC.currentTime, o = sOut(0.5, 0);
 function sfxTick(urgent) { if (!AC) return; const t = AC.currentTime, o = sOut(0.3, 0); sTone(o, t, 0.05, urgent ? 1900 : 1400, urgent ? 1700 : 1200, 'square', 0.4); }
 function sfxBoom(vol, where) {
   if (!AC || vol < 0.02) return;
-  if (boomBuf) { sSample(0.01, 1.75, rand(0.95, 1.05), vol * 0.62, where, { ref: 28, roll: 0.9, rev: 0.6 }, 0.55, boomBuf); return; }                  // the recording (the end fades out)
+  if (sfxBuf) { sSample(SFX.boom[0][0] + 0.01, 1.75, rand(0.95, 1.05), vol * 0.62, where, { ref: 28, roll: 0.9, rev: 0.6 }, 0.55); return; }                  // the recording (the end fades out)
   const t = AC.currentTime, o = sOut(vol, where, { ref: 28, roll: 0.9, rev: 1.0 }); sNoise(o, t, 0.9, 3500, 120, 'lowpass', 1.6); sTone(o, t, 0.6, 110, 28, 'sine', 1.8); sNoise(o, t, 0.12, 6000, 1500, 'highpass', 0.5);
 }
 function sfxTink(vol) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, 0); sTone(o, t, 0.05, rand(4200, 5200), rand(2800, 3400), 'triangle', 0.6); }
-const WHIZ_AT = [0.78, 1.35, 1.62, 1.85, 3.15, 3.35, 3.79, 4.0];       // where single "bullet passing close" sounds start in vendor/sound/whiz.mp3
 let lastWhizI = -1;
 function sfxWhiz(where) {                                          // bullet passing close to your head
   if (!AC) return;
-  if (whizBuf) { let i; do i = (Math.random() * WHIZ_AT.length) | 0; while (i === lastWhizI); lastWhizI = i; sSample(WHIZ_AT[i], 0.24, rand(0.95, 1.08), 0.85, where, { ref: 3, roll: 1, rev: 0.15 }, 0.09, whizBuf); return; }
+  if (sfxBuf) { let i; do i = (Math.random() * SFX.whiz.length) | 0; while (i === lastWhizI); lastWhizI = i; sSample(SFX.whiz[i][0], 0.24, rand(0.95, 1.08), 0.85, where, { ref: 3, roll: 1, rev: 0.15 }, 0.09); return; }
   const t = AC.currentTime, o = sOut(0.9, where, { ref: 3, roll: 1, rev: 0.2 }); sNoise(o, t, 0.14, 4200, 1400, 'bandpass', 1.4); sTone(o, t, 0.1, 1800, 700, 'sine', 0.25);
 }
-/* footsteps: [start (s), gain] of single clean steps in vendor/sound/footsteps.mp3 (concrete). The gain evens out their different loudness. One is picked at random (never the same twice in a row)
+/* heartbeat (low health): goes around the muffling filter, straight to the speakers, so it stays clear while the world sounds are blurred */
+let lastHeart = -1;
+function sfxHeart(vol) {
+  if (!AC || !sfxBuf) return;
+  let i; do i = (Math.random() * SFX.heart.length) | 0; while (i === lastHeart && SFX.heart.length > 1); lastHeart = i;
+  sSample(SFX.heart[i][0], 0.58, 1, vol, 'dry', null, 0.14);
+}
+/* footsteps: 10 clean concrete steps (levelled to the same loudness when packed). One is picked at random (never the same twice in a row)
    and played a little higher / lower so a run of steps doesn't sound like one sample on repeat. */
-const STEPS = [[0.54, 1.3], [8.6, 1.36], [10.57, 2.0], [11.09, 2.3], [13.44, 1.07], [14.4, 0.81], [15.35, 0.81], [19.07, 1.58], [20.23, 1.67], [17.24, 2.7]];
 let lastStep = -1;
 function sfxStep(vol, where, run = false) {
   if (!AC) return;
-  if (footBuf) {
-    let i; do i = (Math.random() * STEPS.length) | 0; while (i === lastStep); lastStep = i;
-    sSample(STEPS[i][0], 0.3, (run ? 1.1 : 1) * rand(0.94, 1.06), vol * STEPS[i][1] * (where ? 1 : 0.55) * 0.9, where || 0, where ? { ref: 3.5, roll: 1.1, rev: 0.25 } : null, 0.12, footBuf);
+  if (sfxBuf) {
+    let i; do i = (Math.random() * SFX.steps.length) | 0; while (i === lastStep); lastStep = i;
+    sSample(SFX.steps[i][0], 0.3, (run ? 1.1 : 1) * rand(0.94, 1.06), vol * (where ? 1 : 0.55) * 0.9, where || 0, where ? { ref: 3.5, roll: 1.1, rev: 0.25 } : null, 0.12);
     return;
   } const t = AC.currentTime, k = where ? 1 : 0.55, v = rand(0.85, 1.15), o = sOut(vol * k, where || 0, where ? { ref: 3.5, roll: 1.1, rev: 0.3 } : null);
   sTone(o, t, 0.1, 120 * v, 55, 'sine', 0.9);
@@ -378,8 +383,9 @@ function makeSoldier(team) {
   const mixer = new THREE.AnimationMixer(model), act = {};
   for (const c of soldier.animations) if (c.name === 'Idle' || c.name === 'Walk' || c.name === 'Run') act[c.name] = mixer.clipAction(c);
   for (const c of extraClips) { const a = mixer.clipAction(c); if (!c.userData.loop) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } act[c.name] = a; }
+  const RUN = act.run ? 'run' : 'Run';                                                   // the Mixamo rifle run if it is there, else the glTF one
   const rich = !!(act.death && act.prone_idle && act.crouch_idle && act.idle);        // the full set of Mixamo animations is there
-  let cur = null, curName = '';
+  let cur = null, curName = '', clock = 0, runStartAt = -9, gunDown = false, gunV = 0;
   const play = (n, fade = 0.2) => { const nx = act[n]; if (!nx || nx === cur) return; nx.reset().fadeIn(fade).play(); if (cur) cur.fadeOut(fade); cur = nx; curName = n; };
   play(rich ? 'idle' : 'Idle'); if (cur && (cur.getClip().userData || {}).loop !== false) cur.time = Math.random() * cur.getClip().duration;
   const spine = model.getObjectByName('mixamorigSpine2'), pOff = new THREE.Vector3();
@@ -396,7 +402,7 @@ function makeSoldier(team) {
     },
     setHeld(on) { if (on === held) return; held = on; applyHeld(); },
     hit(f) { for (const m of bodyMats) m.emissive.copy(m.userData.base).lerp(HIT_C, f); },      // f 1 -> white flash, 0 -> normal
-    rich,
+    rich, get anim() { return curName; },
     /* speed = m/s; fwd/side = movement relative to where the body faces (forward / to its right), air = jumping or falling, reloadT = seconds the current reload takes (0 = not reloading) */
     update(dt, speed, alive, fwd = 1, side = 0, air = false, reloadT = 0) {
       if (!rich) {
@@ -405,6 +411,11 @@ function makeSoldier(team) {
         if (cur) cur.timeScale = w === 'Walk' ? clamp(speed / 1.6, 0.6, 1.8) : w === 'Run' ? clamp(speed / 4.4, 0.7, 1.6) : 1;
         mixer.update(dt); return;
       }
+      if (!alive) {                                                         // the rifle is not part of the skeleton: let it drop to the ground instead of hanging in the air where the body was
+        if (!gunDown) { gunDown = true; gunV = 0; }
+        gunV += 12 * dt; pivot.position.y = Math.max(0.07, pivot.position.y - gunV * dt);
+        pivot.rotation.z += (1.45 - pivot.rotation.z) * Math.min(1, dt * 8); pivot.rotation.x *= Math.max(0, 1 - dt * 8);
+      } else gunDown = false;
       let w;
       if (!alive) w = pose === 2 ? 'prone_idle' : 'death';                 // someone who died lying down just stays down
       else if (air && pose === 0) w = 'jump';
@@ -414,9 +425,13 @@ function makeSoldier(team) {
       else {
         const a = Math.atan2(side, fwd), ad = Math.abs(a), dir = ad < 1.05 ? 'f' : ad > 2.1 ? 'b' : a > 0 ? 'r' : 'l';       // 60 deg either side of forward = forward, behind = backwards, between = sideways
         if (pose === 1) w = dir === 'f' ? 'crouch_walk' : dir === 'b' ? 'crouch_walk_back' : dir === 'r' ? 'crouch_strafe_right' : 'crouch_strafe_left';
-        else w = dir === 'b' ? 'walk_back' : speed < 2.8 ? 'Walk' : 'Run';                                                     // (no standing strafe clip: sideways uses the forward gait)
+        else w = dir === 'b' ? 'walk_back' : speed < 2.8 ? 'Walk' : RUN;                                                     // (no standing strafe clip: sideways uses the forward gait)
+        if (w === RUN && act.run_start) {                                                                                   // breaking into a sprint: the "idle to running" start, then the run loop
+          if (curName === 'run_start') { if (cur.time < cur.getClip().duration - 0.05) w = 'run_start'; }
+          else if (curName !== RUN && speed > 3.6 && clock > runStartAt + 3) { w = 'run_start'; runStartAt = clock; }
+        }
       }
-      play(w, w === 'death' ? 0.08 : 0.2);
+      clock += dt; play(w, w === 'death' ? 0.08 : 0.2);
       if (cur) { const sp = (cur.getClip().userData || {}).speed; cur.timeScale = !alive ? (w === 'prone_idle' ? 0 : 1) : reloadT > 0 && /reload$/.test(w) ? clamp(cur.getClip().duration / reloadT, 0.5, 4) : sp > 0.2 ? clamp(speed / sp, 0.5, 2.4) : w === 'Walk' ? clamp(speed / 1.6, 0.6, 1.8) : w === 'Run' ? clamp(speed / 4.4, 0.7, 1.6) : 1; }
       mixer.update(dt);
     },
@@ -1174,6 +1189,21 @@ function updateCamera(dt) {
   else { flashMat.opacity = 0; flashLight.intensity = 0; flashMesh.visible = false; }
 }
 
+/* ================= LOW HEALTH ================= */
+/* Hurt badly (below LOW_HP): the world's sounds get blurred (a low-pass filter closes) and your heartbeat comes in, faster and louder the lower you are.
+   It fades back as the health comes back. Dead / in the lobby: off. */
+const LOW_HP = 45, LOW_HP_FULL = 12; let lowS = 0, ringS = 0, hbT = 0;
+function updateLowHp(dt, active) {
+  const want = active && P.alive ? clamp((LOW_HP - P.hp) / (LOW_HP - LOW_HP_FULL), 0, 1) : 0;
+  lowS += (want - lowS) * Math.min(1, dt * (want > lowS ? 2.5 : 1.0));             // closes fast when you get hit, opens slowly as you recover
+  if (lowS < 0.002) lowS = 0;
+  Aud.setMuffle(lowS);
+  ringS += (want - ringS) * Math.min(1, dt * (want > ringS ? 3 : 0.4));              // the ringing in your ears fades out even slower than the blur
+  if (ringS < 0.003) ringS = 0;
+  Aud.setRing(ringS);
+  if (lowS > 0.03) { hbT -= dt; if (hbT <= 0) { sfxHeart(0.4 + 0.8 * lowS); hbT = 1.0 - 0.45 * lowS; } } else hbT = 0;
+}
+
 /* ================= MINIMAP ================= */
 /* Sounds you can hear from ENEMIES leave a fading mark on the minimap where they came from (footsteps, gunshots, melee, explosions).
    Nothing is shown for an enemy that is silent. `key` = one source, so a repeated sound just refreshes its mark instead of stacking. */
@@ -1398,6 +1428,7 @@ function frame(now) {
     if (state === 'ended') { nextIn = Math.max(0, nextIn - dt); $('endNext').textContent = `NEXT MATCH IN ${Math.ceil(nextIn)}`; }
   }
   updateCamera(dt); updateSelf(dt); updateCook(dt); updateRays(dt, state === 'playing');
+  updateLowHp(dt, state === 'playing');
   if (P.prot > 0) P.prot = P.alive && inGame ? Math.max(0, P.prot - dt) : 0;
   { const on = P.prot > 0; if (on !== protOn) { protOn = on; document.body.classList.toggle('prot', on); $('prot').style.display = on ? 'block' : 'none'; } if (on) $('protT').textContent = P.prot.toFixed(1); }
   const hp =Math.max(0, Math.ceil(P.hp));
@@ -1425,6 +1456,6 @@ function frame(now) {
 const _lf = new THREE.Vector3(), _lu = new THREE.Vector3();
 P.x = 0; P.z = 52; P.alive = false;
 requestAnimationFrame(frame);
-window.__g = { gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, get whizBuf() { return whizBuf; }, get boomBuf() { return boomBuf; }, get gunBuf() { return gunBuf; }, get footBuf() { return footBuf; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play };
+window.__g = { get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play };
 if (AUTO) { $('name').value = 'Tester'; play(); }
 })();
