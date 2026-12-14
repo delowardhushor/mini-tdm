@@ -17,6 +17,7 @@ Wi-Fi / LAN open `http://<host-computer-ip>:PORT` (PC browser or phone).
 * **Match:** each team is topped up to 4 with bots (so with no human on Red, it's you vs 4 bots). First to 30 kills or the higher
   score after 5:00 wins, then everyone returns to the lobby. Joining a lobby whose match is running drops you
   straight in as a teammate.
+* **Enemy markers / sound map:** the lobby leader can switch **ENEMY MARKERS** on/off (the diamond + name above enemies; teammates always keep theirs). With them off you have to rely on your ears: enemy footsteps, gunshots, melee and explosions you can hear leave a fading ping on the minimap (edge of the minimap = further than it shows).
 * **Grenades (PUBG style):** every life starts with 2. **Hold G**: the grenade replaces your weapon, a **5 s** timer appears next to the crosshair and a dotted arc shows where it will blow up.
   **Release G** = put it back and your weapon returns. **Left click** (while holding G) throws it; it explodes when the fuse that is left runs out (throw with 1 s left and it blows 1 s later, mid-air if it is still flying).
   Hold it for the full 5 s and it **goes off in your hand**; die while cooking and it drops at your feet. Bounces off walls, radius ~7.5 m, walls block the blast, no team damage but you can hurt yourself. Bots throw them too (simple 2.4 s throw).

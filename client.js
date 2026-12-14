@@ -125,7 +125,14 @@ function sfxTick(urgent) { if (!AC) return; const t = AC.currentTime, o = sOut(0
 function sfxBoom(vol, where) { if (!AC || vol < 0.02) return; const t = AC.currentTime, o = sOut(vol, where, { ref: 28, roll: 0.9, rev: 1.6 }); sNoise(o, t, 0.9, 3500, 120, 'lowpass', 1.6); sTone(o, t, 0.6, 110, 28, 'sine', 1.8); sNoise(o, t, 0.12, 6000, 1500, 'highpass', 0.5); }
 function sfxTink(vol) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, 0); sTone(o, t, 0.05, rand(4200, 5200), rand(2800, 3400), 'triangle', 0.6); }
 function sfxWhiz(where) { if (!AC) return; const t = AC.currentTime, o = sOut(0.9, where, { ref: 3, roll: 1, rev: 0.2 }); sNoise(o, t, 0.14, 4200, 1400, 'bandpass', 1.4); sTone(o, t, 0.1, 1800, 700, 'sine', 0.25); }   // bullet passing close to your head
-function sfxStep(vol, where) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, where || 0, where ? { ref: 2.5, roll: 1.7, rev: 0.4 } : null); sNoise(o, t, 0.07, 700, 200, 'lowpass', 1); }
+/* footstep = three layers: a low thud (weight), a mid crunch (the "shoe on ground" body) and a short high click (the heel). The click + crunch are what makes it easy to place in 3D.
+   Pitch changes a little on every step so it doesn't sound like a machine. `where` = a world position (other players) or nothing (your own steps, quieter). */
+function sfxStep(vol, where) {
+  if (!AC) return; const t = AC.currentTime, k = where ? 1 : 0.55, v = rand(0.85, 1.15), o = sOut(vol * k, where || 0, where ? { ref: 3.5, roll: 1.1, rev: 0.3 } : null);
+  sTone(o, t, 0.1, 120 * v, 55, 'sine', 0.9);
+  sNoise(o, t, 0.07, 1900 * v, 800, 'bandpass', 1.1);
+  sNoise(o, t, 0.025, 4200 * v, 2800, 'highpass', 0.55);
+}
 
 /* ================= STATE ================= */
 let state = 'menu';              // menu | connecting | lobby | playing | ended
@@ -394,11 +401,12 @@ function makeBlocky(team) {
 function makeChar(team, name, showName, ally = true, marker = true) {
   const ch = soldier ? makeSoldier(team) : makeBlocky(team);
   const col = team === 0 ? 0x3d8bff : 0xff3a2a;
+  ch.marks = [];                                  // overlay bits (diamond, name) that can be hidden for enemies (lobby option)
   if (marker) {                                   // diamond above the head: blue = teammate (visible through walls), red = enemy (only when in sight)
     const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), new THREE.MeshBasicMaterial({ color: col, fog: false, depthTest: ally, transparent: true, opacity: 0.95 }));
-    m.scale.y = 1.4; m.position.y = 2.12; m.renderOrder = 9; ch.root.add(m);
+    m.scale.y = 1.4; m.position.y = 2.12; m.renderOrder = 9; ch.root.add(m); ch.marks.push(m);
   }
-  if (showName) { const sp = nameSprite(name, ally ? '#7db4ff' : '#ff6a5a', !ally); sp.position.y = 2.42; ch.root.add(sp); }
+  if (showName) { const sp = nameSprite(name, ally ? '#7db4ff' : '#ff6a5a', !ally); sp.position.y = 2.42; ch.root.add(sp); ch.marks.push(sp); }
   return ch;
 }
 
@@ -608,7 +616,9 @@ function refreshLobby() {
   $('lbWeapons').innerHTML = `<div class="wl">WEAPONS FOR THIS MATCH${amLeader ? ' — click to turn on / off' : ''}</div>` +
     WEAPONS.map(w => `<button class="wchip ${loadoutIds.includes(w.id) ? 'on' : 'off'}" data-w="${w.id}"${amLeader ? '' : ' disabled'}>${w.name}</button>`).join('') +
     `<div class="wl" style="margin-top:6px">FILL EMPTY SLOTS WITH BOTS${amLeader ? ' — click to change' : ''}</div>` +
-    `<button class="wchip ${lobby.bots !== false ? 'on' : 'off'}" data-bots="1"${amLeader ? '' : ' disabled'}>BOTS ${lobby.bots !== false ? 'ON' : 'OFF'}</button>`;
+    `<button class="wchip ${lobby.bots !== false ? 'on' : 'off'}" data-bots="1"${amLeader ? '' : ' disabled'}>BOTS ${lobby.bots !== false ? 'ON' : 'OFF'}</button>` +
+    `<div class="wl" style="margin-top:6px">ENEMY MARKERS (diamond + name above enemies)${amLeader ? ' — click to change' : ''}</div>` +
+    `<button class="wchip ${lobby.marks !== false ? 'on' : 'off'}" data-marks="1"${amLeader ? '' : ' disabled'}>ENEMY MARKERS ${lobby.marks !== false ? 'ON' : 'OFF'}</button>`;
   const ids = new Set(lobby.players.map(p => p.id));
   for (const [id, c] of lobbyChars) if (!ids.has(id)) { stage.remove(c.char.root); lobbyChars.delete(id); }
   for (const team of [0, 1]) (team === 0 ? t0 : t1).forEach((p, i, arr) => {
@@ -713,13 +723,13 @@ function onMsg(m) {
       myId = m.id; myTeam = P.team = m.team; targetScore = m.target || 30; score[0] = m.sc[0]; score[1] = m.sc[1]; matchLeft = m.tl;
       sleeveMat.color.copy(lin(myTeam === 0 ? 0x1f4fa0 : 0x9a2e22));
       clockOff = m.t - nowS(); clockInit = true;
-      lobby.leader = m.leader; lobby.room = m.room; lobby.bots = m.bots !== false; setLoadout(m.lo); $('menu').classList.remove('on'); $('rooms').classList.remove('on'); setStatus('');
+      lobby.leader = m.leader; lobby.room = m.room; lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; setLoadout(m.lo); $('menu').classList.remove('on'); $('rooms').classList.remove('on'); setStatus('');
       if (m.state === 'playing') { setState('playing'); enterGameUI(); showMsg('YOU JOINED THE SQUAD — GOOD LUCK', '#6aa8ff', 3000); }
       else enterLobby();
       break;
     case 'lobby':
       Voice.sync(m.players, myId);
-      lobby.bots = m.bots !== false; lobby.players = m.players; lobby.leader = m.leader; lobby.st = m.st; lobby.tl = m.tl; lobby.t0 = nowS(); lobby.rname = m.rname; if (m.weapons) setLoadout(m.weapons);
+      lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; lobby.players = m.players; lobby.leader = m.leader; lobby.st = m.st; lobby.tl = m.tl; lobby.t0 = nowS(); lobby.rname = m.rname; if (m.weapons) setLoadout(m.weapons);
       { const mine = m.players.find(p => p.id === myId); if (mine && mine.team !== myTeam) { myTeam = P.team = mine.team; sleeveMat.color.copy(lin(myTeam === 0 ? 0x1f4fa0 : 0x9a2e22)); } }
       if (m.back && state !== 'lobby' && state !== 'connecting' && state !== 'rooms') enterLobby(); else if (state === 'lobby') refreshLobby();
       break;
@@ -785,6 +795,7 @@ function onShot(m) {
   const r = remotes.get(m.id); if (r) { r.flashT = 0.05; r.lastShot = nowS(); }
   tracer(m.a[0], m.a[1], m.a[2], m.b[0], m.b[1], m.b[2]);
   if (m.k === 1) { { const bx = m.b[0] - m.a[0], by = m.b[1] - m.a[1], bz = m.b[2] - m.a[2], bl = Math.hypot(bx, by, bz) || 1; FX.blood(m.b[0], m.b[1], m.b[2], false, bx / bl, by / bl, bz / bl); } let nr = null, nd = 1.6; for (const q of remotes.values()) { if (!q.alive) continue; const d = Math.hypot(q.x - m.b[0], q.z - m.b[2]); if (d < nd && m.b[1] > q.y - 0.1 && m.b[1] < q.y + 2.1) { nd = d; nr = q; } } if (nr) nr.hitT = 0.12; } else if (m.k === 0) FX.impact(m.b[0], m.b[1], m.b[2], !!m.n);
+  if (r && r.team !== myTeam) soundPing(m.id + 'g', m.a[0], m.a[2], 'shot', SHOT_HEAR[m.w | 0] || 80);
   if (!m.n) sfxShot(m.w === 3 || m.w === 4 ? 1.25 : 0.9, { x: m.a[0], y: m.a[1], z: m.a[2] }, m.w | 0);      // 3D: comes from the shooter's muzzle. Shotgun: one bang for all pellets
   if (!m.n && P.alive && nowS() - lastWhiz > 0.08) {                              // a bullet that passes close to your head: whizz from the closest point of its path
     const bx = m.b[0] - m.a[0], by = m.b[1] - m.a[1], bz = m.b[2] - m.a[2], hy = P.y + P.eye * 0.9;
@@ -797,6 +808,7 @@ function onSwing(m) {                                // another player's knife /
   if (m.id === myId) return;
   const r = remotes.get(m.id); if (r) { r.swing0 = nowS(); r.lastShot = nowS(); }
   if (r) sfxSwing(0.9, { x: r.x, y: r.y + 1.2, z: r.z });
+  if (r && r.team !== myTeam) soundPing(r.id + 'm', r.x, r.z, 'step', 16);
 }
 function setDead(killer) {
   if (!P.alive) return;
@@ -818,6 +830,7 @@ function updateRemotes(dt) {
     r.yaw = a.yaw + angDiff(a.yaw, b.yaw) * f; r.lean = (a.lean || 0) + ((b.lean || 0) - (a.lean || 0)) * f; r.pitch = (a.pitch || 0) + ((b.pitch || 0) - (a.pitch || 0)) * f;
     const c = f >= 0.5 ? b : a; r.alive = c.alive; r.crouch = c.crouch; r.prone = c.pose === 2; r.speed = b.speed; r.h = POSE_H[c.pose | 0];
     const m = r.mesh, ch = m.userData.char;
+    { const show = r.team === myTeam || lobby.marks !== false; for (const o of ch.marks) o.visible = show; }
     if (!r.alive) {
       if (ch.hit && r.hitOn) { ch.hit(0); r.hitOn = false; }
       if (!r.deadFx) { r.deadFx = true; FX.blood(r.x, r.y + 1.2, r.z, false); }
@@ -827,7 +840,7 @@ function updateRemotes(dt) {
     } else {
       r.deadT = 0; r.deadFx = false; if (ch.hit) { const hf = r.hitT > 0 ? (r.hitT -= dt, Math.max(0, r.hitT) / 0.12) : 0; if (hf > 0 || r.hitOn) { ch.hit(hf); r.hitOn = hf > 0; } }
       ch.update(dt, r.speed, true); ch.setPose(r.prone ? 2 : r.crouch ? 1 : 0); ch.setWeapon((WEAPONS[c.wi | 0] || WEAPONS[0]).id);
-      if (r.speed > 1.5 && !r.crouch) { r.stepT = (r.stepT || 0) - dt * (r.speed / 5); if (r.stepT <= 0) { r.stepT = 0.42; sfxStep(r.speed > 6 ? 1.5 : 0.85, { x: r.x, y: r.y + 0.1, z: r.z }); } }   // other players' footsteps, in 3D
+      if (r.speed > 1.5 && !r.crouch) { r.stepT = (r.stepT || 0) - dt * (r.speed / 5); if (r.stepT <= 0) { r.stepT = 0.42; sfxStep(r.speed > 6 ? 2.6 : 1.7, { x: r.x, y: r.y + 0.1, z: r.z }); if (r.team !== myTeam) soundPing(r.id + 's', r.x, r.z, 'step', r.speed > 6 ? 34 : 24); } }   // other players' footsteps, in 3D
       m.rotation.set(0, r.yaw, -r.lean * LEAN_TILT); m.position.set(r.x + Math.cos(r.yaw) * r.lean * LEAN_BODY, r.y, r.z - Math.sin(r.yaw) * r.lean * LEAN_BODY); { const sw = r.swing0 ? (nowS() - r.swing0) / 0.45 : 1; ch.aim(r.pitch || 0, sw > 0 && sw < 1 ? sw : 0); }
       if (r.flashT > 0) { r.flashT -= dt; ch.flash.visible = r.flashT > 0; ch.flash.rotation.z = Math.random() * TAU; } else ch.flash.visible = false;
     }
@@ -867,6 +880,7 @@ function onBoom(m) {
   FX.boom(m.x, m.y, m.z);
   const dd = Math.hypot(m.x - P.x, m.z - P.z);
   sfxBoom(1.8, { x: m.x, y: m.y + 0.5, z: m.z });
+  if (dd > 10) soundPing('b' + (++boomN), m.x, m.z, 'boom', 70);
   if (dd < 24) camShake = Math.max(camShake, 0.035 * (1 - dd / 24));
 }
 /* ---- PUBG-style grenade ----
@@ -1067,6 +1081,32 @@ function updateCamera(dt) {
 }
 
 /* ================= MINIMAP ================= */
+/* Sounds you can hear from ENEMIES leave a fading mark on the minimap where they came from (footsteps, gunshots, melee, explosions).
+   Nothing is shown for an enemy that is silent. `key` = one source, so a repeated sound just refreshes its mark instead of stacking. */
+const pings = [], SHOT_HEAR = [75, 85, 55, 90, 125], PING_LIFE = { step: 1.3, shot: 2.2, boom: 2.5 };
+let boomN = 0;
+function soundPing(key, x, z, kind, range) {
+  if (Math.hypot(x - P.x, z - P.z) > range) return;                   // too far to hear
+  const now = nowS(), j = kind === 'boom' ? 0 : 1.8, jx = rand(-j, j), jz = rand(-j, j);   // a little fuzz: you hear roughly where, not exactly
+  let p = pings.find(q => q.key === key);
+  if (!p) { p = { key, kind }; pings.push(p); }
+  p.x = x + jx; p.z = z + jz; p.t0 = now; p.life = PING_LIFE[kind];
+}
+function drawPings(c, s, cy, sy) {
+  const now = nowS();
+  for (let i = pings.length - 1; i >= 0; i--) {
+    const p = pings[i], age = now - p.t0; if (age > p.life) { pings.splice(i, 1); continue; }
+    const f = age / p.life, dx = p.x - P.x, dz = p.z - P.z;
+    let X = s * (cy * dx - sy * dz), Y = s * (sy * dx + cy * dz), edge = false; const l = Math.hypot(X, Y), lim = c - 9;
+    if (l > lim) { X *= lim / l; Y *= lim / l; edge = true; }
+    X += c; Y += c;
+    const col = p.kind === 'step' ? '255,214,90' : p.kind === 'shot' ? '255,70,50' : '255,150,40', big = p.kind === 'step' ? 5 : 7;
+    mmc.globalAlpha = (1 - f) * (edge ? 0.7 : 1);
+    mmc.strokeStyle = `rgb(${col})`; mmc.lineWidth = 2.5; mmc.beginPath(); mmc.arc(X, Y, big + f * 16, 0, TAU); mmc.stroke();   // ring that spreads like a sound wave
+    mmc.fillStyle = `rgb(${col})`; mmc.beginPath(); mmc.arc(X, Y, big * (edge ? 0.7 : 1), 0, TAU); mmc.fill();
+  }
+  mmc.globalAlpha = 1;
+}
 function drawMinimap() {
   const Sz = el.mm.width, c = Sz / 2, range = 42, s = c / range, cy = Math.cos(P.yaw), sy = Math.sin(P.yaw);
   mmc.setTransform(1, 0, 0, 1, 0, 0); mmc.clearRect(0, 0, Sz, Sz);
@@ -1078,9 +1118,10 @@ function drawMinimap() {
   for (const r of remotes.values()) {
     if (!r.alive) continue;
     const ally = r.team === myTeam;
-    if (ally || now - r.lastShot < 1.6) { mmc.fillStyle = ally ? '#4f9bff' : '#ff4533'; mmc.beginPath(); mmc.arc(r.x, r.z, 6 / s, 0, TAU); mmc.fill(); }
+    if (ally) { mmc.fillStyle = '#4f9bff'; mmc.beginPath(); mmc.arc(r.x, r.z, 6 / s, 0, TAU); mmc.fill(); }
   }
   mmc.setTransform(1, 0, 0, 1, 0, 0);
+  drawPings(c, s, cy, sy);
   mmc.fillStyle = 'rgba(255,255,255,.2)'; mmc.beginPath(); mmc.moveTo(c, c); mmc.arc(c, c, c, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6); mmc.closePath(); mmc.fill();
   mmc.fillStyle = '#fff'; mmc.beginPath(); mmc.moveTo(c, c - 12); mmc.lineTo(c + 8, c + 9); mmc.lineTo(c, c + 4); mmc.lineTo(c - 8, c + 9); mmc.closePath(); mmc.fill();
 }
@@ -1163,6 +1204,7 @@ $('lbList').addEventListener('click', e => { const b = e.target.closest('.mv'); 
 $('lbWeapons').addEventListener('click', e => {
   const b = e.target.closest('.wchip'); if (!b || b.disabled) return;
   if (b.dataset.bots) { net({ type: 'set_bots', on: lobby.bots === false }); return; }
+  if (b.dataset.marks) { net({ type: 'set_marks', on: lobby.marks === false }); return; }
   const id = b.dataset.w, list = loadoutIds.includes(id) ? loadoutIds.filter(x => x !== id) : [...loadoutIds, id];
   if (list.length) net({ type: 'set_weapons', list });                  // at least one weapon must stay on
 });

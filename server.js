@@ -72,7 +72,7 @@ const rooms = new Map(); let nextRoomId = 1, R = null;
 let ents = [], T = 0, state = 'lobby', matchLeft = MATCH_TIME, endT = 0, score = [0, 0], grenades = [], loadout = [];
 let nextId = 1, joinCounter = 0, nextGid = 1;
 function mkRoom(name) {
-  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: WEAPONS.map(w => w.id), leaderId: -1, bots: true, res: new Map(), matchNo: 0 };   // loadout = weapons the leader enabled
+  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: WEAPONS.map(w => w.id), leaderId: -1, bots: true, marks: true, res: new Map(), matchNo: 0 };   // loadout = weapons the leader enabled
 }
 function enter(room) { R = room; ents = room.ents; T = room.T; state = room.state; matchLeft = room.matchLeft; endT = room.endT; score = room.score; grenades = room.grenades; loadout = room.loadout; }
 function save() { if (!R) return; R.T = T; R.state = state; R.matchLeft = matchLeft; R.endT = endT; R.loadout = loadout; }
@@ -90,7 +90,7 @@ function bcast(obj) { const s = JSON.stringify(obj); for (const e of ents) if (!
 function bcastRoom(obj) { const s = JSON.stringify(obj); for (const e of ents) if (e.ws && e.ws.readyState === 1) e.ws.send(s); }                 // lobby events: everybody in the room
 const leader = () => humans().find(h => h.id === R.leaderId);
 function ensureLeader() { if (!leader()) { const hs = humans().sort((a, b) => a.join - b.join); R.leaderId = hs.length ? hs[0].id : -1; } }     // the oldest member takes over when the leader leaves
-const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0, vc: h.voice ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots }; };
+const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0, vc: h.voice ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots, marks: R.marks !== false }; };
 const rosterMsg = () => ({ type: 'roster', list: ents.filter(e => !e.away).map(e => ({ id: e.id, name: e.name, team: e.team, bot: e.bot })) });
 /* live room list for everybody who is on the room-list screen */
 function roomsMsg() {
@@ -457,7 +457,7 @@ function joinRoom(conn, room, asLeader, rec) {
   broadcastRooms();
   return true;
 }
-function sendWelcome(me) { send(me, { type: 'welcome', id: me.id, team: me.team, state, tl: rnd2(matchLeft), sc: score, t: rnd2(T), target: TARGET, next: Math.max(0, rnd2(endT)), leader: R.leaderId, lo: loadout, bots: R.bots, room: { id: R.id, name: R.name } }); }
+function sendWelcome(me) { send(me, { type: 'welcome', id: me.id, team: me.team, state, tl: rnd2(matchLeft), sc: score, t: rnd2(T), target: TARGET, next: Math.max(0, rnd2(endT)), leader: R.leaderId, lo: loadout, bots: R.bots, marks: R.marks !== false, room: { id: R.id, name: R.name } }); }
 /* take a member out of its room (closed tab, "leave lobby"). The last one out closes the room. */
 function removeMember(conn, keepSeat) {
   const room = conn.room; if (!room) return;
@@ -558,6 +558,10 @@ function roomMsg(conn, m) {
   else if (m.type === 'set_bots') {                         // leader decides whether empty slots / the enemy team are filled with bots
     if (state !== 'lobby' || leader() !== me) return;
     R.bots = !!m.on; bcastRoom(lobbyMsg()); broadcastRooms();
+  }
+  else if (m.type === 'set_marks') {                        // leader decides whether enemies get a marker above their head
+    if (state !== 'lobby' || leader() !== me) return;
+    R.marks = !!m.on; bcastRoom(lobbyMsg());
   }
   else if (m.type === 'nade_start') { if (!me.away) onNadeStart(me); }
   else if (m.type === 'nade_cancel') onNadeCancel(me);
