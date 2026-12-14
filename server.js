@@ -22,9 +22,13 @@ const rnd2 = v => Math.round(v * 100) / 100;
 
 /* ================= HTTP (static) ================= */
 const FILES = { '/': 'index.html', '/index.html': 'index.html', '/shared.js': 'shared.js', '/client.js': 'client.js', '/visuals.js': 'visuals.js', '/fx.js': 'fx.js', '/post.js': 'post.js', '/audio.js': 'audio.js', '/voice.js': 'voice.js', '/binds.js': 'binds.js' };
-for (const f of ['three.min.js', 'GLTFLoader.js', 'SkeletonUtils.js', 'Soldier.glb']) FILES['/vendor/' + f] = 'vendor/' + f;
+for (const f of ['three.min.js', 'GLTFLoader.js', 'SkeletonUtils.js', 'Soldier.glb', 'anims.json']) FILES['/vendor/' + f] = 'vendor/' + f;
+FILES['/vendor/sound/footsteps.mp3'] = 'vendor/sound/freesound_community-concrete-footsteps-2wav-14794.mp3';          // real footsteps recording
+FILES['/vendor/sound/whiz.mp3'] = 'vendor/sound/dennish18-bullet-passing-by-fast-146492.mp3';                 // bullet passing close
+FILES['/vendor/sound/boom.mp3'] = 'vendor/sound/freesound_community-medium-explosion-40472.mp3';             // grenade explosion
+FILES['/vendor/sound/m249.mp3'] = 'vendor/sound/sovetsky_rastov72-m249-sound-effects-244559.mp3';          // real gun / reload recording
 try { for (const f of fs.readdirSync(path.join(__dirname, 'vendor', 'post'))) if (f.endsWith('.js')) FILES['/vendor/post/' + f] = 'vendor/post/' + f; } catch (e) {}   // post-processing scripts (three examples)
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.glb': 'model/gltf-binary' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.glb': 'model/gltf-binary', '.json': 'application/json; charset=utf-8', '.mp3': 'audio/mpeg' };
 const handler = (req, res) => {
   const url = req.url.split('?')[0];
   if (url === '/status') {
@@ -36,7 +40,7 @@ const handler = (req, res) => {
   if (!f) { res.writeHead(404); return res.end('Not found'); }
   fs.readFile(path.join(__dirname, f), (err, data) => {
     if (err) { res.writeHead(500); return res.end('Error'); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': f.endsWith('.glb') ? 'public, max-age=86400' : 'no-cache' });
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': f.endsWith('.glb') || f.endsWith('.mp3') ? 'public, max-age=86400' : 'no-cache' });
     res.end(data);
   });
 };
@@ -562,6 +566,10 @@ function roomMsg(conn, m) {
   else if (m.type === 'set_marks') {                        // leader decides whether enemies get a marker above their head
     if (state !== 'lobby' || leader() !== me) return;
     R.marks = !!m.on; bcastRoom(lobbyMsg());
+  }
+  else if (m.type === 'reload') {                          // started reloading: everybody sees the reload animation (the ammo itself is counted by the client)
+    if (me.away || !me.alive || T - (me.lastRl || -9) < 0.4) return;
+    me.lastRl = T; bcast({ type: 'rl', id: me.id, t: clamp(+m.t || 2, 0.5, 6) });
   }
   else if (m.type === 'nade_start') { if (!me.away) onNadeStart(me); }
   else if (m.type === 'nade_cancel') onNadeCancel(me);

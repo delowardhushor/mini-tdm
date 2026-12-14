@@ -83,13 +83,15 @@ const stage = new THREE.Group(); stage.visible = false; scene.add(stage);
 })();
 
 /* ================= AUDIO ================= */
-let AC = null, noiseBuf = null;
+let AC = null, noiseBuf = null, gunBuf = null, footBuf = null, whizBuf = null, boomBuf = null;
 function initAudio() {
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
   try {
     AC = new (window.AudioContext || window.webkitAudioContext)(); Aud.init(AC); applyAudioPrefs();
     Aud.setOcclusion(w => !hasLOS(camera.position.x, camera.position.y, camera.position.z, w.x, w.y, w.z));   // a wall between you and a sound muffles it
     noiseBuf = AC.createBuffer(1, AC.sampleRate * 0.6, AC.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const load = (f, set) => fetch('vendor/sound/' + f).then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => AC.decodeAudioData(b, res, rej))).then(set).catch(() => {});      // real recordings; until one is loaded (or if it is missing) the synthesised sound plays
+    load('m249.mp3', b => { gunBuf = b; }); load('footsteps.mp3', b => { footBuf = b; }); load('whiz.mp3', b => { whizBuf = b; }); load('boom.mp3', b => { boomBuf = b; });
   } catch (e) { AC = null; }
 }
 function sOut(vol, where, opts) { return Aud.out(vol, where, opts); }      // where: null/number = centre/pan, {x,y,z} = a spot in the world (see audio.js)
@@ -104,31 +106,73 @@ function sTone(out, t, dur, f0, f1, type = 'sine', gain = 1) {
   const e = AC.createGain(); e.gain.setValueAtTime(gain, t); e.gain.exponentialRampToValueAtTime(0.001, t + dur);
   o.connect(e); e.connect(out); o.start(t); o.stop(t + dur + 0.02);
 }
+/* ---- real recording (vendor/sound/*.mp3, an M249 sound-effects clip) cut into pieces: three single shots and a reload. All gun sounds are made from these by changing pitch and length
+   (lower + longer = heavier gun). off/dur are seconds inside the file: find them again by looking at the waveform if you swap the file. ---- */
+const SHOT_AT = [0.038, 0.853, 1.760];                           // where the three single shots start in the file
+const RELOAD_AT = [9.15, 2.95];                                  // reload: start, length
+/* play part of the recording. rate = pitch/speed, dur = seconds of the file to use (the end fades out so the room echo that was recorded with it is cut off) */
+function sSample(off, dur, rate, vol, where, opts, fade = 0.12, buf = gunBuf) {
+  const t = AC.currentTime, real = dur / rate, o = sOut(vol, where, opts), src = AC.createBufferSource(), e = AC.createGain();
+  src.buffer = buf; src.playbackRate.value = rate;
+  e.gain.setValueAtTime(1, t); e.gain.setValueAtTime(1, t + Math.max(0, real - fade)); e.gain.linearRampToValueAtTime(0.0001, t + real);
+  src.connect(e); e.connect(o); src.start(t, off, dur); src.stop(t + real + 0.02);
+}
+/* [pitch, length, volume, fade, which shots may be used] per weapon: rifle, AK-47, UZI, shotgun, sniper */
+const SHOT_MAP = [[1.0, 0.34, 1.0, 0.16, [0, 1, 2]], [0.82, 0.42, 1.1, 0.2, [0, 1, 2]], [1.32, 0.2, 0.85, 0.1, [0, 1]], [0.6, 0.7, 1.25, 0.35, [2]], [0.68, 1.15, 1.2, 0.6, [2]]];
 function sfxShot(vol, where, wi = 0) {
-  if (!AC || vol < 0.02) return; const t = AC.currentTime, o = sOut(vol, where, { ref: wi === 3 || wi === 4 ? 16 : wi === 2 ? 7 : 11, roll: 1.1 });   // loud guns carry further
+  if (!AC || vol < 0.02) return;
+  if (!gunBuf) { sfxShotSynth(vol, where, wi); return; }
+  const [rate, len, k, fade, shots] = SHOT_MAP[wi] || SHOT_MAP[0];
+  sSample(SHOT_AT[shots[(Math.random() * shots.length) | 0]], len, rate * rand(0.97, 1.03), vol * k * 0.8, where, { ref: wi === 3 || wi === 4 ? 16 : wi === 2 ? 7 : 11, roll: 1.1, rev: 0.25 }, fade);   // loud guns carry further
+}
+/* gunshot = a sharp CRACK (very short, bright noise: what your ear reads as "a gun"), a short mid BODY, a small low "thump" that dies fast (no long pitch-drop: that is what made it sound like a drum)
+   and a quiet TAIL. Every shot is a little different (random filter/pitch) so a burst doesn't sound like one sample repeated. */
+function sfxShotSynth(vol, where, wi = 0) {                       // fallback (recording not loaded)
+  if (!AC || vol < 0.02) return; const t = AC.currentTime, v = rand(0.92, 1.08), o = sOut(vol, where, { ref: wi === 3 || wi === 4 ? 16 : wi === 2 ? 7 : 11, roll: 1.1, rev: 0.35 });   // loud guns carry further
   switch (wi) {
-    case 1: sNoise(o, t, 0.19, 5200, 380, 'lowpass', 1.2); sTone(o, t, 0.13, 190, 38, 'sine', 1.4); sNoise(o, t, 0.05, 2600, 1200, 'highpass', 0.3); break;                 // AK-47: heavier
-    case 2: sNoise(o, t, 0.09, 7500, 900, 'lowpass', 0.9); sTone(o, t, 0.06, 240, 90, 'sine', 0.8); sNoise(o, t, 0.03, 4000, 2000, 'highpass', 0.3); break;                 // UZI: snappy
-    case 3: sNoise(o, t, 0.42, 6000, 160, 'lowpass', 2); sTone(o, t, 0.3, 95, 24, 'sine', 2.2); sNoise(o, t, 0.1, 5000, 1200, 'highpass', 0.5); break;                      // shotgun: boom
-    case 4: sNoise(o, t, 0.09, 9000, 3000, 'highpass', 1.1); sNoise(o, t, 0.8, 3000, 90, 'lowpass', 1.7); sTone(o, t, 0.5, 85, 22, 'sine', 2.2); break;                     // sniper: crack + tail
-    default: sNoise(o, t, 0.16, 6000, 500, 'lowpass', 1); sTone(o, t, 0.1, 160, 45, 'sine', 1.1); sNoise(o, t, 0.05, 3000, 1500, 'highpass', 0.3);
+    case 1: sNoise(o, t, 0.012, 9000 * v, 3500, 'highpass', 1.5); sNoise(o, t, 0.085, 2600 * v, 350, 'bandpass', 1.3); sNoise(o, t + 0.01, 0.05, 900, 200, 'lowpass', 0.9); sTone(o, t, 0.045, 110 * v, 60, 'triangle', 0.5); sNoise(o, t + 0.03, 0.26, 1300, 180, 'lowpass', 0.22); break;       // AK-47: heavier, more body
+    case 2: sNoise(o, t, 0.009, 10000 * v, 4000, 'highpass', 1.4); sNoise(o, t, 0.05, 3400 * v, 700, 'bandpass', 1.1); sTone(o, t, 0.03, 160 * v, 90, 'triangle', 0.3); sNoise(o, t + 0.02, 0.14, 1800, 300, 'lowpass', 0.16); break;                                                           // UZI: snappy, light
+    case 3: sNoise(o, t, 0.02, 8000 * v, 2500, 'highpass', 1.6); sNoise(o, t, 0.16, 1800 * v, 160, 'bandpass', 1.5); sNoise(o, t, 0.1, 700, 120, 'lowpass', 1.2); sTone(o, t, 0.08, 90 * v, 45, 'triangle', 0.8); sNoise(o, t + 0.05, 0.4, 1000, 120, 'lowpass', 0.3); break;                // shotgun: wide boom
+    case 4: sNoise(o, t, 0.014, 10000 * v, 4000, 'highpass', 1.8); sNoise(o, t, 0.12, 2800 * v, 300, 'bandpass', 1.5); sTone(o, t, 0.07, 95 * v, 50, 'triangle', 0.7); sNoise(o, t + 0.04, 0.55, 1400, 100, 'lowpass', 0.4); break;                                                         // sniper: loud crack, long rumble
+    default: sNoise(o, t, 0.011, 9500 * v, 3500, 'highpass', 1.4); sNoise(o, t, 0.07, 2800 * v, 400, 'bandpass', 1.2); sNoise(o, t + 0.008, 0.04, 800, 200, 'lowpass', 0.7); sTone(o, t, 0.04, 120 * v, 65, 'triangle', 0.4); sNoise(o, t + 0.025, 0.2, 1400, 200, 'lowpass', 0.18);   // rifle
   }
 }
 function sfxSwing(vol = 0.5, where = 0) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, where, { ref: 3, roll: 1.6 }); sNoise(o, t, 0.16, 500, 3500, 'bandpass', 0.9); }
-function sfxReload() { if (!AC) return; const t = AC.currentTime, o = sOut(0.5, 0); sNoise(o, t + 0.1, 0.05, 2500, 1200, 'bandpass', 1); sNoise(o, t + 0.8, 0.06, 3000, 1000, 'bandpass', 1); sNoise(o, t + 1.7, 0.08, 1800, 700, 'bandpass', 1.2); }
+function sfxReload(total = 2.1, where = 0) {                      // total = how long the reload takes (the recording is sped up / slowed down to fit); where = a world position for other players' reloads
+  if (!AC) return;
+  if (gunBuf) { const rate = clamp(RELOAD_AT[1] / total, 0.75, 1.6); sSample(RELOAD_AT[0], RELOAD_AT[1], rate, where ? 0.9 : 0.6, where, where ? { ref: 3, roll: 1.5, rev: 0.2 } : null, 0.1); return; }
+  const t = AC.currentTime, o = sOut(0.5, 0); sNoise(o, t + 0.1, 0.05, 2500, 1200, 'bandpass', 1); sNoise(o, t + 0.8, 0.06, 3000, 1000, 'bandpass', 1); sNoise(o, t + 1.7, 0.08, 1800, 700, 'bandpass', 1.2);
+}
 function sfxEmpty() { if (!AC) return; const t = AC.currentTime, o = sOut(0.4, 0); sNoise(o, t, 0.04, 3000, 1500, 'bandpass', 1); }
 function sfxHit(head, kill) { if (!AC) return; const t = AC.currentTime, o = sOut(0.35, 0); sTone(o, t, 0.07, head ? 1900 : 1300, head ? 1500 : 1000, 'square', 0.5); if (kill) sTone(o, t + 0.07, 0.12, 900, 500, 'square', 0.5); }
 function sfxHurt() { if (!AC) return; const t = AC.currentTime, o = sOut(0.7, 0); sTone(o, t, 0.18, 120, 50, 'sine', 1); sNoise(o, t, 0.1, 1200, 300, 'lowpass', 0.6); }
 function sfxThrow() { if (!AC) return; const t = AC.currentTime, o = sOut(0.4, 0); sNoise(o, t, 0.18, 900, 2500, 'bandpass', 0.7); }
 function sfxPin() { if (!AC) return; const t = AC.currentTime, o = sOut(0.5, 0); sNoise(o, t, 0.03, 3500, 2500, 'bandpass', 1.2); sNoise(o, t + 0.09, 0.05, 2500, 1500, 'bandpass', 1); }
 function sfxTick(urgent) { if (!AC) return; const t = AC.currentTime, o = sOut(0.3, 0); sTone(o, t, 0.05, urgent ? 1900 : 1400, urgent ? 1700 : 1200, 'square', 0.4); }
-function sfxBoom(vol, where) { if (!AC || vol < 0.02) return; const t = AC.currentTime, o = sOut(vol, where, { ref: 28, roll: 0.9, rev: 1.6 }); sNoise(o, t, 0.9, 3500, 120, 'lowpass', 1.6); sTone(o, t, 0.6, 110, 28, 'sine', 1.8); sNoise(o, t, 0.12, 6000, 1500, 'highpass', 0.5); }
+function sfxBoom(vol, where) {
+  if (!AC || vol < 0.02) return;
+  if (boomBuf) { sSample(0.01, 1.75, rand(0.95, 1.05), vol * 0.62, where, { ref: 28, roll: 0.9, rev: 0.6 }, 0.55, boomBuf); return; }                  // the recording (the end fades out)
+  const t = AC.currentTime, o = sOut(vol, where, { ref: 28, roll: 0.9, rev: 1.0 }); sNoise(o, t, 0.9, 3500, 120, 'lowpass', 1.6); sTone(o, t, 0.6, 110, 28, 'sine', 1.8); sNoise(o, t, 0.12, 6000, 1500, 'highpass', 0.5);
+}
 function sfxTink(vol) { if (!AC) return; const t = AC.currentTime, o = sOut(vol, 0); sTone(o, t, 0.05, rand(4200, 5200), rand(2800, 3400), 'triangle', 0.6); }
-function sfxWhiz(where) { if (!AC) return; const t = AC.currentTime, o = sOut(0.9, where, { ref: 3, roll: 1, rev: 0.2 }); sNoise(o, t, 0.14, 4200, 1400, 'bandpass', 1.4); sTone(o, t, 0.1, 1800, 700, 'sine', 0.25); }   // bullet passing close to your head
-/* footstep = three layers: a low thud (weight), a mid crunch (the "shoe on ground" body) and a short high click (the heel). The click + crunch are what makes it easy to place in 3D.
-   Pitch changes a little on every step so it doesn't sound like a machine. `where` = a world position (other players) or nothing (your own steps, quieter). */
-function sfxStep(vol, where) {
-  if (!AC) return; const t = AC.currentTime, k = where ? 1 : 0.55, v = rand(0.85, 1.15), o = sOut(vol * k, where || 0, where ? { ref: 3.5, roll: 1.1, rev: 0.3 } : null);
+const WHIZ_AT = [0.78, 1.35, 1.62, 1.85, 3.15, 3.35, 3.79, 4.0];       // where single "bullet passing close" sounds start in vendor/sound/whiz.mp3
+let lastWhizI = -1;
+function sfxWhiz(where) {                                          // bullet passing close to your head
+  if (!AC) return;
+  if (whizBuf) { let i; do i = (Math.random() * WHIZ_AT.length) | 0; while (i === lastWhizI); lastWhizI = i; sSample(WHIZ_AT[i], 0.24, rand(0.95, 1.08), 0.85, where, { ref: 3, roll: 1, rev: 0.15 }, 0.09, whizBuf); return; }
+  const t = AC.currentTime, o = sOut(0.9, where, { ref: 3, roll: 1, rev: 0.2 }); sNoise(o, t, 0.14, 4200, 1400, 'bandpass', 1.4); sTone(o, t, 0.1, 1800, 700, 'sine', 0.25);
+}
+/* footsteps: [start (s), gain] of single clean steps in vendor/sound/footsteps.mp3 (concrete). The gain evens out their different loudness. One is picked at random (never the same twice in a row)
+   and played a little higher / lower so a run of steps doesn't sound like one sample on repeat. */
+const STEPS = [[0.54, 1.3], [8.6, 1.36], [10.57, 2.0], [11.09, 2.3], [13.44, 1.07], [14.4, 0.81], [15.35, 0.81], [19.07, 1.58], [20.23, 1.67], [17.24, 2.7]];
+let lastStep = -1;
+function sfxStep(vol, where, run = false) {
+  if (!AC) return;
+  if (footBuf) {
+    let i; do i = (Math.random() * STEPS.length) | 0; while (i === lastStep); lastStep = i;
+    sSample(STEPS[i][0], 0.3, (run ? 1.1 : 1) * rand(0.94, 1.06), vol * STEPS[i][1] * (where ? 1 : 0.55) * 0.9, where || 0, where ? { ref: 3.5, roll: 1.1, rev: 0.25 } : null, 0.12, footBuf);
+    return;
+  } const t = AC.currentTime, k = where ? 1 : 0.55, v = rand(0.85, 1.15), o = sOut(vol * k, where || 0, where ? { ref: 3.5, roll: 1.1, rev: 0.3 } : null);
   sTone(o, t, 0.1, 120 * v, 55, 'sine', 0.9);
   sNoise(o, t, 0.07, 1900 * v, 800, 'bandpass', 1.1);
   sNoise(o, t, 0.025, 4200 * v, 2800, 'highpass', 0.55);
@@ -156,8 +200,22 @@ function nameSprite(txt, color, depth = false) {
 }
 // Realistic animated soldier (glTF, skinned + Idle/Walk/Run clips). Falls back to a simple blocky model if it can't load.
 let soldier = null;
+/* extra animations (crouch, prone, strafe, backwards, jump, death) made from Mixamo FBX files and retargeted onto this skeleton: vendor/anims.json.
+   clip.userData = { loop, speed (m/s the legs cover per loop, to match the playback rate to how fast someone really moves) } */
+let extraClips = [];
+function buildClips(A) {
+  return A.clips.map(c => {
+    const clip = new THREE.AnimationClip(c.name, c.dur, c.tracks.map(t => new (t.n.endsWith('.quaternion') ? THREE.QuaternionKeyframeTrack : THREE.VectorKeyframeTrack)(t.n, t.t, t.v)));
+    clip.userData = { loop: !!c.loop, speed: c.speed || 0 }; return clip;
+  });
+}
 const modelReady = new Promise(res => {
-  try { new THREE.GLTFLoader().load('vendor/Soldier.glb', g => { soldier = g; res(true); }, undefined, () => res(false)); } catch (e) { res(false); }
+  try {
+    new THREE.GLTFLoader().load('vendor/Soldier.glb', g => {
+      soldier = g;
+      fetch('vendor/anims.json').then(r => r.json()).then(A => { extraClips = buildClips(A); }).catch(() => {}).then(() => res(true));     // without the file the soldier still works (old Idle/Walk/Run)
+    }, undefined, () => res(false));
+  } catch (e) { res(false); }
 });
 const rmCache = {};
 function rm(col, metal = 0.2, rough = 0.6) { const k = col + '_' + metal + '_' + rough; return rmCache[k] || (rmCache[k] = new THREE.MeshStandardMaterial({ color: lin(col), metalness: metal, roughness: rough })); }
@@ -319,9 +377,13 @@ function makeSoldier(team) {
   }
   const mixer = new THREE.AnimationMixer(model), act = {};
   for (const c of soldier.animations) if (c.name === 'Idle' || c.name === 'Walk' || c.name === 'Run') act[c.name] = mixer.clipAction(c);
-  let cur = null;
-  const play = n => { const nx = act[n]; if (!nx || nx === cur) return; nx.reset().fadeIn(0.2).play(); if (cur) cur.fadeOut(0.2); cur = nx; };
-  play('Idle'); if (act.Idle) act.Idle.time = Math.random() * act.Idle.getClip().duration;
+  for (const c of extraClips) { const a = mixer.clipAction(c); if (!c.userData.loop) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } act[c.name] = a; }
+  const rich = !!(act.death && act.prone_idle && act.crouch_idle && act.idle);        // the full set of Mixamo animations is there
+  let cur = null, curName = '';
+  const play = (n, fade = 0.2) => { const nx = act[n]; if (!nx || nx === cur) return; nx.reset().fadeIn(fade).play(); if (cur) cur.fadeOut(fade); cur = nx; curName = n; };
+  play(rich ? 'idle' : 'Idle'); if (cur && (cur.getClip().userData || {}).loop !== false) cur.time = Math.random() * cur.getClip().duration;
+  const spine = model.getObjectByName('mixamorigSpine2'), pOff = new THREE.Vector3();
+  if (rich && spine) { mixer.update(0); root.updateMatrixWorld(true); spine.getWorldPosition(_v1); root.worldToLocal(_v1); pOff.set(0, 1.38 - _v1.y, 0 - _v1.z); }   // keeps the rifle pivot where it was when standing, and moves it with the chest when crouching / lying
   const ch = {
     root, flash: null,
     setWeapon(id) {                                // swap the weapon in the soldier's hands (also re-targets the arm IK grips)
@@ -334,23 +396,43 @@ function makeSoldier(team) {
     },
     setHeld(on) { if (on === held) return; held = on; applyHeld(); },
     hit(f) { for (const m of bodyMats) m.emissive.copy(m.userData.base).lerp(HIT_C, f); },      // f 1 -> white flash, 0 -> normal
-    update(dt, speed, alive) {
-      if (!alive) return;
-      const w = pose === 2 || speed < 0.3 ? 'Idle' : speed < 2.8 ? 'Walk' : 'Run'; play(w);
-      if (cur) cur.timeScale = w === 'Walk' ? clamp(speed / 1.6, 0.6, 1.8) : w === 'Run' ? clamp(speed / 4.4, 0.7, 1.6) : 1;
+    rich,
+    /* speed = m/s; fwd/side = movement relative to where the body faces (forward / to its right), air = jumping or falling, reloadT = seconds the current reload takes (0 = not reloading) */
+    update(dt, speed, alive, fwd = 1, side = 0, air = false, reloadT = 0) {
+      if (!rich) {
+        if (!alive) return;
+        const w = pose === 2 || speed < 0.3 ? 'Idle' : speed < 2.8 ? 'Walk' : 'Run'; play(w);
+        if (cur) cur.timeScale = w === 'Walk' ? clamp(speed / 1.6, 0.6, 1.8) : w === 'Run' ? clamp(speed / 4.4, 0.7, 1.6) : 1;
+        mixer.update(dt); return;
+      }
+      let w;
+      if (!alive) w = pose === 2 ? 'prone_idle' : 'death';                 // someone who died lying down just stays down
+      else if (air && pose === 0) w = 'jump';
+      else if (reloadT > 0 && speed < 1 && !air && act[pose === 2 ? 'prone_reload' : pose === 1 ? 'crouch_reload' : 'reload']) w = pose === 2 ? 'prone_reload' : pose === 1 ? 'crouch_reload' : 'reload';   // standing still: the reload animation (moving: just the walk)
+      else if (speed < 0.3) w = pose === 2 ? 'prone_idle' : pose === 1 ? 'crouch_idle' : 'idle';
+      else if (pose === 2) w = 'prone_crawl';
+      else {
+        const a = Math.atan2(side, fwd), ad = Math.abs(a), dir = ad < 1.05 ? 'f' : ad > 2.1 ? 'b' : a > 0 ? 'r' : 'l';       // 60 deg either side of forward = forward, behind = backwards, between = sideways
+        if (pose === 1) w = dir === 'f' ? 'crouch_walk' : dir === 'b' ? 'crouch_walk_back' : dir === 'r' ? 'crouch_strafe_right' : 'crouch_strafe_left';
+        else w = dir === 'b' ? 'walk_back' : speed < 2.8 ? 'Walk' : 'Run';                                                     // (no standing strafe clip: sideways uses the forward gait)
+      }
+      play(w, w === 'death' ? 0.08 : 0.2);
+      if (cur) { const sp = (cur.getClip().userData || {}).speed; cur.timeScale = !alive ? (w === 'prone_idle' ? 0 : 1) : reloadT > 0 && /reload$/.test(w) ? clamp(cur.getClip().duration / reloadT, 0.5, 4) : sp > 0.2 ? clamp(speed / sp, 0.5, 2.4) : w === 'Walk' ? clamp(speed / 1.6, 0.6, 1.8) : w === 'Run' ? clamp(speed / 4.4, 0.7, 1.6) : 1; }
       mixer.update(dt);
     },
     setPose(p) {                                   // 0 standing, 1 crouching, 2 prone: the body lies flat on its belly with the head pointing forward (-Z), centred on the root
       if (p === pose) return; pose = p;
+      if (rich) return;                              // the animation itself lies down / crouches
       if (p === 2) { model.rotation.x = -Math.PI / 2; model.position.set(0, 0.14, 0.85); model.scale.y = 1; pivot.position.set(0.17, 0.3, -0.5); }
       else { model.rotation.x = 0; model.position.set(0, 0, 0); model.scale.y = p === 1 ? 0.74 : 1; pivot.position.set(0.17, p === 1 ? 1.02 : 1.38, 0); }
     },
     setCrouch(c) { ch.setPose(c ? 1 : 0); },
-    aim(pitch, swing = 0) {                        // call after the root has its final position/rotation for this frame; swing 0..1 = melee animation
+    aim(pitch, swing = 0, freeHand = false) {                     // freeHand: the left hand is left to the animation (reloading)                        // call after the root has its final position/rotation for this frame; swing 0..1 = melee animation
+      if (rich && spine) { root.updateMatrixWorld(true); spine.getWorldPosition(_v1); root.worldToLocal(_v1); pivot.position.set(0.17, _v1.y + pOff.y, _v1.z + pOff.z); }
       pivot.rotation.set(-pitch + (swing > 0 ? swingAng(swing) : 0), 0, 0); root.updateMatrixWorld(true);
       root.getWorldQuaternion(_rq);
       for (const arm of arms) {
-        if (!arm.local) continue;
+        if (!arm.local || (freeHand && arm.side < 0 && curName.endsWith('reload'))) continue;
         arm.grip.copy(arm.local); wg.localToWorld(arm.grip);
         solveArm(arm, _pole.set(arm.side * 0.7, -1, 0.3).applyQuaternion(_rq));
       }
@@ -504,10 +586,11 @@ function updateSelf(dt) {
   }
   const ch = selfChar, m = ch.root;
   m.visible = tpDist > 1.0;                                   // camera squeezed against a wall: hide the body so it doesn't fill the screen
-  ch.update(dt, Math.hypot(P.vx, P.vz), true); ch.setPose(P.prone ? 2 : P.crouch ? 1 : 0);
+  ch.setPose(P.prone ? 2 : P.crouch ? 1 : 0);
+  { const sy = Math.sin(P.yaw), cy = Math.cos(P.yaw); ch.update(dt, Math.hypot(P.vx, P.vz), true, -P.vx * sy - P.vz * cy, P.vx * cy - P.vz * sy, !P.onGround, gun.reloading > 0 ? gun.reloadT : 0); }
   m.rotation.set(0, P.yaw, -P.lean * LEAN_TILT);
   m.position.set(P.x + Math.cos(P.yaw) * P.lean * LEAN_BODY, P.y, P.z - Math.sin(P.yaw) * P.lean * LEAN_BODY);
-  ch.setWeapon(curId); ch.setHeld(cooking); ch.aim(P.pitch, swingT > 0 ? clamp(1 - swingT / swingDur, 0, 1) : 0); ch.flash.visible = flashT > 0 && !cur.melee;
+  ch.setWeapon(curId); ch.setHeld(cooking); ch.aim(P.pitch, swingT > 0 ? clamp(1 - swingT / swingDur, 0, 1) : 0, true); ch.flash.visible = flashT > 0 && !cur.melee;
 }
 let SIGHT = { y: 0.086, z: 0.03 }, STOCK = [];
 const vm = new THREE.Group(); vm.scale.setScalar(0.8); camera.add(vm);
@@ -744,6 +827,7 @@ function onMsg(m) {
       break;
     case 'shot': onShot(m); break;
     case 'swing': onSwing(m); break;
+    case 'rl': { const r = remotes.get(m.id); if (r && m.id !== myId) { r.rlTot = r.rlLeft = m.t; sfxReload(m.t, { x: r.x, y: r.y + 1, z: r.z }); } break; }                      // someone started reloading
     case 'nades': gun.nades = m.n; break;
     case 'boom': onBoom(m); break;
     case 'hit': P.hits++; if (m.h) P.hs++; hitmarker(!!m.h, !!m.k); sfxHit(!!m.h, !!m.k); break;
@@ -828,20 +912,30 @@ function updateRemotes(dt) {
     if (a.ep !== b.ep) { a = b; f = 0; }                       // respawn: don't slide across the map
     r.x = a.x + (b.x - a.x) * f; r.y = a.y + (b.y - a.y) * f; r.z = a.z + (b.z - a.z) * f;
     r.yaw = a.yaw + angDiff(a.yaw, b.yaw) * f; r.lean = (a.lean || 0) + ((b.lean || 0) - (a.lean || 0)) * f; r.pitch = (a.pitch || 0) + ((b.pitch || 0) - (a.pitch || 0)) * f;
+    if (r.pvx === undefined || a.ep !== b.ep || Math.hypot(r.x - r.px, r.z - r.pz) > 2) { r.mvx = r.mvz = r.mvy = 0; }                       // first frame / respawn: no velocity
+    else if (dt > 0) { const k = Math.min(1, dt * 9); r.mvx += ((r.x - r.px) / dt - r.mvx) * k; r.mvz += ((r.z - r.pz) / dt - r.mvz) * k; r.mvy += ((r.y - r.py) / dt - r.mvy) * k; }
+    r.pvx = 1; r.px = r.x; r.py = r.y; r.pz = r.z;
     const c = f >= 0.5 ? b : a; r.alive = c.alive; r.crouch = c.crouch; r.prone = c.pose === 2; r.speed = b.speed; r.h = POSE_H[c.pose | 0];
     const m = r.mesh, ch = m.userData.char;
     { const show = r.team === myTeam || lobby.marks !== false; for (const o of ch.marks) o.visible = show; }
     if (!r.alive) {
       if (ch.hit && r.hitOn) { ch.hit(0); r.hitOn = false; }
-      if (!r.deadFx) { r.deadFx = true; FX.blood(r.x, r.y + 1.2, r.z, false); }
+      if (!r.deadFx) { r.deadFx = true; r.rlLeft = 0; FX.blood(r.x, r.y + 1.2, r.z, false); }
+      if (ch.rich) {                                           // death animation: falls backwards, so turn the body to face the shooter and it drops away from them
+        ch.setPose(r.prone ? 2 : r.crouch ? 1 : 0); ch.update(dt, 0, false);
+        m.rotation.set(0, r.fall ? Math.atan2(r.fall[0], r.fall[1]) : r.yaw, 0); m.position.set(r.x, r.y, r.z); ch.flash.visible = false; m.visible = true; continue;
+      }
       r.deadT += dt; const p = Math.min(r.deadT / 0.6, 1), e = 1 - Math.pow(1 - p, 2.4), A = (e + Math.sin(p * Math.PI) * 0.07 * (1 - p)) * Math.PI / 2 * 0.98;
       let df = -1, dr = 0; if (r.fall) { const sy = Math.sin(r.yaw), cy = Math.cos(r.yaw); df = -r.fall[0] * sy - r.fall[1] * cy; dr = r.fall[0] * cy - r.fall[1] * sy; }   // fall away from the shooter
       m.rotation.set(-df * A, r.yaw + (r.twist || 0) * e, -dr * A); m.position.set(r.x, r.y + e * 0.12, r.z); ch.flash.visible = false;
     } else {
       r.deadT = 0; r.deadFx = false; if (ch.hit) { const hf = r.hitT > 0 ? (r.hitT -= dt, Math.max(0, r.hitT) / 0.12) : 0; if (hf > 0 || r.hitOn) { ch.hit(hf); r.hitOn = hf > 0; } }
-      ch.update(dt, r.speed, true); ch.setPose(r.prone ? 2 : r.crouch ? 1 : 0); ch.setWeapon((WEAPONS[c.wi | 0] || WEAPONS[0]).id);
-      if (r.speed > 1.5 && !r.crouch) { r.stepT = (r.stepT || 0) - dt * (r.speed / 5); if (r.stepT <= 0) { r.stepT = 0.42; sfxStep(r.speed > 6 ? 2.6 : 1.7, { x: r.x, y: r.y + 0.1, z: r.z }); if (r.team !== myTeam) soundPing(r.id + 's', r.x, r.z, 'step', r.speed > 6 ? 34 : 24); } }   // other players' footsteps, in 3D
-      m.rotation.set(0, r.yaw, -r.lean * LEAN_TILT); m.position.set(r.x + Math.cos(r.yaw) * r.lean * LEAN_BODY, r.y, r.z - Math.sin(r.yaw) * r.lean * LEAN_BODY); { const sw = r.swing0 ? (nowS() - r.swing0) / 0.45 : 1; ch.aim(r.pitch || 0, sw > 0 && sw < 1 ? sw : 0); }
+      ch.setPose(r.prone ? 2 : r.crouch ? 1 : 0);
+      { const sy = Math.sin(r.yaw), cy = Math.cos(r.yaw); ch.update(dt, r.speed, true, -r.mvx * sy - r.mvz * cy, r.mvx * cy - r.mvz * sy, r.mvy > 3.2 || r.mvy < -4.5, r.rlLeft > 0 ? r.rlTot : 0); }
+      if (r.rlLeft > 0) r.rlLeft -= dt;
+      ch.setWeapon((WEAPONS[c.wi | 0] || WEAPONS[0]).id);
+      if (r.speed > 1.5 && !r.crouch) { r.stepT = (r.stepT || 0) - dt * (r.speed / 5); if (r.stepT <= 0) { r.stepT = 0.42; sfxStep((r.speed > 6 ? 2.6 : 1.7) * (r.team === myTeam ? 0.3 : 1), { x: r.x, y: r.y + 0.1, z: r.z }, r.speed > 6); if (r.team !== myTeam) soundPing(r.id + 's', r.x, r.z, 'step', r.speed > 6 ? 34 : 24); } }   // other players' footsteps, in 3D
+      m.rotation.set(0, r.yaw, -r.lean * LEAN_TILT); m.position.set(r.x + Math.cos(r.yaw) * r.lean * LEAN_BODY, r.y, r.z - Math.sin(r.yaw) * r.lean * LEAN_BODY); { const sw = r.swing0 ? (nowS() - r.swing0) / 0.45 : 1; ch.aim(r.pitch || 0, sw > 0 && sw < 1 ? sw : 0, true); }
       if (r.flashT > 0) { r.flashT -= dt; ch.flash.visible = r.flashT > 0; ch.flash.rotation.z = Math.random() * TAU; } else ch.flash.visible = false;
     }
     m.visible = true;
@@ -1000,7 +1094,7 @@ function ejectCasing() {
   _cv.copy(_cr).multiplyScalar(rand(1.7, 3)).addScaledVector(_cu, rand(1.4, 2.6)).addScaledVector(_d, rand(-0.5, 0.6));
   FX.casing(_cp, _cv, cur.id === 'shotgun' ? 1 : cur.id === 'sniper' ? 2 : 0);
 }
-function startReload() { if (cooking || cur.melee || gun.reloading > 0 || gun.ammo >= gun.mag || !P.alive) return; gun.reloading = gun.reloadT; sfxReload(); ads = false; }
+function startReload() { if (cooking || cur.melee || gun.reloading > 0 || gun.ammo >= gun.mag || !P.alive) return; gun.reloading = gun.reloadT; sfxReload(gun.reloadT); ads = false; net({ type: 'reload', t: +gun.reloadT.toFixed(2) }); }
 
 function updatePlayer(dt, ctl) {
   if (!P.alive) { proneOn = false; P.prone = false; P.lean = 0; deathCam = Math.min(deathCam + dt * 2, 1); P.respawnT = Math.max(0, P.respawnT - dt); el.resp.innerHTML = `Respawning in ${Math.max(1, Math.ceil(P.respawnT))}<small>${lastKillerName ? 'Eliminated by ' + esc(lastKillerName) : ''}</small>`; return; }
@@ -1037,7 +1131,7 @@ function updatePlayer(dt, ctl) {
   const g = groundAt(P);
   if (P.y <= g) { if (!P.onGround && P.vy < -6) { camShake = 0.012; sfxStep(0.4); } P.y = g; P.vy = 0; P.onGround = true; } else P.onGround = false;
   const sp = Math.hypot(P.vx, P.vz);
-  if (P.onGround && sp > 1.5 && !P.crouch) { stepT -= dt * (sp / 5); if (stepT <= 0) { stepT = 0.42; sfxStep(sprinting ? 0.28 : 0.15); } }
+  if (P.onGround && sp > 1.5 && !P.crouch) { stepT -= dt * (sp / 5); if (stepT <= 0) { stepT = 0.42; sfxStep(sprinting ? 0.28 : 0.15, 0, sprinting); } }
   walkT += dt * sp * (P.onGround ? 1.9 : 0);
   adsT += ((ads && gun.reloading <= 0 && !sprinting ? 1 : 0) - adsT) * Math.min(1, dt * 12);
   gun.cd -= dt; swapT -= dt; nadeCD -= dt; if (!mouseDown) firedHeld = false; bloom = Math.max(0, bloom - dt * 0.05);
@@ -1331,6 +1425,6 @@ function frame(now) {
 const _lf = new THREE.Vector3(), _lu = new THREE.Vector3();
 P.x = 0; P.z = 52; P.alive = false;
 requestAnimationFrame(frame);
-window.__g = { startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play };
+window.__g = { gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, get whizBuf() { return whizBuf; }, get boomBuf() { return boomBuf; }, get gunBuf() { return gunBuf; }, get footBuf() { return footBuf; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play };
 if (AUTO) { $('name').value = 'Tester'; play(); }
 })();

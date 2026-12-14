@@ -21,7 +21,7 @@ const Aud = (() => {
       bus = ctx.createGain();
       const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.knee.value = 12; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
       master = ctx.createGain(); master.gain.value = vol; bus.connect(comp); comp.connect(master); master.connect(ctx.destination);
-      const conv = ctx.createConvolver(); conv.buffer = makeIR(1.6, 2.6); revIn = ctx.createGain(); revIn.connect(conv); const rg = ctx.createGain(); rg.gain.value = 0.9; conv.connect(rg); rg.connect(bus);
+      const conv = ctx.createConvolver(); conv.buffer = makeIR(0.7, 3.4); revIn = ctx.createGain(); revIn.connect(conv); const rg = ctx.createGain(); rg.gain.value = 0.45; conv.connect(rg); rg.connect(bus);
     },
     setMode(m) { mode = m === 'stereo' ? 'stereo' : 'hrtf'; },
     setVolume(v) { vol = clamp(v, 0, 1.5); if (master) master.gain.value = vol; },
@@ -52,8 +52,8 @@ const Aud = (() => {
       if (d > 1.5 && losFn && losFn(where)) { fc = Math.min(fc, 1000); g.gain.value = v * 0.6; }   // behind a wall: muffled and quieter
       lp.frequency.value = clamp(fc, 450, 20000);
       g.connect(lp); lp.connect(p); p.connect(bus);
-      const wet = clamp(0.03 + d / 130, 0, 0.45) * (o.rev == null ? 1 : o.rev);
-      if (wet > 0.04) { const s = ctx.createGain(); s.gain.value = wet; lp.connect(s); s.connect(revIn); }
+      const wet = clamp(0.015 + d / 300, 0, 0.2) * (o.rev == null ? 1 : o.rev);       // a little room/air tail that grows with distance (kept small: too much sounds like a cave)
+      if (wet > 0.02) { const s = ctx.createGain(); s.gain.value = wet; lp.connect(s); s.connect(revIn); }
       return g;
     },
   };

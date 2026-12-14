@@ -19,3 +19,6 @@ npm-debug.log*
 
 # self-signed https certificate + private key made by server.js
 certs/
+
+# skinned Mixamo character (115 MB, only the skin-less FBX animations are used)
+vendor/soilder/Idle.fbx
