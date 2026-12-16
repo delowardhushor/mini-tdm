@@ -1,7 +1,7 @@
 /* Combat effects: GPU particle systems (dust / smoke / sparks / fire / blood), bullet-hole + scorch decals,
    shell casings, star-shaped muzzle flashes and the grenade explosion. Needs THREE, shared.js (boxes, groundAt) and FX.init(). */
 const FX = (() => {
-  const { boxes, groundAt } = Shared;
+  const { boxes, groundAt, heightAt } = Shared;
   const TAU = Math.PI * 2, rnd = (a, b) => a + Math.random() * (b - a);
   let scene = null, camera = null, renderer = null, TOUCH = false;
   const _sz = new THREE.Vector2(), _q = new THREE.Quaternion(), _n = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1);
@@ -84,7 +84,7 @@ void main(){ vec2 d=gl_PointCoord-0.5; float r=length(d)*2.0; if(r>=1.0) discard
           if (p.age >= p.life) { free.push(p); P[i] = P[P.length - 1]; P.pop(); continue; }
           const k = Math.exp(-p.drag * dt); p.vx *= k; p.vy = p.vy * k - p.grav * dt; p.vz *= k;
           p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-          if (p.y < 0.03) { p.y = 0.03; if (p.vy < 0) p.vy *= -0.3; p.vx *= 0.7; p.vz *= 0.7; }
+          const fl = heightAt(p.x, p.z) + 0.03; if (p.y < fl) { p.y = fl; if (p.vy < 0) p.vy *= -0.3; p.vx *= 0.7; p.vz *= 0.7; }
         }
         const n = P.length; pts.visible = n > 0; if (!n) return;
         for (let i = 0; i < n; i++) {
@@ -135,8 +135,8 @@ void main(){ vec2 d=gl_PointCoord-0.5; float r=length(d)*2.0; if(r>=1.0) discard
       if ((d = Math.abs(y - b.top)) < best) { best = d; nx = 0; ny = 1; nz = 0; }
       if ((d = Math.abs(y - b.minY)) < best) { best = d; nx = 0; ny = -1; nz = 0; }
     }
-    SN.ground = y < 0.12 && best > 0.03;
-    if (SN.ground || best > 0.12) { nx = 0; ny = 1; nz = 0; }
+    SN.ground = y - heightAt(x, z) < 0.12 && best > 0.03;
+    if (SN.ground || best > 0.12) { nx = (heightAt(x - 1, z) - heightAt(x + 1, z)) * 0.5; nz = (heightAt(x, z - 1) - heightAt(x, z + 1)) * 0.5; ny = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l; }     // up (tilted on a hill)
     SN.x = nx; SN.y = ny; SN.z = nz; return SN;
   }
 
@@ -180,7 +180,8 @@ void main(){ vec2 d=gl_PointCoord-0.5; float r=length(d)*2.0; if(r>=1.0) discard
   }
 
   /* ---------- effects ---------- */
-  const DUST = rgb(0xb4ac9c), DIRT = rgb(0x85755d), SMOKE0 = rgb(0x4a4743), SMOKE1 = rgb(0x8a867f), BLOOD = rgb(0x8c0a0a), BLOOD2 = rgb(0x5a0606), CHIP = rgb(0x6d6a64);
+  let DUST = rgb(0xb4ac9c), DIRT = rgb(0x85755d);
+  const SMOKE0 = rgb(0x4a4743), SMOKE1 = rgb(0x8a867f), BLOOD = rgb(0x8c0a0a), BLOOD2 = rgb(0x5a0606), CHIP = rgb(0x6d6a64);
   const SP0 = rgb(0xfff0b0), SP1 = rgb(0xff6a1a), F0 = rgb(0xfff0c0), F1 = rgb(0xff5a10);
 
   function impact(x, y, z, lite) {
@@ -269,6 +270,7 @@ void main(){ vec2 d=gl_PointCoord-0.5; float r=length(d)*2.0; if(r>=1.0) discard
 
   const api = {
     onTink: null, starTex, makeFlash, impact, blood, boom, casing,
+    setSnow(on) { DUST = on ? rgb(0xe6edf6) : rgb(0xb4ac9c); DIRT = on ? rgb(0xd4dfec) : rgb(0x85755d); },      // dust and dirt turn into snow powder on the snow map
     init(o) {
       scene = o.scene; camera = o.camera; renderer = o.renderer; TOUCH = !!o.touch;
       smoke = PSys(TOUCH ? 320 : 700, false, 1.6, 0.9); fire = PSys(TOUCH ? 260 : 600, true, 2.2, 0.35);

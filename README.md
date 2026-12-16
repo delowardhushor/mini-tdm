@@ -14,6 +14,12 @@ Wi-Fi / LAN open `http://<host-computer-ip>:PORT` (PC browser or phone).
   If the leader leaves, the longest-staying player takes over. New players fill Blue first, then Red.
 * **Leaving:** you can leave a running match at any time (Esc → LEAVE MATCH, or ✕ on phones) and sit in the lobby, where you see who is still **IN GAME**. **JOIN MATCH** puts you back with your old kills/deaths.
   **LEAVE LOBBY** takes you back to the list. If you reload or your connection drops you come back as a **new player** (stats are not restored). When the last player leaves a match it ends; the lobby stays until everyone has left.
+* **Maps:** the lobby leader picks the map in the lobby (cards with a live top-down preview; everybody sees the choice, the room list shows it too).
+  **Depot** is the flat warehouse yard (120×120 m). **Snow Valley** is a much bigger (180×180 m) walled-in valley with *real terrain*: hills up to ~6 m you walk, run and shoot over (a ridge hides you, bullets and grenades hit the ground, bots path across it), a big frozen lake with an ice-fishing hut and ice blocks,
+  a **3-floor ski lodge** and a **2-floor barracks** (real stairs inside, window openings, walkable roofs with a parapet), two **3-floor lookout towers**, log cabins, four 3 m watchtowers (climb the 1 m steps by jumping), cargo containers dug into a slope, snow walls and boulders for cover, ~80 snow-laden spruces, rock cliffs around the edge, snowfall, overcast sky and haze.
+  The layout is point-symmetric (turn it 180°) so both teams get the same map. Footsteps are softer and lower on snow, impacts and explosions throw snow powder.
+  How it works: `shared.js` builds every map once (deterministic, so server and browser agree) and `setMap(id)` swaps it into the live `boxes` / nav grid / height grid; the server calls it for whichever room it is handling. A map is a builder function + optional height function in `shared.js` (`MAPS`, `MAP_INFO`), a look (sky / light / fog) in `V.themes` in `visuals.js`.
+  Debug shortcut: `http://localhost:3000/?auto&map=snow&start` joins as "Tester", creates a lobby, picks the map and starts the match.
 * **Match:** each team is topped up to 4 with bots (so with no human on Red, it's you vs 4 bots). First to 30 kills or the higher
   score after 5:00 wins, then everyone returns to the lobby. Joining a lobby whose match is running drops you
   straight in as a teammate.
@@ -46,7 +52,7 @@ same network (guest Wi-Fi often isolates devices).
 
 ## Files
 * `server.js` – HTTP + WebSocket server, lobby/leader, bots, lag-compensated hit validation, match flow
-* `shared.js` – map, collision, raycasts, pathfinding (used by both server and browser)
+* `shared.js` – maps (Depot, Snow Valley) + terrain height grid, collision, raycasts, pathfinding (used by both server and browser)
 * `client.js`, `index.html` – the game in the browser (3D lobby, HUD, touch controls)
 * `visuals.js` – procedural art: sky shader, terrain + hills, textures with bump maps, grass, trees, props, window details
 * `fx.js` – combat effects: GPU particles (dust/smoke/sparks/fire/blood), bullet-hole + scorch decals, shell casings, star muzzle flashes, grenade explosion

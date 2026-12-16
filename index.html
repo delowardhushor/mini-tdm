@@ -169,6 +169,15 @@ body[data-state=lobby] #lobby{display:block}
 .wchip:hover{background:rgba(40,50,70,.85)}
 .wchip.on{background:#ff9d2e;color:#111;border-color:#ff9d2e}.wchip.off{opacity:.55}
 .wchip:disabled{cursor:default;opacity:1}.wchip.off:disabled{opacity:.45}
+.maps{width:100%;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:2px}
+.mapcard{pointer-events:auto;display:flex;align-items:center;gap:10px;margin:0;padding:5px 14px 5px 5px;text-align:left;letter-spacing:1px;font-size:13px;background:rgba(10,14,20,.72);color:#fff;border:2px solid rgba(255,255,255,.3)}
+.mapcard:hover{background:rgba(40,50,70,.85)}
+.mapcard img{display:block;border:1px solid rgba(255,255,255,.45)}
+.mapcard span{display:flex;flex-direction:column;gap:3px;max-width:190px}
+.mapcard small{font-size:10px;font-weight:600;letter-spacing:.4px;opacity:.75;line-height:1.25;text-shadow:none}
+.mapcard.on,.mapcard.on:hover{border-color:#ff9d2e;background:rgba(255,157,46,.3)}
+.mapcard:disabled{cursor:default}.mapcard:disabled:hover{background:rgba(10,14,20,.72)}.mapcard.on:disabled:hover{background:rgba(255,157,46,.3)}.mapcard:not(.on):disabled{opacity:.55}
+@media (pointer:coarse){.mapcard img{width:40px;height:40px}.mapcard small{display:none}.mapcard{padding:3px 10px 3px 3px}}
 #lbWait{font-size:14px;opacity:.85;letter-spacing:1px;min-height:18px}
 #lbInvite{font-size:12px;opacity:.55;letter-spacing:1px}
 /* ---- touch controls ---- */

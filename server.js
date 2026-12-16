@@ -6,7 +6,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os'), zlib = require('zlib');
 const { WebSocketServer } = require('ws');
 const S = require('./shared.js');
-const { clamp, angDiff, hasLOS, resolve, groundAt, findPath, worldShot, rayWorld, grenadeStep, POIS, HALF, POSE_H, eyeH, midH } = S;
+const { clamp, angDiff, hasLOS, resolve, groundAt, findPath, worldShot, rayWorld, grenadeStep, POIS, POSE_H, eyeH, midH, MAP_IDS, MAP_INFO } = S;
 
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const SPAWN_PROT = 5;                                           // seconds nobody can hurt you after (re)spawning
@@ -88,9 +88,9 @@ const rooms = new Map(); let nextRoomId = 1, R = null;
 let ents = [], T = 0, state = 'lobby', matchLeft = MATCH_TIME, endT = 0, score = [0, 0], grenades = [], loadout = [];
 let nextId = 1, joinCounter = 0, nextGid = 1;
 function mkRoom(name) {
-  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: WEAPONS.map(w => w.id), leaderId: -1, bots: true, marks: true, res: new Map(), matchNo: 0 };   // loadout = weapons the leader enabled
+  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: WEAPONS.map(w => w.id), leaderId: -1, bots: true, marks: true, map: MAP_IDS[0], res: new Map(), matchNo: 0 };   // loadout = weapons the leader enabled; map = which map the match is played on
 }
-function enter(room) { R = room; ents = room.ents; T = room.T; state = room.state; matchLeft = room.matchLeft; endT = room.endT; score = room.score; grenades = room.grenades; loadout = room.loadout; }
+function enter(room) { R = room; S.setMap(room.map); ents = room.ents; T = room.T; state = room.state; matchLeft = room.matchLeft; endT = room.endT; score = room.score; grenades = room.grenades; loadout = room.loadout; }
 function save() { if (!R) return; R.T = T; R.state = state; R.matchLeft = matchLeft; R.endT = endT; R.loadout = loadout; }
 function inRoom(room, fn) { if (R && R !== room) save(); const prev = R; enter(room); try { return fn(); } finally { save(); if (prev && prev !== room) enter(prev); } }
 const humans = () => ents.filter(e => !e.bot);                    // everybody in the room (in the match or sitting in the lobby)
@@ -106,18 +106,18 @@ function bcast(obj) { const s = JSON.stringify(obj); for (const e of ents) if (!
 function bcastRoom(obj) { const s = JSON.stringify(obj); for (const e of ents) if (e.ws && e.ws.readyState === 1) e.ws.send(s); }                 // lobby events: everybody in the room
 const leader = () => humans().find(h => h.id === R.leaderId);
 function ensureLeader() { if (!leader()) { const hs = humans().sort((a, b) => a.join - b.join); R.leaderId = hs.length ? hs[0].id : -1; } }     // the oldest member takes over when the leader leaves
-const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0, vc: h.voice ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots, marks: R.marks !== false }; };
+const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0, vc: h.voice ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots, marks: R.marks !== false, map: R.map }; };
 const rosterMsg = () => ({ type: 'roster', list: ents.filter(e => !e.away).map(e => ({ id: e.id, name: e.name, team: e.team, bot: e.bot })) });
 /* live room list for everybody who is on the room-list screen */
 function roomsMsg() {
   save();                                                      // the current room's clock/state live in module variables until saved
   return { type: 'rooms', cap: MAX_ROOMS, list: [...rooms.values()].filter(r => r.ents.some(e => !e.bot)).map(r => { const hs = r.ents.filter(e => !e.bot), ld = hs.find(h => h.id === r.leaderId);
-    return { id: r.id, name: r.name, n: hs.length, max: MAX_HUMANS, st: r.state, tl: Math.max(0, Math.round(r.matchLeft)), leader: ld ? ld.name : '' }; }) };
+    return { id: r.id, name: r.name, map: r.map, n: hs.length, max: MAX_HUMANS, st: r.state, tl: Math.max(0, Math.round(r.matchLeft)), leader: ld ? ld.name : '' }; }) };
 }
 function broadcastRooms() { const s = JSON.stringify(roomsMsg()); for (const ws of wss.clients) if (ws.conn && ws.conn.name && !ws.conn.room && ws.readyState === 1) ws.send(s); }
 
 function spawnPoint(team) {
-  const z = team === 0 ? 52 : -52; let best = { x: 0, z }, bs = -1;
+  const z = team === 0 ? S.spawnZ : -S.spawnZ; let best = { x: 0, z }, bs = -1;
   for (let i = 0; i < 12; i++) {
     const x = rand(-22, 22), zz = z + rand(-3, 3); let md = 1e9;
     for (const e of ents) { if (!e.alive || e.team === team) continue; md = Math.min(md, Math.hypot(e.x - x, e.z - zz)); }
@@ -127,10 +127,10 @@ function spawnPoint(team) {
 }
 function respawn(e, at) {
   const sp = at || spawnPoint(e.team);
-  e.x = sp.x; e.z = sp.z; e.y = 0; e.vx = e.vz = 0; e.hp = 100; e.alive = true; e.crouch = false; e.prone = false; e.h = 1.8;
+  e.x = sp.x; e.z = sp.z; e.y = 0; e.y = groundAt(e); e.vx = e.vz = 0; e.hp = 100; e.alive = true; e.crouch = false; e.prone = false; e.h = 1.8;
   e.yaw = e.team === 0 ? 0 : Math.PI; e.pitch = 0; e.lastDamageT = -99; e.ep++; e.protT = T + SPAWN_PROT; e.hist.length = 0; e.nades = NADE_COUNT; e.lean = 0; e.cook = null;
   if (e.bot) { e.weapon = loadout[(Math.random() * loadout.length) | 0]; Object.assign(e, { target: null, visible: false, path: [], burstLeft: 0, idleT: rand(0.2, 1.5), reactT: 0, stuckT: 0 }); }
-  else { if (!loadout.includes(e.weapon)) e.weapon = loadout[0]; send(e, { type: 'spawn', x: rnd2(e.x), y: 0, z: rnd2(e.z), yaw: e.yaw, ep: e.ep, n: e.nades, w: e.weapon, prot: SPAWN_PROT }); }   // you respawn with the weapon you died with
+  else { if (!loadout.includes(e.weapon)) e.weapon = loadout[0]; send(e, { type: 'spawn', x: rnd2(e.x), y: rnd2(e.y), z: rnd2(e.z), yaw: e.yaw, ep: e.ep, n: e.nades, w: e.weapon, prot: SPAWN_PROT }); }   // you respawn with the weapon you died with
 }
 
 /* ================= BOTS ================= */
@@ -193,8 +193,8 @@ function botShoot(b, t, d) {
 function pickWaypoint(b) {
   const r = Math.random(); let wx, wz;
   if (r < 0.55) { const p = POIS[(Math.random() * POIS.length) | 0]; wx = p[0] + rand(-4, 4); wz = p[1] + rand(-4, 4); }
-  else if (r < 0.85) { wx = rand(-50, 50); wz = (b.team === 0 ? -1 : 1) * rand(8, 46); }
-  else { wx = rand(-55, 55); wz = rand(-55, 55); }
+  else if (r < 0.85) { wx = rand(-0.83, 0.83) * S.HALF; wz = (b.team === 0 ? -1 : 1) * rand(0.13, 0.77) * S.HALF; }
+  else { wx = rand(-0.92, 0.92) * S.HALF; wz = rand(-0.92, 0.92) * S.HALF; }
   b.path = findPath(b.x, b.z, wx, wz);
 }
 function followPath(b, speed) {
@@ -392,7 +392,7 @@ function startMatch() {
   // squad formation: each team starts side by side at its base
   for (const team of [0, 1]) {
     const mem = ents.filter(e => e.team === team).sort((a, b) => (a.bot ? 1 : 0) - (b.bot ? 1 : 0) || a.join - b.join);
-    mem.forEach((e, i) => respawn(e, { x: (i - (mem.length - 1) / 2) * 3.5, z: (team === 0 ? 52 : -52) + rand(-0.4, 0.4) }));
+    mem.forEach((e, i) => respawn(e, { x: (i - (mem.length - 1) / 2) * 3.5, z: (team === 0 ? S.spawnZ : -S.spawnZ) + rand(-0.4, 0.4) }));
   }
   bcast({ type: 'start', lo: loadout }); bcast(rosterMsg()); broadcastRooms();
 }
@@ -473,7 +473,7 @@ function joinRoom(conn, room, asLeader, rec) {
   broadcastRooms();
   return true;
 }
-function sendWelcome(me) { send(me, { type: 'welcome', id: me.id, team: me.team, state, tl: rnd2(matchLeft), sc: score, t: rnd2(T), target: TARGET, next: Math.max(0, rnd2(endT)), leader: R.leaderId, lo: loadout, bots: R.bots, marks: R.marks !== false, room: { id: R.id, name: R.name } }); }
+function sendWelcome(me) { send(me, { type: 'welcome', id: me.id, team: me.team, state, tl: rnd2(matchLeft), sc: score, t: rnd2(T), target: TARGET, next: Math.max(0, rnd2(endT)), leader: R.leaderId, lo: loadout, bots: R.bots, marks: R.marks !== false, map: R.map, room: { id: R.id, name: R.name } }); }
 /* take a member out of its room (closed tab, "leave lobby"). The last one out closes the room. */
 function removeMember(conn, keepSeat) {
   const room = conn.room; if (!room) return;
@@ -547,7 +547,7 @@ function roomMsg(conn, m) {
   if (m.type === 'st') {
     if (me.away || !me.alive || m.ep !== me.ep) return;
     const n = [m.x, m.y, m.z, m.yaw, m.pitch, m.vx, m.vz]; if (!n.every(Number.isFinite)) return;
-    me.x = clamp(m.x, -HALF + 0.4, HALF - 0.4); me.z = clamp(m.z, -HALF + 0.4, HALF - 0.4); me.y = clamp(m.y, 0, 12);
+    me.x = clamp(m.x, -S.HALF + 0.4, S.HALF - 0.4); me.z = clamp(m.z, -S.HALF + 0.4, S.HALF - 0.4); me.y = clamp(m.y, 0, 30);
     me.yaw = m.yaw; me.pitch = clamp(m.pitch, -1.5, 1.5); me.vx = m.vx; me.vz = m.vz; me.speed = Math.hypot(m.vx, m.vz);
     const pose = m.c === 2 ? 2 : m.c ? 1 : 0; me.crouch = pose > 0; me.prone = pose === 2; me.h = POSE_H[pose];       // c: 0 standing, 1 crouching, 2 prone
     me.lean = Number.isFinite(m.l) ? clamp(m.l, -1, 1) : 0;
@@ -574,6 +574,10 @@ function roomMsg(conn, m) {
   else if (m.type === 'set_bots') {                         // leader decides whether empty slots / the enemy team are filled with bots
     if (state !== 'lobby' || leader() !== me) return;
     R.bots = !!m.on; bcastRoom(lobbyMsg()); broadcastRooms();
+  }
+  else if (m.type === 'set_map') {                          // leader picks the map for the next match
+    if (state !== 'lobby' || leader() !== me || !MAP_IDS.includes(m.map) || R.map === m.map) return;
+    R.map = m.map; S.setMap(R.map); console.log(`> ${me.name} chose the map ${MAP_INFO[R.map].name} in "${R.name}"`); bcastRoom(lobbyMsg()); broadcastRooms();
   }
   else if (m.type === 'set_marks') {                        // leader decides whether enemies get a marker above their head
     if (state !== 'lobby' || leader() !== me) return;

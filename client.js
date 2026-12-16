@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const S = Shared;
-const { boxes, HALF, resolve, groundAt, worldShot, hasLOS, clamp, angDiff, TAU, LEAN_EYE, LEAN_BODY, LEAN_TILT, POSE_H, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL } = S;
+const { boxes, resolve, groundAt, worldShot, hasLOS, clamp, angDiff, TAU, LEAN_EYE, LEAN_BODY, LEAN_TILT, POSE_H, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL } = S;
 const WB = {}; for (const w of WEAPONS) WB[w.id] = w;
 const AUTO = /[?&]auto/.test(location.search);
 const $ = id => document.getElementById(id);
@@ -20,8 +20,8 @@ renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 const scene = new THREE.Scene();
 const V = Visuals.init({ touch: IS_TOUCH }), lin = V.lin;
-V.makeSky(scene);
-scene.fog = new THREE.Fog(new THREE.Color(0.74, 0.82, 0.87).convertSRGBToLinear(), 60, 340);
+V.setTheme('depot'); V.makeSky(scene); V.makeSnowfall(scene);
+scene.fog = new THREE.Fog(V.fogColor.clone(), 60, 340);
 const camera = new THREE.PerspectiveCamera(78, 1, 0.05, 900); camera.rotation.order = 'YXZ'; scene.add(camera);
 FX.init({ scene, camera, renderer, touch: IS_TOUCH });
 /* graphics setting: 'high' = post-processing (bloom, vignette, MSAA; see post.js), 'low' = plain rendering. Phones always use low. */
@@ -30,8 +30,21 @@ Post.init(renderer, scene, camera, innerWidth, innerHeight, renderer.getPixelRat
 const hemi = new THREE.HemisphereLight(lin(0xb9d2f0), lin(0x56603f), 0.9); scene.add(hemi);
 const sun = new THREE.DirectionalLight(lin(0xfff0d6), 1.9);
 sun.position.copy(V.SUN).multiplyScalar(1.4); sun.castShadow = true; sun.shadow.mapSize.set(IS_TOUCH ? 1024 : 2048, IS_TOUCH ? 1024 : 2048);
-Object.assign(sun.shadow.camera, { left: -78, right: 78, top: 78, bottom: -78, near: 10, far: 260 }); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
-scene.add(sun);
+Object.assign(sun.shadow.camera, { left: -72, right: 72, top: 72, bottom: -72, near: 10, far: 260 }); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
+scene.add(sun, sun.target);
+/* the shadow box follows the player on big maps (snapped to whole texels so shadows do not shimmer) */
+function updateSun() {
+  const big = S.HALF > 70, tx = big ? Math.round(camera.position.x / 0.5) * 0.5 : 0, tz = big ? Math.round(camera.position.z / 0.5) * 0.5 : 0;
+  sun.target.position.set(tx, 0, tz); sun.position.set(tx, 0, tz).addScaledVector(V.SUN, 1.4);
+}
+/* every map has its own sky, light and fog (see V.themes in visuals.js) */
+function applyTheme(id) {
+  const t = V.setTheme(id);
+  scene.fog.color.copy(V.fogColor); scene.fog.near = t.fog[3]; scene.fog.far = t.fog[4];
+  hemi.color.copy(lin(t.hemi[0])); hemi.groundColor.copy(lin(t.hemi[1])); hemi.intensity = t.hemi[2];
+  sun.color.copy(lin(t.sunLight[0])); sun.intensity = t.sunLight[1]; sun.position.copy(V.SUN).multiplyScalar(1.4); sun.target.position.set(0, 0, 0);
+  renderer.toneMappingExposure = t.exposure; V.snowfall.pts.visible = t.snow; FX.setSnow(t.snow);
+}
 /* god rays: a CSS light-shaft overlay anchored on the sun's screen position (desktop only; blocked sun = faint) */
 const raysEl = $('rays'), _rp = new THREE.Vector3(), _rd = new THREE.Vector3(), _rs = new THREE.Vector3(); let raysA = 0, raysRot = 0;
 function updateRays(dt, on) {
@@ -55,32 +68,65 @@ function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.asp
 addEventListener('resize', resize); resize(); Post.enable(gfx === 'high');
 
 /* ================= WORLD ================= */
-const world = new THREE.Group(); scene.add(world);
-world.add(V.makeTerrain()); V.addPaths(world);
-for (const b of boxes) if (b.visual) world.add(V.mesh(b));
-V.addTrees(world, S.trees);
-V.addGrass(world, boxes, IS_TOUCH ? 500 : 1800);
-V.addClutter(world, boxes, S.trees);
-V.addForest(world, IS_TOUCH ? 140 : 380);
-V.decorBuildings(world, S.buildings);
+/* One group per map, built the first time that map is played (Shared and the theme must already be switched to it: setMapId). `world` is the group of the current map. */
+const worlds = {}; let world = null, mapId = null;
+function buildWorld(id) {
+  const g = new THREE.Group(); scene.add(g);
+  g.add(V.makeTerrain());
+  if (V.theme.snow) V.addLake(g); else V.addPaths(g);
+  const logs = V.theme.snow ? V.addLogs(g, boxes) : null;                 // log walls -> real round logs (one mesh)
+  for (const b of boxes) if (b.visual && !(logs && logs.has(b)) && !(V.theme.snow && b.mat === 'cliff')) g.add(V.mesh(b));
+  if (V.theme.snow) V.addCliffs(g);                                         // rock faces instead of the flat cliff boxes
+  V.addTrees(g, S.trees);
+  if (!V.theme.snow) V.addGrass(g, boxes, IS_TOUCH ? 500 : 1800);
+  V.addClutter(g, boxes, S.trees);
+  V.addForest(g, V.theme.snow ? (IS_TOUCH ? 90 : 220) : (IS_TOUCH ? 140 : 380));          // the snow valley is more open
+  V.decorBuildings(g, S.buildings);
+  return g;
+}
+function useWorld(id) {
+  if (world) world.visible = false;
+  world = worlds[id] || (worlds[id] = buildWorld(id)); world.visible = true;
+}
 
 /* ---- lobby backdrop (shown instead of the world while in the lobby) ---- */
 const stage = new THREE.Group(); stage.visible = false; scene.add(stage);
-(function buildStage() {
+let stageProps = null;                                          // the backdrop (ground + props); the lobby soldiers are children of `stage` itself
+function buildStage(id) {
+  if (stageProps) stage.remove(stageProps);
+  const sp = stageProps = new THREE.Group(); stage.add(sp); const snow = id === 'snow';
   const rep = (mat, n) => { for (const t of [mat.map, mat.bumpMap]) { t.repeat.set(n, n); t.needsUpdate = true; } return mat; };
   const mk = (t, n, bs) => { const m = new THREE.MeshStandardMaterial({ map: t.map.clone(), bumpMap: t.bump.clone(), bumpScale: bs, roughness: 0.95 }); return rep(m, n); };
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(26, 56), mk(V.T.grass, 6, 0.5)); disc.rotation.x = -Math.PI / 2; disc.receiveShadow = true; stage.add(disc);
-  const plat = new THREE.Mesh(new THREE.CircleGeometry(6, 44), mk(V.T.dirt, 2.5, 0.4)); plat.rotation.x = -Math.PI / 2; plat.position.y = 0.02; plat.receiveShadow = true; stage.add(plat);
-  const prop = (cx, cz, sx, sz, top, mat, tile, minY = 0) => stage.add(V.mesh({ cx, cz, sx, sz, top, minY, mat, tile }));
-  prop(-6, -8, 8, 2.4, 2.6, 'cont1', 2.6); prop(2.8, -8.4, 8, 2.4, 2.6, 'cont3', 2.6); prop(10, -6.5, 2.4, 6, 2.6, 'cont0', 2.6);
-  prop(-6.8, -1.6, 1.2, 1.2, 1.2, 'crate', 1.2); prop(-6.5, -0.3, 1.2, 1.2, 1.2, 'crate', 1.2); prop(-6.7, -1.0, 1.2, 1.2, 2.4, 'crate', 1.2, 1.2);
-  prop(6.8, -1.8, 1.2, 1.2, 1.2, 'crate', 1.2); prop(7.1, -0.5, 1.2, 1.2, 1.2, 'crate', 1.2);
-  prop(0, -4.4, 5, 0.7, 1.0, 'jersey', 2); prop(-9, 2.5, 0.62, 0.62, 0.95, 'barrel0', 1); prop(-9.7, 3.3, 0.62, 0.62, 0.95, 'barrel2', 1); prop(9, 3, 0.62, 0.62, 0.95, 'barrel1', 1);
-  [[-12, -5, 0, 1.2], [13, -3, 1, 1.0], [-14, 4, 2, 1.3], [15, 5, 0, 1.1], [-10, -12, 2, 1.4], [16, -10, 1, 1.2], [-4, -14, 0, 1.5], [6, -14, 2, 1.3], [-18, -2, 1, 1.4], [19, 1, 2, 1.3]]
-    .forEach(([x, z, v, sc]) => { const t = V.treeStatic(v, sc); t.position.set(x, 0, z); stage.add(t); });
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 4.5, 8), V.M.metal); pole.position.set(4.6, 2.25, -3.2); pole.castShadow = true; stage.add(pole);
-  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1), new THREE.MeshStandardMaterial({ color: lin(0x2f6fd6), side: THREE.DoubleSide, roughness: 0.9 })); flag.position.set(5.4, 3.9, -3.2); stage.add(flag);
-})();
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(26, 56), snow ? mk(V.T.snow, 6, 0.4) : mk(V.T.grass, 6, 0.5)); disc.rotation.x = -Math.PI / 2; disc.receiveShadow = true; sp.add(disc);
+  const plat = new THREE.Mesh(new THREE.CircleGeometry(6, 44), snow ? new THREE.MeshStandardMaterial({ map: V.lakeTex, transparent: true, roughness: 0.15, metalness: 0.15 }) : mk(V.T.dirt, 2.5, 0.4));
+  plat.rotation.x = -Math.PI / 2; plat.position.y = 0.02; plat.receiveShadow = true; sp.add(plat);
+  const prop = (cx, cz, sx, sz, top, mat, tile, minY = 0) => sp.add(V.mesh({ cx, cz, sx, sz, top, minY, mat, tile }));
+  if (snow) {
+    prop(-7, -8, 3.4, 3.0, 2.4, 'rock1', 3); prop(4, -9, 3.0, 3.2, 2.8, 'rock0', 3); prop(11, -6, 2.6, 2.8, 1.9, 'rock2', 3); prop(-12, -3.5, 2.6, 2.4, 1.7, 'rock3', 3);
+    prop(0, -4.6, 6, 1.0, 1.3, 'snowb', 3); prop(-8.4, 0.5, 5, 1.0, 1.3, 'snowb', 3); prop(8.6, -0.5, 4, 1.0, 1.3, 'snowb', 3);
+    prop(-3, -6.3, 2, 1.6, 1.5, 'ice', 1.5); prop(1.5, -6.6, 1.6, 2, 1.5, 'ice', 1.5);
+    prop(-6.8, 3.2, 1.2, 1.2, 1.2, 'crate', 1.2); prop(-6.4, 4.5, 1.2, 1.2, 1.2, 'crate', 1.2); prop(7, 3.4, 0.62, 0.62, 0.95, 'barrel0', 1); prop(7.7, 4.1, 0.62, 0.62, 0.95, 'barrel2', 1);
+    [[-14, -8, 0, 1.5], [14, -9, 1, 1.3], [-17, -1, 1, 1.4], [18, -2, 0, 1.6], [-10, -14, 0, 1.7], [9, -14, 1, 1.4], [-20, 5, 1, 1.5], [21, 4, 0, 1.4], [-3, -15, 1, 1.3], [16, 6, 1, 1.2]]
+      .forEach(([x, z, v, sc]) => { const t = V.treeStatic(v, sc); t.position.set(x, 0, z); sp.add(t); });
+  } else {
+    prop(-6, -8, 8, 2.4, 2.6, 'cont1', 2.6); prop(2.8, -8.4, 8, 2.4, 2.6, 'cont3', 2.6); prop(10, -6.5, 2.4, 6, 2.6, 'cont0', 2.6);
+    prop(-6.8, -1.6, 1.2, 1.2, 1.2, 'crate', 1.2); prop(-6.5, -0.3, 1.2, 1.2, 1.2, 'crate', 1.2); prop(-6.7, -1.0, 1.2, 1.2, 2.4, 'crate', 1.2, 1.2);
+    prop(6.8, -1.8, 1.2, 1.2, 1.2, 'crate', 1.2); prop(7.1, -0.5, 1.2, 1.2, 1.2, 'crate', 1.2);
+    prop(0, -4.4, 5, 0.7, 1.0, 'jersey', 2); prop(-9, 2.5, 0.62, 0.62, 0.95, 'barrel0', 1); prop(-9.7, 3.3, 0.62, 0.62, 0.95, 'barrel2', 1); prop(9, 3, 0.62, 0.62, 0.95, 'barrel1', 1);
+    [[-12, -5, 0, 1.2], [13, -3, 1, 1.0], [-14, 4, 2, 1.3], [15, 5, 0, 1.1], [-10, -12, 2, 1.4], [16, -10, 1, 1.2], [-4, -14, 0, 1.5], [6, -14, 2, 1.3], [-18, -2, 1, 1.4], [19, 1, 2, 1.3]]
+      .forEach(([x, z, v, sc]) => { const t = V.treeStatic(v, sc); t.position.set(x, 0, z); sp.add(t); });
+  }
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 4.5, 8), V.M.metal); pole.position.set(4.6, 2.25, -3.2); pole.castShadow = true; sp.add(pole);
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1), new THREE.MeshStandardMaterial({ color: lin(0x2f6fd6), side: THREE.DoubleSide, roughness: 0.9 })); flag.position.set(5.4, 3.9, -3.2); sp.add(flag);
+}
+/* switch everything that depends on the map: collision data (shared.js), sky / light / fog, the lobby backdrop. The 3D world itself is built when a match is entered (enterGameUI). */
+function setMapId(id) {
+  if (!id || !S.MAP_INFO[id] || id === mapId) return;
+  mapId = id; S.setMap(id); applyTheme(id); buildStage(id); mmImg = null;
+  if (world && world.visible) useWorld(id);
+}
+let mmImg = null;
+setMapId('depot'); useWorld('depot');
 
 /* ================= AUDIO ================= */
 let AC = null, noiseBuf = null, sfxBuf = null, SFX = null;      // sfxBuf = every recorded sound in one buffer, SFX = where each piece is (see tools/build-sfx.mjs)
@@ -175,7 +221,7 @@ function sfxStep(vol, where, run = false) {
   if (!AC) return;
   if (sfxBuf) {
     let i; do i = (Math.random() * SFX.steps.length) | 0; while (i === lastStep); lastStep = i;
-    sSample(SFX.steps[i][0], 0.3, (run ? 1.1 : 1) * rand(0.94, 1.06), vol * (where ? 1 : 0.55) * 0.9, where || 0, where ? { ref: 3.5, roll: 1.1, rev: 0.25 } : null, 0.12);
+    sSample(SFX.steps[i][0], 0.3, (run ? 1.1 : 1) * (V.theme.snow ? 0.8 : 1) * rand(0.94, 1.06), vol * (where ? 1 : 0.55) * (V.theme.snow ? 0.75 : 0.9), where || 0, where ? { ref: 3.5, roll: 1.1, rev: 0.25 } : null, 0.12);
     return;
   } const t = AC.currentTime, k = where ? 1 : 0.55, v = rand(0.85, 1.15), o = sOut(vol * k, where || 0, where ? { ref: 3.5, roll: 1.1, rev: 0.3 } : null);
   sTone(o, t, 0.1, 120 * v, 55, 'sine', 0.9);
@@ -692,6 +738,7 @@ $('vvol').addEventListener('input', e => Voice.setVolume(parseFloat(e.target.val
 $('vvol').addEventListener('change', e => { try { localStorage.setItem('tdm_vvol', e.target.value); } catch (er) {} });
 
 /* ================= LOBBY ================= */
+let autoRoom = false;
 const lobby = { players: [], leader: -1, st: 'lobby', tl: 0, t0: 0, rname: '' }, lobbyChars = new Map(); let lobbyT = 0;
 function labelSprite(text, color) { const sp = nameSprite(text, color); sp.scale.set(2.1, 0.52, 1); sp.position.y = 2.2; return sp; }
 function refreshLobby() {
@@ -700,7 +747,7 @@ function refreshLobby() {
   if (mine && mine.team !== myTeam) { myTeam = P.team = mine.team; sleeveMat.color.copy(lin(myTeam === 0 ? 0x1f4fa0 : 0x9a2e22)); }
   const t0 = lobby.players.filter(p => p.team === 0), t1 = lobby.players.filter(p => p.team === 1);
   const inMatch = lobby.st === 'playing', ending = lobby.st === 'ended', meIn = mine && mine.ig;
-  $('lbCount').textContent = `${lobby.rname} · PLAYERS ${n}/8`;
+  $('lbCount').textContent = `${lobby.rname} · ${S.MAP_INFO[mapId].name} · PLAYERS ${n}/8`;
   const col = (list, team) => `<div class="lbcol t${team}"><h3>${team === 0 ? 'BLUE TEAM' : 'RED TEAM'} · ${list.length}</h3>` + list.map(p =>
     `<span class="pill${p.id === lobby.leader ? ' lead' : ''}${p.id === myId ? ' me' : ''}" data-pid="${p.id}">${p.id === lobby.leader ? '👑 ' : ''}${esc(p.name)}${p.id === myId ? ' (you)' : ''}${p.vc ? ' <i class="mic">🎤</i>' : ''}` +
     (inMatch || ending ? `<i class="stt ${p.ig ? 'ig' : 'lb'}">${p.ig ? 'IN GAME' : 'LOBBY'}</i>` : '') +
@@ -711,11 +758,11 @@ function refreshLobby() {
   $('joinBtn').style.display = inMatch && !meIn ? 'inline-block' : 'none';
   lobbyWaitText(amLeader, ld);
   $('lbInvite').textContent = `Friends join at: ${location.host}`;
-  $('lbWeapons').innerHTML = `<div class="wl">WEAPONS FOR THIS MATCH${amLeader ? ' — click to turn on / off' : ''}</div>` +
+  $('lbWeapons').innerHTML = `<div class="wl">MAP${amLeader ? ' — click to choose' : ''}</div><div class="maps">` + S.MAP_IDS.map(id => `<button class="mapcard${id === mapId ? ' on' : ''}" data-map="${id}"${amLeader ? '' : ' disabled'}><img src="${mapThumb(id)}" width="72" height="72" alt=""><span><b>${esc(S.MAP_INFO[id].name)}</b><small>${esc(S.MAP_INFO[id].tag)}</small></span></button>`).join('') + `</div>` +
+    `<div class="wl" style="margin-top:6px">WEAPONS FOR THIS MATCH${amLeader ? ' — click to turn on / off' : ''}</div>` +
     WEAPONS.map(w => `<button class="wchip ${loadoutIds.includes(w.id) ? 'on' : 'off'}" data-w="${w.id}"${amLeader ? '' : ' disabled'}>${w.name}</button>`).join('') +
-    `<div class="wl" style="margin-top:6px">FILL EMPTY SLOTS WITH BOTS${amLeader ? ' — click to change' : ''}</div>` +
+    `<div class="wl" style="margin-top:4px">FILL EMPTY SLOTS WITH BOTS · DIAMOND + NAME ABOVE ENEMIES${amLeader ? ' — click to change' : ''}</div>` +
     `<button class="wchip ${lobby.bots !== false ? 'on' : 'off'}" data-bots="1"${amLeader ? '' : ' disabled'}>BOTS ${lobby.bots !== false ? 'ON' : 'OFF'}</button>` +
-    `<div class="wl" style="margin-top:6px">ENEMY MARKERS (diamond + name above enemies)${amLeader ? ' — click to change' : ''}</div>` +
     `<button class="wchip ${lobby.marks !== false ? 'on' : 'off'}" data-marks="1"${amLeader ? '' : ' disabled'}>ENEMY MARKERS ${lobby.marks !== false ? 'ON' : 'OFF'}</button>`;
   const ids = new Set(lobby.players.map(p => p.id));
   for (const [id, c] of lobbyChars) if (!ids.has(id)) { stage.remove(c.char.root); lobbyChars.delete(id); }
@@ -747,14 +794,14 @@ function enterLobby() {
   refreshLobby();
 }
 function enterGameUI() {
-  world.visible = true; stage.visible = false;
+  useWorld(mapId); stage.visible = false;
   if (!IS_TOUCH) { lockPointer(); setTimeout(() => { if (!locked && state === 'playing') $('pause').classList.add('on'); }, 300); }
 }
 function updateLobby(dt) {
   lobbyT += dt; if (state === 'lobby' && lobby.st === 'playing' && (lobbyT * 2 | 0) !== ((lobbyT - dt) * 2 | 0)) lobbyWaitText();
   for (const c of lobbyChars.values()) { c.char.update(dt, 0, true); c.char.aim(0); }
   if (camera.fov !== 46) { camera.fov = 46; camera.updateProjectionMatrix(); }
-  camera.position.set(Math.sin(lobbyT * 0.25) * 0.9, 1.5, 7.2); camera.lookAt(0, 1.05, 0);
+  camera.position.set(Math.sin(lobbyT * 0.25) * 0.9, 1.5, 7.2); camera.lookAt(0, 2.0, 0);
 }
 
 /* ================= NETWORK ================= */
@@ -802,7 +849,7 @@ function renderRooms(m) {
   $('roomList').innerHTML = list.length ? list.map(r => {
     const live = r.st === 'playing', ended = r.st === 'ended', full = r.n >= r.max;
     const status = live ? `<span class="rs live">IN MATCH · ${fmtTime(r.tl)} left</span>` : ended ? '<span class="rs">MATCH ENDING</span>' : '<span class="rs lob">LOBBY</span>';
-    return `<div class="rrow"><div class="rmain"><div class="rname">${esc(r.name)}</div><div class="rsub">${status}<span>${r.n}/${r.max} players</span>${r.leader ? `<span>👑 ${esc(r.leader)}</span>` : ''}</div></div>` +
+    return `<div class="rrow"><div class="rmain"><div class="rname">${esc(r.name)}</div><div class="rsub">${status}<span>🗺 ${esc((S.MAP_INFO[r.map] || S.MAP_INFO.depot).name)}</span><span>${r.n}/${r.max} players</span>${r.leader ? `<span>👑 ${esc(r.leader)}</span>` : ''}</div></div>` +
       `<button class="rjoin" data-room="${r.id}"${full ? ' disabled' : ''}>${full ? 'FULL' : live ? 'JOIN MATCH' : 'JOIN'}</button></div>`;
   }).join('') : '<div class="rempty">No lobbies are running yet — create the first one!</div>';
   $('roomsSub').textContent = `${list.length} / ${m.cap} LOBBIES RUNNING`;
@@ -815,19 +862,19 @@ function backToMenu() {
 
 function onMsg(m) {
   switch (m.type) {
-    case 'rooms': if (state !== 'rooms') enterRooms(); renderRooms(m); break;      // a 'rooms' message means "you are not in a lobby"
+    case 'rooms': if (state !== 'rooms') enterRooms(); renderRooms(m); if (AUTO && !autoRoom) { autoRoom = true; net({ type: 'create_room' }); } break;      // a 'rooms' message means "you are not in a lobby"
     case 'err': if (state === 'rooms') { $('roomsErr').textContent = m.text; $('createBtn').disabled = false; } else showMsg(m.text, '#ffcf5a', 2500); break;
     case 'welcome':
       myId = m.id; myTeam = P.team = m.team; targetScore = m.target || 30; score[0] = m.sc[0]; score[1] = m.sc[1]; matchLeft = m.tl;
       sleeveMat.color.copy(lin(myTeam === 0 ? 0x1f4fa0 : 0x9a2e22));
       clockOff = m.t - nowS(); clockInit = true;
-      lobby.leader = m.leader; lobby.room = m.room; lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; setLoadout(m.lo); $('menu').classList.remove('on'); $('rooms').classList.remove('on'); setStatus('');
+      setMapId(m.map); lobby.leader = m.leader; lobby.room = m.room; lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; setLoadout(m.lo); $('menu').classList.remove('on'); $('rooms').classList.remove('on'); setStatus('');
       if (m.state === 'playing') { setState('playing'); enterGameUI(); showMsg('YOU JOINED THE SQUAD — GOOD LUCK', '#6aa8ff', 3000); }
-      else enterLobby();
+      else { enterLobby(); if (AUTO) { const q = new URLSearchParams(location.search); if (q.get('map')) net({ type: 'set_map', map: q.get('map') }); if (q.has('start')) setTimeout(() => net({ type: 'start_match' }), 500); } }
       break;
     case 'lobby':
       Voice.sync(m.players, myId);
-      lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; lobby.players = m.players; lobby.leader = m.leader; lobby.st = m.st; lobby.tl = m.tl; lobby.t0 = nowS(); lobby.rname = m.rname; if (m.weapons) setLoadout(m.weapons);
+      setMapId(m.map); lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; lobby.players = m.players; lobby.leader = m.leader; lobby.st = m.st; lobby.tl = m.tl; lobby.t0 = nowS(); lobby.rname = m.rname; if (m.weapons) setLoadout(m.weapons);
       { const mine = m.players.find(p => p.id === myId); if (mine && mine.team !== myTeam) { myTeam = P.team = mine.team; sleeveMat.color.copy(lin(myTeam === 0 ? 0x1f4fa0 : 0x9a2e22)); } }
       if (m.back && state !== 'lobby' && state !== 'connecting' && state !== 'rooms') enterLobby(); else if (state === 'lobby') refreshLobby();
       break;
@@ -1141,10 +1188,10 @@ function updatePlayer(dt, ctl) {
   P.h = POSE_H[P.prone ? 2 : P.crouch ? 1 : 0];
   const eyeT = P.prone ? 0.5 : P.crouch ? 1.12 : 1.65; P.eye += (eyeT - P.eye) * Math.min(1, dt * 12);
   P.x += P.vx * dt; P.z += P.vz * dt; resolve(P);
-  P.x = clamp(P.x, -HALF + 0.4, HALF - 0.4); P.z = clamp(P.z, -HALF + 0.4, HALF - 0.4);
+  P.x = clamp(P.x, -S.HALF + 0.4, S.HALF - 0.4); P.z = clamp(P.z, -S.HALF + 0.4, S.HALF - 0.4);
   P.vy -= 21 * dt; P.y += P.vy * dt;
   const g = groundAt(P);
-  if (P.y <= g) { if (!P.onGround && P.vy < -6) { camShake = 0.012; sfxStep(0.4); } P.y = g; P.vy = 0; P.onGround = true; } else P.onGround = false;
+  if (P.y <= g + (P.onGround && P.vy <= 0 ? 0.36 : 0)) { if (!P.onGround && P.vy < -6) { camShake = 0.012; sfxStep(0.4); } P.y = g; P.vy = 0; P.onGround = true; } else P.onGround = false;
   const sp = Math.hypot(P.vx, P.vz);
   if (P.onGround && sp > 1.5 && !P.crouch) { stepT -= dt * (sp / 5); if (stepT <= 0) { stepT = 0.42; sfxStep(sprinting ? 0.28 : 0.15, 0, sprinting); } }
   walkT += dt * sp * (P.onGround ? 1.9 : 0);
@@ -1231,13 +1278,44 @@ function drawPings(c, s, cy, sy) {
   }
   mmc.globalAlpha = 1;
 }
+/* the ground of a map as a picture (hill shading for maps with terrain): used by the minimap (ppm = pixels per metre) and the lobby map cards */
+function mapImage(id, ppm) {
+  const md = S.mapData(id), info = S.MAP_INFO[id], HALF = md.half;
+  if (!md.hf) return { canvas: null, fill: md.bg, hi: 'rgba(210,210,210,.85)', lo: 'rgba(170,170,170,.7)' };
+  const n = HALF * 2 + 2, W = n * ppm, c = document.createElement('canvas'); c.width = c.height = W;
+  const g = c.getContext('2d'), img = g.createImageData(W, W), d = img.data, lk = info.lake;
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
+    const x = i / ppm - HALF - 1, z = j / ppm - HALF - 1, h = S.hfSample(md.hf, x, z), sl = S.hfSample(md.hf, x - 0.8, z - 0.8) - S.hfSample(md.hf, x + 0.8, z + 0.8);
+    const k = clamp(0.93 + sl * 0.2, 0.62, 1.07); let r = 228, gg = 238, b = 249;
+    if (lk && Math.hypot((x - lk[0]) / lk[2], (z - lk[1]) / lk[3]) < 1) { r = 150; gg = 200; b = 232; }
+    if (Math.abs(x) > HALF || Math.abs(z) > HALF) { r = 84; gg = 86; b = 92; }
+    const o = (j * W + i) * 4; d[o] = r * k; d[o + 1] = gg * k; d[o + 2] = b * k; d[o + 3] = 215;
+  }
+  g.putImageData(img, 0, 0);
+  return { canvas: c, fill: null, hi: 'rgba(70,60,56,.92)', lo: 'rgba(98,98,108,.85)' };
+}
+const thumbs = {};
+function mapThumb(id) {                                           // top-down picture of a whole map for the lobby cards
+  if (thumbs[id]) return thumbs[id];
+  const Z = 128, c = document.createElement('canvas'); c.width = c.height = Z; const g = c.getContext('2d'), md = S.mapData(id), HALF = md.half, img = mapImage(id, 1), sc = Z / (HALF * 2 + 2);
+  g.scale(sc, sc); g.translate(HALF + 1, HALF + 1);
+  if (img.canvas) { g.globalAlpha = 1; g.drawImage(img.canvas, -HALF - 1, -HALF - 1, HALF * 2 + 2, HALF * 2 + 2); } else { g.fillStyle = '#5b7a45'; g.fillRect(-HALF - 1, -HALF - 1, HALF * 2 + 2, HALF * 2 + 2); g.fillStyle = 'rgba(176,160,120,.55)'; g.fillRect(-4.5, -HALF, 9, HALF * 2); g.fillRect(-HALF, -4.5, HALF * 2, 9); }
+  g.fillStyle = id === 'snow' ? '#16301c' : '#2f5a2a'; for (const t of md.trees) { g.beginPath(); g.arc(t.x, t.z, 1.7 * t.sc, 0, TAU); g.fill(); }
+  const col = m => /^cont(\d)/.test(m) ? ['#b0392b', '#3b6aa0', '#3f8a4f', '#d19a35', '#7c7c82'][+m.slice(4)] : m === 'log' ? '#8a5a34' : m === 'brick' ? '#a5503a' : m === 'roof' ? '#5d5d62' : m === 'snowroof' ? '#f7fafd' : m === 'cliff' ? '#4e5058' : m === 'ice' ? '#bfe4f6' : /^rock/.test(m) ? '#8a8a90' : m === 'snowb' ? '#ffffff' : m === 'wood' ? '#a07a4a' : m === 'crate' ? '#b98a50' : m === 'conc' ? '#a8a8a8' : '#888';
+  const list = md.boxes.filter(b => b.visual).sort((a, b) => a.top - b.top);
+  for (const b of list) { if (b.top - S.hfSample(md.hf, b.cx, b.cz) < 0.8) continue; g.fillStyle = col(b.mat); g.fillRect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ); if (b.mat === 'snowroof' || b.mat === 'roof') { g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 0.5; g.strokeRect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ); } }
+  g.setTransform(1, 0, 0, 1, 0, 0); g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2; g.strokeRect(1, 1, Z - 2, Z - 2);
+  return (thumbs[id] = c.toDataURL());
+}
 function drawMinimap() {
   const Sz = el.mm.width, c = Sz / 2, range = 42, s = c / range, cy = Math.cos(P.yaw), sy = Math.sin(P.yaw);
   mmc.setTransform(1, 0, 0, 1, 0, 0); mmc.clearRect(0, 0, Sz, Sz);
   const a = cy * s, bb = sy * s, cc = -sy * s, dd = cy * s;
   mmc.setTransform(a, bb, cc, dd, c - (P.x * a + P.z * cc), c - (P.x * bb + P.z * dd));
-  mmc.fillStyle = 'rgba(60,80,50,.5)'; mmc.fillRect(-HALF, -HALF, HALF * 2, HALF * 2);
-  for (const b of boxes) { if (b.top < 1 || b.minY > 2) continue; mmc.fillStyle = b.top > 3 ? 'rgba(210,210,210,.85)' : 'rgba(170,170,170,.7)'; mmc.fillRect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ); }
+  if (!mmImg) mmImg = mapImage(mapId, 2);
+  const HALF = S.HALF;
+  if (mmImg.canvas) mmc.drawImage(mmImg.canvas, -HALF - 1, -HALF - 1, HALF * 2 + 2, HALF * 2 + 2); else { mmc.fillStyle = mmImg.fill; mmc.fillRect(-HALF, -HALF, HALF * 2, HALF * 2); }
+  for (const b of boxes) { if (b.top - S.heightAt(b.cx, b.cz) < 1 || b.minY - S.heightAt(b.cx, b.cz) > 2) continue; mmc.fillStyle = b.top - S.heightAt(b.cx, b.cz) > 3 ? mmImg.hi : mmImg.lo; mmc.fillRect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ); }
   const now = nowS();
   for (const r of remotes.values()) {
     if (!r.alive) continue;
@@ -1326,6 +1404,7 @@ function play() {
 $('playBtn').onclick = play;
 $('lbList').addEventListener('click', e => { const b = e.target.closest('.mv'); if (b && !b.disabled) net({ type: 'set_team', id: +b.dataset.id, team: +b.dataset.team }); });
 $('lbWeapons').addEventListener('click', e => {
+  const mc = e.target.closest('.mapcard'); if (mc && !mc.disabled) { net({ type: 'set_map', map: mc.dataset.map }); return; }
   const b = e.target.closest('.wchip'); if (!b || b.disabled) return;
   if (b.dataset.bots) { net({ type: 'set_bots', on: lobby.bots === false }); return; }
   if (b.dataset.marks) { net({ type: 'set_marks', on: lobby.marks === false }); return; }
@@ -1419,6 +1498,7 @@ function frame(now) {
   const dt = clamp((now - last) / 1000, 0, 0.05); last = now; Voice.tick(dt);
   V.update(now / 1000, camera);
   if (state === 'lobby' || state === 'rooms') { updateLobby(dt); updateRays(dt, false); Post.render(dt); return; }
+  updateSun();
   const inGame = state === 'playing' || state === 'ended';
   if (inGame) {
     matchLeft -= dt;
@@ -1454,8 +1534,8 @@ function frame(now) {
   Post.render(dt);
 }
 const _lf = new THREE.Vector3(), _lu = new THREE.Vector3();
-P.x = 0; P.z = 52; P.alive = false;
+P.x = 0; P.z = S.spawnZ; P.alive = false;
 requestAnimationFrame(frame);
-window.__g = { get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play };
+window.__g = { P, camera, S, V, scene, get mapId() { return mapId; }, get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play };
 if (AUTO) { $('name').value = 'Tester'; play(); }
 })();

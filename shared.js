@@ -9,12 +9,58 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const TAU = Math.PI * 2;
 function angDiff(a, b) { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; }
 
-const HALF = 60, STEP = 0.38;
+let HALF = 60, SPAWNZ = 52;                                           // size of the arena (metres from the middle to a wall) and the z of the team spawns: both set per map
+const STEP = 0.38;
 let seed = 1337;
 const srand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
-/* ================= MAP ================= */
-const boxes = [], trees = [], buildings = [];
+/* ================= MAPS ================= */
+/* Every map is built once (deterministically, so the browser and the server end up with the identical layout) and cached. setMap(id) swaps the
+   cached data into the live arrays below (boxes, trees, buildings, POIS, nav grid, heightfield), so everything else in this file - and every
+   script that destructured `boxes` - keeps working on whichever map is active. The server calls setMap for the room it is handling. */
+const boxes = [], trees = [], buildings = [], POIS = [];
+const MAP_INFO = {
+  depot: { name: 'DEPOT', tag: 'Warehouse yard: containers, a big hall, parked cars' },
+  snow: { name: 'SNOW VALLEY', tag: 'Frozen lake, log cabins, watchtowers, pine forest and snowy hills', lake: [0, 0, 22, 15] },
+};
+const MAP_IDS = Object.keys(MAP_INFO);
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+/* integer hash noise: same numbers in every JS engine (Math.sin based hashes can differ a little between browsers) */
+function ih(x, y) { let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+function vnoise(x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  const a = ih(ix, iy), b = ih(ix + 1, iy), c = ih(ix, iy + 1), d = ih(ix + 1, iy + 1);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+function fbm2(x, y, o = 4) { let a = 1, s = 0, t = 0, f = 1; for (let i = 0; i < o; i++) { s += vnoise(x * f, y * f) * a; t += a; a *= 0.5; f *= 2; } return s / t; }
+
+/* ---- terrain: a 1 m height grid over the arena (maps without hills have none). Heights are never below 0. ---- */
+let hf = null, hfMax = 0;
+function hfSample(h, x, z) {                                       // bilinear height from a height grid (null = flat); the grid carries its own size: h.N samples per side, h.O = offset
+  if (!h) return 0;
+  const HF_N = h.N; let u = x + h.O, v = z + h.O; const m = HF_N - 1.001;
+  u = u < 0 ? 0 : u > m ? m : u; v = v < 0 ? 0 : v > m ? m : v;
+  const iu = u | 0, iv = v | 0, fu = u - iu, fv = v - iv, i = iv * HF_N + iu;
+  return (h[i] * (1 - fu) + h[i + 1] * fu) * (1 - fv) + (h[i + HF_N] * (1 - fu) + h[i + HF_N + 1] * fu) * fv;
+}
+const hAt = (x, z) => hfSample(hf, x, z);
+function rayTerrain(ox, oy, oz, dx, dy, dz, tmax) {
+  if (!hf || (dy >= 0 && oy > hfMax) || oy < hAt(ox, oz)) return -1;
+  let tp = 0;
+  for (let t = 0.7; ; t += 0.7) {
+    if (t > tmax) t = tmax;
+    const x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
+    if ((dy >= 0 && y > hfMax) || x < -HALF - 1 || x > HALF + 1 || z < -HALF - 1 || z > HALF + 1) return -1;
+    if (y < hAt(x, z)) {
+      let lo = tp, hi = t;
+      for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if (oy + dy * m < hAt(ox + dx * m, oz + dz * m)) hi = m; else lo = m; }
+      return hi;
+    }
+    if (t >= tmax) return -1;
+    tp = t;
+  }
+}
+
 function B(cx, cz, sx, sz, top, mat, tile = 2, minY = 0, visual = true) {
   boxes.push({ minX: cx - sx / 2, maxX: cx + sx / 2, minZ: cz - sz / 2, maxZ: cz + sz / 2, minY, top, cx, cz, sx, sz, mat, tile, visual });
 }
@@ -33,7 +79,7 @@ function building(cx, cz, w, d, o = {}) {
   const h = o.h || 3.6, t = 0.7, x0 = cx - w / 2, x1 = cx + w / 2, z0 = cz - d / 2, z1 = cz + d / 2, mat = o.mat || 'brick';
   wall(x0 - t / 2, z0, x1 + t / 2, z0, t, h, mat, o.N || []); wall(x0 - t / 2, z1, x1 + t / 2, z1, t, h, mat, o.S || []);
   wall(x0, z0, x0, z1, t, h, mat, o.W || []); wall(x1, z0, x1, z1, t, h, mat, o.E || []);
-  B(cx, cz, w + t, d + t, h + 0.4, 'roof', 3, h);
+  B(cx, cz, w + t, d + t, h + 0.4, o.roof || 'roof', 3, h);
   if (o.parapet) {
     const ph = h + 1.4, pm = h + 0.4, e = x1 + t / 2 - 0.15, wx = x0 - t / 2 + 0.15, n = z0 - t / 2 + 0.15, s = z1 + t / 2 - 0.15;
     wall(wx, n, e, n, 0.3, ph, 'conc', [], 2, pm); wall(wx, s, e, s, 0.3, ph, 'conc', [], 2, pm);
@@ -42,7 +88,8 @@ function building(cx, cz, w, d, o = {}) {
 }
 const crate = (x, z, s = 1.2, base = 0) => B(x, z, s, s, base + s, 'crate', s, base);
 
-(function buildMap() {
+/* ---- DEPOT: the original flat warehouse yard ---- */
+function buildDepot() {
   // perimeter
   B(0, -HALF - 0.5, HALF * 2 + 2, 1, 6, 'conc', 4); B(0, HALF + 0.5, HALF * 2 + 2, 1, 6, 'conc', 4);
   B(-HALF - 0.5, 0, 1, HALF * 2, 6, 'conc', 4); B(HALF + 0.5, 0, 1, HALF * 2, 6, 'conc', 4);
@@ -83,10 +130,202 @@ const crate = (x, z, s = 1.2, base = 0) => B(x, z, s, s, base + s, 'crate', s, b
     for (const b of boxes) { if (x > b.minX - 3 && x < b.maxX + 3 && z > b.minZ - 3 && z < b.maxZ + 3) { ok = false; break; } }
     if (!ok) continue; n++;
     const sc = 0.8 + srand() * 0.7;
-    trees.push({ x, z, sc, n });
+    trees.push({ x, z, y: 0, sc, n });
     B(x, z, 0.5 * sc, 0.5 * sc, 3, null, 1, 0, false);
   }
+  POIS.push([0, 14], [0, -14], [-17, 0], [17, 0], [-34, 24], [-34, 4], [34, -6], [34, -26], [26, 24], [-26, -24], [0, 0], [-20, -34], [20, 34], [-24, 30], [24, -30], [0, 32], [0, -32], [-45, 0], [45, 0], [-10, 20], [10, -20]);
+}
+
+/* ---- SNOW VALLEY: a big walled-in valley (180 x 180 m) with real hills, a frozen lake, cabins, 2-3 storey buildings with stairs and windows, lookout towers.
+   The layout is point-symmetric (x,z) -> (-x,-z), so both teams get the same map. Flat zones (spawns, lake, buildings) are exactly at height 0, the hills and dunes between them rise up to ~6 m. ---- */
+const SNOW_HALF = 90;
+const SNOW = (function () {
+  const HL = SNOW_HALF;
+  const mirror = l => l.concat(l.map(a => [-a[0], -a[1]].concat(a.slice(2))));
+  const mirrorZ = l => l.concat(l.map(a => [a[0], -a[1], -a[2]].concat(a.slice(3))));
+  const hills = mirror([[-55, -8, 19, 5.2], [-2, -48, 11, 4.0], [-72, 40, 12, 3.8], [22, -22, 8, 2.2], [-38, 0, 9, 1.8]]);            // [x, z, radius, height]
+  const flats = mirrorZ([['e', 0, 0, 22, 15, 10], ['r', 0, HL - 8, 34, 10, 8], ['r', -40, 24, 12, 9, 8], ['r', 32, 50, 15, 8, 8], ['r', -64, -30, 7, 7, 8], ['r', -18, 60, 9, 7, 8], ['r', 62, -10, 7.5, 5, 8], ['r', -70, 62, 7.5, 5, 8], ['r', -77, -8, 3.6, 10.5, 9]]);
+  const zdist = (z, x, zz) => {                                      // metres outside a flat zone (<= 0 inside)
+    if (z[0] === 'e') return (Math.hypot((x - z[1]) / z[3], (zz - z[2]) / z[4]) - 1) * Math.min(z[3], z[4]);
+    const dx = Math.abs(x - z[1]) - z[3], dz = Math.abs(zz - z[2]) - z[4];
+    return Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) + Math.min(Math.max(dx, dz), 0);
+  };
+  const sym = f => (x, z) => (f(x, z) + f(-x, -z)) / 2;
+  const drift = sym((x, z) => fbm2(x * 0.04 + 5.3, z * 0.04 - 2.1, 4)), ripple = sym((x, z) => fbm2(x * 0.28 + 1.7, z * 0.28 + 8.2, 2));
+  function inner(x, z) {
+    let m = 1; for (const f of flats) { const d = zdist(f, x, z); if (d < f[5]) m = Math.min(m, sstep(0, f[5], d)); }
+    if (m <= 0) return 0;
+    let h = 0; for (const k of hills) { const d2 = ((x - k[0]) * (x - k[0]) + (z - k[1]) * (z - k[1])) / (k[2] * k[2]); if (d2 < 1) h += k[3] * (1 - d2) * (1 - d2); }
+    h += 1.7 * sstep(0.46, 0.7, drift(x, z)) + 0.16 * ripple(x, z);
+    return h * m;
+  }
+  /* the whole landscape: the playable valley, blended into big mountains outside the cliff walls (used by the renderer too) */
+  function full(x, z) {
+    const d = Math.max(Math.abs(x), Math.abs(z)), o = sstep(HL + 16, HL + 160, d), v = d < HL - 2 ? 1 : 1 - sstep(HL - 2, HL + 12, d);
+    return inner(x, z) * v + (o > 0 ? o * (14 + fbm2(x * 0.011 + 7.3, z * 0.011 - 2.1, 5) * 85) : 0);
+  }
+  return { full, inner, flats, hills };
 })();
+
+function buildSnow() {
+  const H = SNOW.full, HL = SNOW_HALF, SZ = HL - 8;
+  const G = (cx, cz, sx, sz, h, mat, tile = 2) => {                  // a prop that stands on whatever ground is under it: it reaches `h` above the highest point, and down below the lowest
+    const hs = [H(cx, cz), H(cx - sx / 2, cz - sz / 2), H(cx + sx / 2, cz - sz / 2), H(cx - sx / 2, cz + sz / 2), H(cx + sx / 2, cz + sz / 2)], hi = Math.max(...hs), lo = Math.min(...hs);
+    B(cx, cz, sx, sz, hi + h, mat, tile, hi > 0.05 ? lo - 0.3 : 0);
+  };
+  const two = f => { f(1); f(-1); };                                // every feature twice, rotated 180 degrees around the middle
+  const neg = l => l.map(([a, b]) => [-b, -a]);
+  const cabin = (cx, cz, w, d, o) => { building(cx, cz, w, d, o); building(-cx, -cz, w, d, Object.assign({}, o, { N: neg(o.S || []), S: neg(o.N || []), E: neg(o.W || []), W: neg(o.E || []) })); };
+
+  /* a house with several floors: walls with real window openings (sill + lintel), slabs, and switch-back stairs (10 steps of 0.32 m per flight: you walk up, no jumping)
+     inside along one wall. Every flight has a hole in the slab above it. The roof is walkable (low parapet). Everything is given relative to the centre of the building
+     (doors: { N|S|E|W: [centres along that wall] } on the ground floor, crates: [x, z, floor]); rot = -1 builds it turned by 180 degrees. */
+  function tall(cx, cz, w, d, o, rot = 1) {
+    const F = o.floors || 2, fh = 3.2, t = 0.7, mat = o.mat || 'log', doors = o.doors || {}, x0 = -w / 2, x1 = w / 2, z0 = -d / 2, z1 = d / 2;
+    const X = lx => cx + rot * lx, Z = lz => cz + rot * lz;
+    const lB = (lx, lz, sx, sz, top, m, tile, minY) => B(X(lx), Z(lz), sx, sz, top, m, tile, minY);
+    const lWall = (a1, b1, a2, b2, th, top, m, gaps, tile, minY) => {
+      const alongX = Math.abs(b2 - b1) < 1e-6, wg = gaps.map(([p, q]) => { const P = alongX ? X(p) : Z(p), Q = alongX ? X(q) : Z(q); return [Math.min(P, Q), Math.max(P, Q)]; });
+      wall(X(a1), Z(b1), X(a2), Z(b2), th, top, m, wg, tile, minY);
+    };
+    const wins = (a, b, ds) => { const r = []; for (let c = a + 2.2; c <= b - 2.2; c += 4.0) if (!ds.some(q => Math.abs(q - c) < 2.6)) r.push(c); return r; };
+    const ops = [], op = (alongX, fixed, c, ow, y0, y1) => ops.push({ alongX, x: alongX ? X(c) : X(fixed), z: alongX ? Z(fixed) : Z(c), w: ow, y0, y1 });   // window / door openings (for the frames drawn by visuals.js)
+    buildings.push({ kind: 'tall', cx, cz, w, d, F, fh, t, ops });
+    for (let f = 0; f < F; f++) {
+      const base = f * fh, top = base + fh;
+      for (const [side, ax1, az1, ax2, az2, a, b] of [['N', x0 - t / 2, z0, x1 + t / 2, z0, x0, x1], ['S', x0 - t / 2, z1, x1 + t / 2, z1, x0, x1], ['W', x0, z0, x0, z1, z0, z1], ['E', x1, z0, x1, z1, z0, z1]]) {
+        const alongX = side === 'N' || side === 'S', fixed = alongX ? az1 : ax1, ds = f === 0 ? (doors[side] || []) : [], ws = wins(a, b, doors[side] || []);
+        lWall(ax1, az1, ax2, az2, t, top, mat, ds.map(c => gap(c, 3)).concat(ws.map(c => gap(c, 1.8))), 2, base);
+        const piece = (c, len, yt, yb) => alongX ? lB(c, fixed, len, t, yt, mat, 2, yb) : lB(fixed, c, t, len, yt, mat, 2, yb);
+        for (const c of ws) { piece(c, 1.8, base + 0.95, base); piece(c, 1.8, top, base + 2.3); }    // window: sill below, lintel above
+        for (const c of ds) piece(c, 3, top, base + 2.4);                                            // door lintel
+        for (const c of ws) op(alongX, fixed, c, 1.8, base + 0.95, base + 2.3); for (const c of ds) op(alongX, fixed, c, 3, base, base + 2.4);
+      }
+    }
+    const xi0 = x0 + t / 2, xi1 = x1 - t / 2, zi0 = z0 + t / 2, zi1 = z1 - t / 2, L = Math.min(w - 1.8, 6.4), n = 10, rise = fh / n, run = L / n, xa = x0 + 0.55, xb = xa + L;
+    const lane = k => (k % 2 === 0 ? [z0 + 0.4, z0 + 2.4] : [z0 + 2.4, z0 + 4.4]);
+    const rect = (ax, bx, az, bz, top, minY, m) => { if (bx - ax > 0.01 && bz - az > 0.01) lB((ax + bx) / 2, (az + bz) / 2, bx - ax, bz - az, top, m, 1.6, minY); };
+    for (let k = 1; k <= F; k++) {                                   // slab at level k*fh with the hole above flight k-1
+      const k0 = k - 1, dir = k0 % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k0), hx0 = dir > 0 ? xa + 3 * run : xa, hx1 = dir > 0 ? xb : xb - 3 * run, lvl = k * fh;
+      const roof = k === F, m = roof ? (o.roof || 'snowroof') : 'wood', ax0 = roof ? x0 - t / 2 : xi0, ax1 = roof ? x1 + t / 2 : xi1, az0 = roof ? z0 - t / 2 : zi0, az1 = roof ? z1 + t / 2 : zi1;
+      rect(ax0, hx0, az0, az1, lvl, lvl - 0.3, m); rect(hx1, ax1, az0, az1, lvl, lvl - 0.3, m); rect(hx0, hx1, az0, lz0, lvl, lvl - 0.3, m); rect(hx0, hx1, lz1, az1, lvl, lvl - 0.3, m);
+    }
+    for (let k = 0; k < F; k++) {                                    // stairs
+      const dir = k % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k), base = k * fh;
+      for (let i = 1; i <= n; i++) { const sx0 = dir > 0 ? xa + (i - 1) * run : xb - i * run; lB(sx0 + run / 2, (lz0 + lz1) / 2, run, lz1 - lz0, base + i * rise, 'wood', 2, base); }
+    }
+    if (o.parapet !== false) { const ph = F * fh + 1.0, pm = F * fh, e = x1 + t / 2 - 0.15, wx = x0 - t / 2 + 0.15, nn = z0 - t / 2 + 0.15, s = z1 + t / 2 - 0.15;
+      lWall(wx, nn, e, nn, 0.3, ph, mat, [], 2, pm); lWall(wx, s, e, s, 0.3, ph, mat, [], 2, pm); lWall(wx, nn, wx, s, 0.3, ph, mat, [], 2, pm); lWall(e, nn, e, s, 0.3, ph, mat, [], 2, pm); }
+    for (const [x, z, fl] of o.crates || []) { const b0 = fl * fh; lB(x, z, 1.2, 1.2, b0 + 1.2, 'crate', 1.2, b0); }
+  }
+
+  // rock cliffs around the valley
+  B(0, -HL - 0.5, HL * 2 + 2, 1, 12, 'cliff', 12); B(0, HL + 0.5, HL * 2 + 2, 1, 12, 'cliff', 12);
+  B(-HL - 0.5, 0, 1, HL * 2, 12, 'cliff', 12); B(HL + 0.5, 0, 1, HL * 2, 12, 'cliff', 12);
+
+  // the big buildings (each exists twice, turned 180 degrees)
+  const lodge = { floors: 3, doors: { S: [-6, 6], E: [3], W: [3] }, crates: [[-5.6, 3.5, 0], [-4.2, 3.9, 0], [6, -1, 1], [-6, 3.5, 1], [5, 3.5, 2], [-6, -1, 2], [-6, 4.8, 2]] };           // ski lodge, 3 floors
+  tall(-40, 24, 18, 12, lodge, 1); tall(40, -24, 18, 12, lodge, -1);
+  const barracks = { floors: 2, doors: { S: [-6, 6], E: [2], W: [2] }, crates: [[-8, 3.3, 0], [8.4, 3.4, 0], [6, 3.3, 1], [-6, 1, 1]] };                                                 // barracks, 2 floors
+  tall(32, 50, 24, 10, barracks, 1); tall(-32, -50, 24, 10, barracks, -1);
+  const lookout = { floors: 3, doors: { S: [0] }, crates: [[2.4, 2.2, 1]] };                                                                                                          // lookout tower, 3 floors
+  tall(-64, -30, 8, 8, lookout, 1); tall(64, 30, 8, 8, lookout, -1);
+  // small log cabins and the ice-fishing hut in the middle of the frozen lake
+  cabin(-18, 60, 12, 9, { h: 3.4, mat: 'log', roof: 'snowroof', N: [gap(-18, 3)], S: [gap(-21, 4)], E: [gap(62, 3)], W: [gap(58, 3)] });
+  building(0, 0, 5, 4, { h: 2.6, mat: 'log', roof: 'snowroof', N: [gap(0, 2)], S: [gap(0, 2)] });
+  two(s => { crate(s * -21.5, s * 62.5); crate(s * -15, s * 57.5); crate(s * -15, s * 58.8); });
+  // 3 m watchtowers (platform at 3 m, climb the 1 m steps by jumping)
+  const tower = (cx, cz, dx) => {
+    for (const [a, b] of [[-1.8, -1.8], [1.8, -1.8], [-1.8, 1.8], [1.8, 1.8]]) B(cx + a, cz + b, 0.45, 0.45, 2.9, 'log', 1);
+    B(cx, cz, 4.6, 4.6, 3.0, 'wood', 2, 2.7);
+    wall(cx - dx * 2.2, cz - 2.3, cx - dx * 2.2, cz + 2.3, 0.2, 4.0, 'log', [], 2, 3.0);
+    wall(cx - 2.3, cz - 2.2, cx + 2.3, cz - 2.2, 0.2, 4.0, 'log', [], 2, 3.0); wall(cx - 2.3, cz + 2.2, cx + 2.3, cz + 2.2, 0.2, 4.0, 'log', [], 2, 3.0);
+    B(cx + dx * 3.2, cz, 1.8, 2.4, 2.0, 'wood', 2); B(cx + dx * 5.0, cz, 1.8, 2.4, 1.0, 'wood', 2);
+  };
+  tower(62, -10, -1); tower(-62, 10, 1); tower(-70, 62, 1); tower(70, -62, -1);
+  // cargo containers dug into the western / eastern slope
+  two(s => { B(s * -77, s * -3, 2.6, 8, 2.6, 'cont0', 2.6); B(s * -77, s * -13, 2.6, 8, 2.6, 'cont3', 2.6); B(s * -73.8, s * -8, 2.6, 8, 2.6, 'cont1', 2.6); G(s * -73.5, s * -2, 1.2, 1.2, 1.2, 'crate', 1.2); G(s * -73.5, s * -14.5, 1.2, 1.2, 1.2, 'crate', 1.2); });
+  // snow walls (cover) and snow forts
+  two(s => {
+    for (const x of [-16, 16]) G(s * x, s * (SZ - 8), 9, 1.0, 1.4, 'snowb', 3);
+    for (const x of [-30, 30]) { G(s * x, s * (SZ - 8), 1.2, 1.2, 1.2, 'crate', 1.2); G(s * (x + 1.3), s * (SZ - 8), 1.2, 1.2, 1.2, 'crate', 1.2); }
+    [[-9, 18, 6, 1.0], [-30, 2, 1.0, 6], [14, 24, 5, 1.0], [-8, 40, 1.0, 5], [-62, 40, 6, 1.0], [-14, -34, 6, 1.0], [-52, 22, 1.0, 6], [-26, 44, 7, 1.0], [44, 8, 1.0, 5], [-70, 24, 6, 1.0], [-4, 66, 6, 1.0]].forEach(([x, z, sx, sz]) => G(s * x, s * z, sx, sz, 1.3, 'snowb', 3));
+    G(s * 52, s * 28, 6, 1.0, 1.4, 'snowb', 3); G(s * 49.5, s * 31.2, 1.0, 5, 1.4, 'snowb', 3); G(s * 54.5, s * 31.2, 1.0, 5, 1.4, 'snowb', 3);       // a U-shaped snow fort
+  });
+  // boulders, ice blocks around the lake, fuel drums, snowed-in cars
+  two(s => {
+    [[-26, -12, 2.8, 3.0, 2.2, 0], [-56, 18, 3.4, 2.8, 2.4, 1], [-20, 36, 2.8, 2.6, 2.0, 2], [-4, -52, 3.2, 3.0, 2.6, 3], [-82, 30, 3.0, 3.4, 2.4, 1], [30, 14, 2.6, 2.8, 1.9, 2], [-14, 70, 3.0, 2.8, 2.2, 0],
+     [-56, -40, 3.6, 3.0, 2.8, 1], [-2, 34, 2.4, 2.4, 1.8, 3], [-58, 54, 3.0, 3.0, 2.2, 2], [10, -30, 3.2, 3.4, 2.4, 0], [-34, 62, 2.6, 2.8, 2.0, 1]].forEach(([x, z, sx, sz, h, v]) => G(s * x, s * z, sx, sz, h, 'rock' + v, 3));
+    [[-16, -9, 2.0, 1.6], [-5, -12, 1.6, 2.0], [7, -11.5, 2.2, 1.6], [-18, 4, 1.6, 2.2], [-10, 10.5, 2.0, 1.6], [-2, 6, 1.6, 1.6]].forEach(([x, z, sx, sz]) => B(s * x, s * z, sx, sz, 1.5, 'ice', 1.5));
+    [[-50, 6], [-50.8, 6.9], [-49.6, 7.1]].forEach(([x, z], i) => G(s * x, s * z, 0.62, 0.62, 0.95, 'barrel' + (i % 4), 1));
+    G(s * -26, s * 33, 1.9, 4.4, 1.5, 'car' + (s > 0 ? 0 : 1), 1); G(s * 56, s * -34, 4.4, 1.9, 1.5, 'car2', 1);
+  });
+  // pine forest (mirrored pairs, deterministic)
+  let n = 0, tries = 0; const placed = [];
+  while (n < 80 && tries++ < 8000) {
+    const x = (srand() - 0.5) * (HL * 2 - 8), z = (srand() - 0.5) * (HL * 2 - 8);
+    if (Math.hypot(x / 25, z / 18) < 1 || (Math.abs(x) < 38 && Math.abs(z) > HL - 22)) continue;                 // not on the lake or in the spawn yards
+    let ok = true;
+    for (const b of boxes) { if (b.visual !== false && x > b.minX - 2.8 && x < b.maxX + 2.8 && z > b.minZ - 2.8 && z < b.maxZ + 2.8) { ok = false; break; } }
+    if (ok) for (const p of placed) if (Math.hypot(p[0] - x, p[1] - z) < 8 || Math.hypot(p[0] + x, p[1] + z) < 8) { ok = false; break; }
+    if (!ok) continue;
+    placed.push([x, z]); const sc = 0.85 + srand() * 0.75;
+    for (const s of [1, -1]) { const y = H(s * x, s * z); n++; trees.push({ x: s * x, z: s * z, y, sc, n }); B(s * x, s * z, 0.5 * sc, 0.5 * sc, y + 3, null, 1, y - 0.6, false); }
+  }
+  POIS.push([0, 22], [0, -22], [-30, 14], [30, -14], [-40, 38], [40, -38], [-26, 24], [26, -24], [0, 8], [-60, 4], [60, -4], [-26, -18], [26, 18], [-14, 44], [14, -44], [-66, -14], [66, 14], [0, 60], [0, -60], [-70, 48], [70, -48], [20, 40], [-20, -40], [50, 40], [-50, -40], [-18, 72], [18, -72], [-72, -42], [72, 42]);
+}
+
+const MAPS = {
+  depot: { build: buildDepot, height: null, half: 60, spawnZ: 52, bg: 'rgba(60,80,50,.5)' },
+  snow: { build: buildSnow, height: SNOW.full, half: SNOW_HALF, spawnZ: SNOW_HALF - 8, bg: 'rgba(214,226,238,.55)' },
+};
+
+/* ---- nav grid (bots) ---- */
+const GN = 204, GO = 102;                                           // covers arenas up to +-100 m
+const grid = new Uint8Array(GN * GN);
+function makeGrid(list) {
+  const g = new Uint8Array(GN * GN);
+  for (const b of list) {
+    const gh = hAt(b.cx, b.cz);
+    if (b.top - gh < 0.7 || b.minY - gh > 1.2) continue;
+    const x0 = clamp(Math.floor(b.minX - 0.45 + GO), 0, GN - 1), x1 = clamp(Math.floor(b.maxX + 0.45 + GO), 0, GN - 1);
+    const z0 = clamp(Math.floor(b.minZ - 0.45 + GO), 0, GN - 1), z1 = clamp(Math.floor(b.maxZ + 0.45 + GO), 0, GN - 1);
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) g[z * GN + x] = 1;
+  }
+  return g;
+}
+const mapCache = {}; let curMap = null;
+function activate(m) {
+  boxes.length = 0; for (let i = 0; i < m.boxes.length; i++) boxes.push(m.boxes[i]);
+  trees.length = 0; for (let i = 0; i < m.trees.length; i++) trees.push(m.trees[i]);
+  buildings.length = 0; for (let i = 0; i < m.buildings.length; i++) buildings.push(m.buildings[i]);
+  POIS.length = 0; for (let i = 0; i < m.pois.length; i++) POIS.push(m.pois[i]);
+  grid.set(m.grid); hf = m.hf; hfMax = m.hfMax; HALF = m.half; SPAWNZ = m.spawnZ;
+}
+function mapData(id) {                                              // built once per map (without switching the live map)
+  if (!MAPS[id]) id = 'depot';
+  if (mapCache[id]) return mapCache[id];
+  const keep = curMap && mapCache[curMap];
+  const def = MAPS[id], saved = { b: boxes.slice(), t: trees.slice(), bl: buildings.slice(), p: POIS.slice(), g: grid.slice(), hf, hfMax, half: HALF, sz: SPAWNZ };
+  boxes.length = trees.length = buildings.length = POIS.length = 0; seed = 1337; hf = null; hfMax = 0; HALF = def.half; SPAWNZ = def.spawnZ;
+  let nhf = null, nmax = 0;
+  if (def.height) { const N = HALF * 2 + 3, O = HALF + 1; nhf = new Float32Array(N * N); nhf.N = N; nhf.O = O; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const h = def.height(i - O, j - O); nhf[j * N + i] = h; if (h > nmax) nmax = h; } }
+  hf = nhf; hfMax = nmax;                                           // the builder may ask about the ground
+  def.build();
+  const m = { id, boxes: boxes.slice(), trees: trees.slice(), buildings: buildings.slice(), pois: POIS.slice(), grid: makeGrid(boxes), hf: nhf, hfMax: nmax, half: def.half, spawnZ: def.spawnZ, bg: def.bg };
+  mapCache[id] = m;
+  // put back whatever was active
+  boxes.length = 0; trees.length = 0; buildings.length = 0; POIS.length = 0;
+  for (const x of saved.b) boxes.push(x); for (const x of saved.t) trees.push(x); for (const x of saved.bl) buildings.push(x); for (const x of saved.p) POIS.push(x);
+  grid.set(saved.g); hf = saved.hf; hfMax = saved.hfMax; HALF = saved.half; SPAWNZ = saved.sz;
+  return m;
+}
+function setMap(id) {
+  if (!MAPS[id]) id = 'depot';
+  if (curMap === id) return false;
+  activate(mapData(id)); curMap = id; return true;
+}
+setMap('depot');
 
 /* ================= QUERIES / PHYSICS ================= */
 function rayBox(ox, oy, oz, dx, dy, dz, b, tmax) {
@@ -99,6 +338,7 @@ function rayBox(ox, oy, oz, dx, dy, dz, b, tmax) {
 function rayWorld(o, d, tmax) {
   let best = tmax;
   for (let i = 0; i < boxes.length; i++) { const t = rayBox(o.x, o.y, o.z, d.x, d.y, d.z, boxes[i], best); if (t >= 0 && t < best) best = t; }
+  if (hf) { const t = rayTerrain(o.x, o.y, o.z, d.x, d.y, d.z, best); if (t >= 0 && t < best) best = t; }
   if (d.y < -1e-6) { const t = -o.y / d.y; if (t > 0 && t < best) best = t; }
   return best;
 }
@@ -106,6 +346,7 @@ function hasLOS(ax, ay, az, bx, by, bz) {
   const dx = bx - ax, dy = by - ay, dz = bz - az, len = Math.hypot(dx, dy, dz); if (len < 0.01) return true;
   const ix = dx / len, iy = dy / len, iz = dz / len;
   for (let i = 0; i < boxes.length; i++) { const t = rayBox(ax, ay, az, ix, iy, iz, boxes[i], len - 0.05); if (t >= 0) return false; }
+  if (hf && rayTerrain(ax, ay, az, ix, iy, iz, len - 0.05) >= 0) return false;
   return true;
 }
 function resolve(e) {
@@ -122,7 +363,7 @@ function resolve(e) {
   }
 }
 function groundAt(e) {
-  let g = 0;
+  let g = hAt(e.x, e.z);
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
     if (b.top > e.y + STEP || b.top <= g) continue;
@@ -170,14 +411,6 @@ function worldShot(list, shooter, o, d, maxT) {
 }
 
 /* ================= NAV GRID + A* ================= */
-const GN = 124, GO = 62;
-const grid = new Uint8Array(GN * GN);
-for (const b of boxes) {
-  if (b.top < 0.7 || b.minY > 1.2) continue;
-  const x0 = clamp(Math.floor(b.minX - 0.45 + GO), 0, GN - 1), x1 = clamp(Math.floor(b.maxX + 0.45 + GO), 0, GN - 1);
-  const z0 = clamp(Math.floor(b.minZ - 0.45 + GO), 0, GN - 1), z1 = clamp(Math.floor(b.maxZ + 0.45 + GO), 0, GN - 1);
-  for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) grid[z * GN + x] = 1;
-}
 const gS = new Float32Array(GN * GN), fS = new Float32Array(GN * GN), came = new Int32Array(GN * GN), seen = new Int32Array(GN * GN), closed = new Int32Array(GN * GN);
 let stampC = 0; const heap = [];
 function hpush(i) { heap.push(i); let k = heap.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (fS[heap[p]] <= fS[heap[k]]) break; const t = heap[p]; heap[p] = heap[k]; heap[k] = t; k = p; } }
@@ -205,7 +438,7 @@ function findPath(sx, sz, gx, gz) {
   const gcx = g % GN, gcz = (g / GN) | 0;
   const hc = i => { const dx = Math.abs((i % GN) - gcx), dz = Math.abs(((i / GN) | 0) - gcz); return Math.max(dx, dz) + 0.4142 * Math.min(dx, dz); };
   gS[s] = 0; fS[s] = hc(s); seen[s] = stampC; came[s] = -1; hpush(s); let it = 0;
-  while (heap.length && it++ < 15000) {
+  while (heap.length && it++ < 60000) {
     const cur = hpop(); if (cur === g) break; if (closed[cur] === stampC) continue; closed[cur] = stampC;
     const cx = cur % GN, cz = (cur / GN) | 0;
     for (let k = 0; k < 8; k++) {
@@ -231,8 +464,8 @@ function grenadeStep(g, dt) {
     g.vy -= GGRAV * h;
     for (let ax = 0; ax < 3; ax++) {
       const k = 'xyz'[ax], vk = 'v' + k, old = g[k]; g[k] += g[vk] * h;
-      let hit = false, ground = false;
-      if (ax === 1 && g.y < GR) { g.y = GR; hit = ground = true; }
+      let hit = false, ground = false, gy = 0;
+      if (ax === 1 && g.y < GR + (gy = hAt(g.x, g.z))) { g.y = GR + gy; hit = ground = true; }
       else if (ax !== 1 && Math.abs(g[k]) > HALF - 0.3) { g[k] = old; hit = true; }
       else for (let i = 0; i < boxes.length; i++) {
         const b = boxes[i];
@@ -243,7 +476,7 @@ function grenadeStep(g, dt) {
       if (ground && Math.abs(g.vy) < 1.3) g.vy = 0;
       if (ax === 1) { g.vx *= 0.72; g.vz *= 0.72; } else { const o = ax === 0 ? 'vz' : 'vx'; g[o] *= 0.85; }
     }
-    if (g.y <= GR + 0.02) { const f = Math.exp(-3.5 * h); g.vx *= f; g.vz *= f; }
+    if (g.y <= GR + 0.02 + hAt(g.x, g.z)) { const f = Math.exp(-3.5 * h); g.vx *= f; g.vz *= f; }
   }
 }
 /* peek / lean: sideways offset (metres) of the eye and of the body hit zone at full lean; the drawn body leans by BODY (shift) + TILT (radians) */
@@ -263,7 +496,7 @@ const WEAPONS = [
 /* grenade: thrown at NADE_SPEED m/s; the fuse starts when the player pulls the pin (G) and lasts NADE_TOTAL seconds in total */
 const NADE_SPEED = 23, NADE_TOTAL = 5;   // 18 -> 23 m/s: ~1.5x the old throw distance (range ~ v^2)
 const WIDX = {}; WEAPONS.forEach((w, i) => { WIDX[w.id] = i; });
-const POIS = [[0, 14], [0, -14], [-17, 0], [17, 0], [-34, 24], [-34, 4], [34, -6], [34, -26], [26, 24], [-26, -24], [0, 0], [-20, -34], [20, 34], [-24, 30], [24, -30], [0, 32], [0, -32], [-45, 0], [45, 0], [-10, 20], [10, -20]];
 
-return { HALF, STEP, boxes, trees, buildings, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL };
+const mapDef = id => ({ info: MAP_INFO[id], height: MAPS[id] && MAPS[id].height });
+return { get HALF() { return HALF; }, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL };
 });
