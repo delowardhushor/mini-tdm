@@ -6,7 +6,8 @@ const DEFS = [                                    // [action, name, default key 
   ['fwd', 'Move forward', 'KeyW'], ['back', 'Move back', 'KeyS'], ['left', 'Move left', 'KeyA'], ['right', 'Move right', 'KeyD'],
   ['sprint', 'Sprint', 'ShiftLeft'], ['jump', 'Jump / stand up', 'Space'], ['crouch', 'Crouch', 'KeyC'], ['prone', 'Prone (lie down)', 'KeyZ'],
   ['leanL', 'Lean (peek) left', 'KeyQ'], ['leanR', 'Lean (peek) right', 'KeyE'], ['reload', 'Reload', 'KeyR'],
-  ['nade', 'Grenade (hold = cook)', 'KeyG'], ['view', 'Third-person view', 'KeyV'], ['board', 'Scoreboard (hold)', 'Tab'], ['mute', 'Mute / unmute mic', 'KeyM'],
+  ['nade', 'Grenade (hold = cook)', 'KeyG'], ['smoke', 'Smoke grenade (hold)', 'KeyT'], ['view', 'Third-person view', 'KeyV'], ['board', 'Scoreboard (hold)', 'Tab'], ['mute', 'Mute / unmute mic', 'KeyM'],
+  ['use', 'Classic: pick up / revive (hold)', 'KeyF'], ['heal', 'Classic: use medkit', 'KeyH'],
 ];
 const DEFAULT = {}; for (const [a, , c] of DEFS) DEFAULT[a] = c;
 const map = Object.assign({}, DEFAULT);

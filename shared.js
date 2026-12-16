@@ -252,18 +252,39 @@ const LEAN_EYE = 1.0, LEAN_HIT = 0.7, LEAN_BODY = 0.45, LEAN_TILT = 0.28;
    dmg/head: body damage and headshot multiplier. rate: seconds between shots. spread/move/bloom/kick*: client-side accuracy + recoil.
    pellets/cone/falloff: shotgun. melee: range in metres. adsFov: zoom while aiming; scope: full-screen scope overlay. */
 const WEAPONS = [
-  { id: 'rifle',   name: 'ASSAULT RIFLE', dmg: 27,  head: 2.1, rate: 0.092, mag: 30, reload: 2.1, auto: true,  spread: 0.0035, move: 0.02, bloom: 0.0028, bloomMax: 0.032, kick: 0.0085, kickX: 0.0035, adsFov: 52, adsMul: 0.45, speed: 1 },
-  { id: 'ak47',    name: 'AK-47',         dmg: 36,  head: 2.0, rate: 0.115, mag: 30, reload: 2.4, auto: true,  spread: 0.0045, move: 0.025, bloom: 0.0045, bloomMax: 0.045, kick: 0.013, kickX: 0.006, adsFov: 55, adsMul: 0.5, speed: 0.97 },
-  { id: 'uzi',     name: 'UZI',           dmg: 17,  head: 1.8, rate: 0.062, mag: 32, reload: 1.7, auto: true,  spread: 0.006, move: 0.02, bloom: 0.0025, bloomMax: 0.04, kick: 0.005, kickX: 0.004, adsFov: 62, adsMul: 0.6, speed: 1.12 },
-  { id: 'shotgun', name: 'SHOTGUN',       dmg: 15,  head: 1.5, rate: 0.85,  mag: 6,  reload: 2.6, auto: false, spread: 0.004, move: 0.02, bloom: 0, bloomMax: 0, kick: 0.05, kickX: 0.01, adsFov: 64, adsMul: 0.6, speed: 0.95, pellets: 8, cone: 0.05, falloff: [7, 26, 0.12] },
-  { id: 'sniper',  name: 'SNIPER',        dmg: 105, head: 2.5, rate: 1.35,  mag: 5,  reload: 3.0, auto: false, spread: 0.035, move: 0.06, bloom: 0, bloomMax: 0, kick: 0.03, kickX: 0.004, adsFov: 16, adsMul: 0.025, speed: 0.88, scope: true },
+  { id: 'rifle',   name: 'ASSAULT RIFLE', dmg: 27,  head: 2.1, rate: 0.092, mag: 30, reload: 2.1, auto: true,  ammo: 'a556', spread: 0.0035, move: 0.02, bloom: 0.0028, bloomMax: 0.032, kick: 0.0085, kickX: 0.0035, adsFov: 52, adsMul: 0.45, speed: 1 },
+  { id: 'ak47',    name: 'AK-47',         dmg: 36,  head: 2.0, rate: 0.115, mag: 30, reload: 2.4, auto: true,  ammo: 'a762', spread: 0.0045, move: 0.025, bloom: 0.0045, bloomMax: 0.045, kick: 0.013, kickX: 0.006, adsFov: 55, adsMul: 0.5, speed: 0.97 },
+  { id: 'uzi',     name: 'UZI',           dmg: 17,  head: 1.8, rate: 0.062, mag: 32, reload: 1.7, auto: true,  ammo: 'a9', spread: 0.006, move: 0.02, bloom: 0.0025, bloomMax: 0.04, kick: 0.005, kickX: 0.004, adsFov: 62, adsMul: 0.6, speed: 1.12 },
+  { id: 'shotgun', name: 'SHOTGUN',       dmg: 15,  head: 1.5, rate: 0.85,  mag: 6,  reload: 2.6, auto: false, ammo: 'a12', spread: 0.004, move: 0.02, bloom: 0, bloomMax: 0, kick: 0.05, kickX: 0.01, adsFov: 64, adsMul: 0.6, speed: 0.95, pellets: 8, cone: 0.05, falloff: [7, 26, 0.12] },
+  { id: 'sniper',  name: 'SNIPER',        dmg: 105, head: 2.5, rate: 1.35,  mag: 5,  reload: 3.0, auto: false, ammo: 'a300', spread: 0.035, move: 0.06, bloom: 0, bloomMax: 0, kick: 0.03, kickX: 0.004, adsFov: 16, adsMul: 0.025, speed: 0.88, scope: true },
   { id: 'knife',   name: 'KNIFE',         dmg: 50,  head: 1,   rate: 0.4,   melee: true, range: 2.2, speed: 1.18 },
   { id: 'pan',     name: 'FRYING PAN',    dmg: 80,  head: 1,   rate: 0.85,  melee: true, range: 2.4, speed: 1.0 },
+  { id: 'fists',   name: 'FISTS',         dmg: 20,  head: 1,   rate: 0.5,   melee: true, range: 1.9, speed: 1.15, hidden: true },     // Classic: what you have before you find a weapon (never in the lobby's weapon list)
 ];
+/* Classic mode loot. AMMO: one kind per gun (n = how many rounds one box on the ground holds). ITEMS: max = how many you can carry, t = seconds it takes to use. */
+const AMMO = { a556: { name: '5.56 AMMO', n: 30, col: 0x4b7a3a }, a762: { name: '7.62 AMMO', n: 30, col: 0x9a6a2a }, a9: { name: '9MM AMMO', n: 40, col: 0x2f5f9a }, a12: { name: '12 GAUGE SHELLS', n: 10, col: 0xa8352c }, a300: { name: '.300 MAGNUM', n: 10, col: 0x6a3f8a } };
+const ITEMS = { med: { name: 'MEDKIT', max: 4, t: 6 }, band: { name: 'BANDAGE', max: 10, t: 3.5 }, nade: { name: 'FRAG GRENADE', max: 4 }, smoke: { name: 'SMOKE GRENADE', max: 3 }, vest: { name: 'VEST' }, helm: { name: 'HELMET' } };
+/* smoke grenade: pops SMOKE_FUSE s after the throw, the cloud grows for SMOKE_GROW s, lasts SMOKE_TIME s and thins out over the last SMOKE_FADE s */
+const SMOKE_R = 5.4, SMOKE_TIME = 28, SMOKE_FUSE = 1.8, SMOKE_GROW = 2.5, SMOKE_FADE = 4;
+function smokeRadius(s, now) { const a = now - s.t0, left = s.end - now; if (a < 0 || left <= 0) return 0; return SMOKE_R * Math.min(1, a / SMOKE_GROW) * Math.min(1, left / SMOKE_FADE); }
+/* true when the line a->b passes through a smoke cloud (the cloud is treated as a squashed ball, wider than it is tall) */
+function smokeBlocks(list, now, ax, ay, az, bx, by, bz) {
+  for (const s of list) {
+    const r = smokeRadius(s, now) * 0.85; if (r < 0.8) continue;
+    const dx = bx - ax, dy = (by - ay) * 1.4, dz = bz - az, l2 = dx * dx + dy * dy + dz * dz;
+    const px = s.x - ax, py = (s.y + 1.6 - ay) * 1.4, pz = s.z - az;
+    const t = l2 > 1e-9 ? clamp((px * dx + py * dy + pz * dz) / l2, 0, 1) : 0;
+    const qx = px - dx * t, qy = py - dy * t, qz = pz - dz * t;
+    if (qx * qx + qy * qy + qz * qz < r * r) return true;
+  }
+  return false;
+}
+function itemName(k) { const w = WEAPONS.find(q => q.id === k); return w ? w.name : AMMO[k] ? AMMO[k].name : ITEMS[k] ? ITEMS[k].name : k; }
 /* grenade: thrown at NADE_SPEED m/s; the fuse starts when the player pulls the pin (G) and lasts NADE_TOTAL seconds in total */
 const NADE_SPEED = 23, NADE_TOTAL = 5;   // 18 -> 23 m/s: ~1.5x the old throw distance (range ~ v^2)
 const WIDX = {}; WEAPONS.forEach((w, i) => { WIDX[w.id] = i; });
 const POIS = [[0, 14], [0, -14], [-17, 0], [17, 0], [-34, 24], [-34, 4], [34, -6], [34, -26], [26, 24], [-26, -24], [0, 0], [-20, -34], [20, 34], [-24, 30], [24, -30], [0, 32], [0, -32], [-45, 0], [45, 0], [-10, 20], [10, -20]];
 
-return { HALF, STEP, boxes, trees, buildings, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL };
+return { HALF, STEP, boxes, trees, buildings, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
+  AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks };
 });

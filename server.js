@@ -14,8 +14,18 @@ const REJOIN_GRACE = 90;                                         // seconds your
 const TEAM_SIZE = 4, MAX_HUMANS = 8, TARGET = 30, MATCH_TIME = 300, INTERMISSION = 12;
 const MAX_ROOMS = parseInt(process.env.MAX_ROOMS, 10) || 6;      // each room runs its own 30 Hz simulation + bots, so cap them for small servers
 const NADE_COUNT = 2, NADE_FUSE = 2.4 /* bots */, NADE_RADIUS = 7.5, NADE_DMG = 130;
-const { LEAN_EYE, LEAN_HIT, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL } = S;
+const { LEAN_EYE, LEAN_HIT, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL, AMMO, ITEMS, SMOKE_TIME, SMOKE_FUSE, smokeBlocks } = S;
 const WBY = {}; for (const w of WEAPONS) WBY[w.id] = w;                      // lean offset of the shooter's eye / of the body hit zone (metres)
+const PICKABLE = WEAPONS.filter(w => !w.hidden).map(w => w.id);               // weapons the leader can turn on / off (fists are always there in Classic)
+/* ---- Classic mode: rounds, first team to CLASSIC_WIN round wins takes the match. No respawn inside a round and no health regeneration: medkits lie on the ground.
+   0 HP = knocked (crawl, bleed out) while a teammate is still standing; a teammate can revive you.
+   Two PUBG extras are switched off for now: CLASSIC_GUN_LOOT (start with fists, guns / ammo / armour / bandages / grenades lie on the ground, ammo is counted)
+   and CLASSIC_ZONE (a shrinking zone that hurts whoever is outside it). Off = you start with the leader's weapons, 2 grenades and a smoke, reloads are unlimited. */
+const CLASSIC_GUN_LOOT = false, CLASSIC_ZONE = false;
+const COPT = { gl: CLASSIC_GUN_LOOT ? 1 : 0, zn: CLASSIC_ZONE ? 1 : 0 };      // sent to the clients (lobby text, HUD)
+const CLASSIC_WIN = 3, ROUND_TIME = 270, ROUND_PAUSE = 7;
+const KNOCK_HP = 100, BLEED_T = 40, REVIVE_T = 6, REVIVE_HP = 30, REVIVE_DIST = 2.4, PICK_DIST = 2.6;
+const ZONE_PH = [[45, 30, 46, 1], [25, 25, 29, 2], [20, 20, 16, 4], [15, 18, 7, 7], [12, 15, 0, 12]];     // [wait s, shrink s, radius after it, damage per second outside]
 const TICK = 1 / 30, REWIND_MAX = 0.4;
 const rand = (a, b) => a + Math.random() * (b - a);
 const rnd2 = v => Math.round(v * 100) / 100;
@@ -88,8 +98,10 @@ const rooms = new Map(); let nextRoomId = 1, R = null;
 let ents = [], T = 0, state = 'lobby', matchLeft = MATCH_TIME, endT = 0, score = [0, 0], grenades = [], loadout = [];
 let nextId = 1, joinCounter = 0, nextGid = 1;
 function mkRoom(name) {
-  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: WEAPONS.map(w => w.id), leaderId: -1, bots: true, marks: true, res: new Map(), matchNo: 0 };   // loadout = weapons the leader enabled
+  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: PICKABLE.slice(), leaderId: -1, bots: true, marks: true, res: new Map(), matchNo: 0,   // loadout = weapons the leader enabled
+    mode: 'quick', round: 0, phase: 'live', phaseT: 0, roundEnd: 0, loot: [], smokes: [], zone: null };       // mode: 'quick' (TDM, respawns) | 'classic' (rounds, loot, knock, zone)
 }
+const classic = () => !!R && R.mode === 'classic';
 function enter(room) { R = room; ents = room.ents; T = room.T; state = room.state; matchLeft = room.matchLeft; endT = room.endT; score = room.score; grenades = room.grenades; loadout = room.loadout; }
 function save() { if (!R) return; R.T = T; R.state = state; R.matchLeft = matchLeft; R.endT = endT; R.loadout = loadout; }
 function inRoom(room, fn) { if (R && R !== room) save(); const prev = R; enter(room); try { return fn(); } finally { save(); if (prev && prev !== room) enter(prev); } }
@@ -99,20 +111,23 @@ const BOT_NAMES = [['Alpha', 'Bravo', 'Charlie', 'Delta'], ['Raider', 'Viper', '
 
 function mkEnt(name, team, bot) {
   return { id: nextId++, join: joinCounter++, name, team, bot, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, h: 1.8, r: 0.4, hp: 100, alive: false, kills: 0, deaths: 0,
-    crouch: false, prone: false, speed: 0, lean: 0, nades: 0, lastNade: -99, cook: null, ep: 0, respawnT: 0, lastDamageT: -99, protT: 0, lastFire: -99, weapon: 'rifle', wpnReady: 0, hist: [], ws: null };
+    crouch: false, prone: false, speed: 0, lean: 0, nades: 0, smokes: 0, lastNade: -99, cook: null, ep: 0, respawnT: 0, lastDamageT: -99, protT: 0, lastFire: -99, weapon: 'rifle', wpnReady: 0, hist: [], ws: null,
+    inv: null, knocked: false, khp: 0, knockN: 0, knockedBy: null, reviver: null, revive: null, heal: null, rl: null };   // Classic: inventory, knocked state, revive / heal / reload in progress
 }
+const newInv = () => ({ guns: [], melee: null, mag: {}, ammo: {}, med: 0, band: 0, vest: 0, helm: 0 });
+const gunLoot = e => CLASSIC_GUN_LOOT && !!e.inv;                     // Classic with guns on the ground: weapons and bullets are counted
 function send(e, obj) { if (e.ws && e.ws.readyState === 1) e.ws.send(JSON.stringify(obj)); }
 function bcast(obj) { const s = JSON.stringify(obj); for (const e of ents) if (!e.away && e.ws && e.ws.readyState === 1) e.ws.send(s); }          // game events: only players in the match
 function bcastRoom(obj) { const s = JSON.stringify(obj); for (const e of ents) if (e.ws && e.ws.readyState === 1) e.ws.send(s); }                 // lobby events: everybody in the room
 const leader = () => humans().find(h => h.id === R.leaderId);
 function ensureLeader() { if (!leader()) { const hs = humans().sort((a, b) => a.join - b.join); R.leaderId = hs.length ? hs[0].id : -1; } }     // the oldest member takes over when the leader leaves
-const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0, vc: h.voice ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots, marks: R.marks !== false }; };
+const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0, vc: h.voice ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots, marks: R.marks !== false, mode: R.mode, copt: COPT }; };
 const rosterMsg = () => ({ type: 'roster', list: ents.filter(e => !e.away).map(e => ({ id: e.id, name: e.name, team: e.team, bot: e.bot })) });
 /* live room list for everybody who is on the room-list screen */
 function roomsMsg() {
   save();                                                      // the current room's clock/state live in module variables until saved
   return { type: 'rooms', cap: MAX_ROOMS, list: [...rooms.values()].filter(r => r.ents.some(e => !e.bot)).map(r => { const hs = r.ents.filter(e => !e.bot), ld = hs.find(h => h.id === r.leaderId);
-    return { id: r.id, name: r.name, n: hs.length, max: MAX_HUMANS, st: r.state, tl: Math.max(0, Math.round(r.matchLeft)), leader: ld ? ld.name : '' }; }) };
+    return { id: r.id, name: r.name, n: hs.length, max: MAX_HUMANS, st: r.state, tl: Math.max(0, Math.round(r.matchLeft)), leader: ld ? ld.name : '', mode: r.mode }; }) };
 }
 function broadcastRooms() { const s = JSON.stringify(roomsMsg()); for (const ws of wss.clients) if (ws.conn && ws.conn.name && !ws.conn.room && ws.readyState === 1) ws.send(s); }
 
@@ -128,9 +143,19 @@ function spawnPoint(team) {
 function respawn(e, at) {
   const sp = at || spawnPoint(e.team);
   e.x = sp.x; e.z = sp.z; e.y = 0; e.vx = e.vz = 0; e.hp = 100; e.alive = true; e.crouch = false; e.prone = false; e.h = 1.8;
-  e.yaw = e.team === 0 ? 0 : Math.PI; e.pitch = 0; e.lastDamageT = -99; e.ep++; e.protT = T + SPAWN_PROT; e.hist.length = 0; e.nades = NADE_COUNT; e.lean = 0; e.cook = null;
-  if (e.bot) { e.weapon = loadout[(Math.random() * loadout.length) | 0]; Object.assign(e, { target: null, visible: false, path: [], burstLeft: 0, idleT: rand(0.2, 1.5), reactT: 0, stuckT: 0 }); }
-  else { if (!loadout.includes(e.weapon)) e.weapon = loadout[0]; send(e, { type: 'spawn', x: rnd2(e.x), y: 0, z: rnd2(e.z), yaw: e.yaw, ep: e.ep, n: e.nades, w: e.weapon, prot: SPAWN_PROT }); }   // you respawn with the weapon you died with
+  e.yaw = e.team === 0 ? 0 : Math.PI; e.pitch = 0; e.lastDamageT = -99; e.ep++; e.protT = T + SPAWN_PROT; e.hist.length = 0; e.nades = NADE_COUNT; e.smokes = 1; e.lean = 0; e.cook = null;
+  e.knocked = false; e.khp = 0; e.knockN = 0; e.knockedBy = null; e.reviver = null; e.revive = null; e.heal = null; e.rl = null;
+  if (classic()) { e.inv = newInv(); if (CLASSIC_GUN_LOOT) { e.nades = 0; e.smokes = 0; e.weapon = 'fists'; } } else e.inv = null;      // Classic with gun loot: empty hands, everything is on the ground
+  if (e.bot) { if (!gunLoot(e)) e.weapon = loadout[(Math.random() * loadout.length) | 0]; Object.assign(e, { target: null, visible: false, path: [], burstLeft: 0, idleT: rand(0.2, 1.5), reactT: 0, stuckT: 0, lootGoal: null, lootT: 0, goKey: '' }); }
+  else {
+    if (!gunLoot(e) && !loadout.includes(e.weapon)) e.weapon = loadout[0];
+    send(e, { type: 'spawn', x: rnd2(e.x), y: 0, z: rnd2(e.z), yaw: e.yaw, ep: e.ep, n: e.nades, s: e.smokes, w: e.weapon, prot: SPAWN_PROT });   // you respawn with the weapon you died with
+    if (e.inv) sendInv(e);
+  }
+}
+function sendInv(e) {
+  const v = e.inv; if (e.bot || !v) return;
+  send(e, { type: 'inv', gl: COPT.gl, g: v.guns, m: v.melee, mg: v.mag, am: v.ammo, med: v.med, band: v.band, v: v.vest, h: v.helm, n: e.nades, s: e.smokes, w: e.weapon });
 }
 
 /* ================= BOTS ================= */
@@ -139,8 +164,11 @@ function addBot(team) {
   const name = BOT_NAMES[team].find(n => !used.has(n)) || ('Bot' + nextId);
   const b = mkEnt(name, team, true);
   Object.assign(b, { target: null, visible: false, reactT: 0, scanT: rand(0, 0.2), lastKnown: { x: 0, z: 0 }, lastSeen: -99, path: [], pathT: 0, idleT: 0,
-    strafe: 1, strafeT: 0, burstLeft: 0, pauseT: 0, fireCD: 0, nadeCD: rand(8, 20), stuckT: 0, sx: 0, sz: 0, sT: 0, diff: rand(0.85, 1.15) });
-  ents.push(b); respawn(b); return b;
+    strafe: 1, strafeT: 0, burstLeft: 0, pauseT: 0, fireCD: 0, nadeCD: rand(8, 20), stuckT: 0, sx: 0, sz: 0, sT: 0, diff: rand(0.85, 1.15), lootGoal: null, lootT: 0, goKey: '' });
+  ents.push(b);
+  if (classic() && state === 'playing') { b.alive = false; b.inv = newInv(); }       // a bot that fills a seat in the middle of a Classic round waits for the next round
+  else respawn(b);
+  return b;
 }
 function balanceBots() {
   if (state === 'lobby') return;
@@ -157,7 +185,7 @@ function balanceBots() {
 function botMuzzle(b) { const s = -Math.sin(b.yaw), c = -Math.cos(b.yaw); return [b.x + s * 0.95 + Math.cos(b.yaw) * 0.05, b.y + 1.2, b.z + c * 0.95 - Math.sin(b.yaw) * 0.05]; }
 /* bots use the same weapons as the match loadout. [near, far, maxFire]: back off under `near`, walk closer beyond `far`, shoot up to `maxFire` metres.
    BOT_HIT: [base, per-metre loss, min, max] hit chance. Bot damage is scaled down so they stay beatable. */
-const BOT_RANGE = { rifle: [10, 30, 62], ak47: [10, 30, 60], uzi: [5, 20, 38], shotgun: [2.5, 11, 22], sniper: [30, 60, 80], knife: [0, 1.3, 2.5], pan: [0, 1.3, 2.7] };
+const BOT_RANGE = { rifle: [10, 30, 62], ak47: [10, 30, 60], uzi: [5, 20, 38], shotgun: [2.5, 11, 22], sniper: [30, 60, 80], knife: [0, 1.3, 2.5], pan: [0, 1.3, 2.7], fists: [0, 1.1, 2.2] };
 const BOT_HIT = { rifle: [0.62, 0.0085, 0.1, 0.6], ak47: [0.58, 0.0085, 0.1, 0.55], uzi: [0.5, 0.01, 0.08, 0.5], shotgun: [0.85, 0.05, 0.04, 0.8], sniper: [0.85, 0.003, 0.45, 0.85] };
 function botShoot(b, t, d) {
   const W = WBY[b.weapon] || WBY.rifle, wi = WIDX[W.id] | 0;
@@ -167,11 +195,12 @@ function botShoot(b, t, d) {
     if (hit) hurt(t, b, W.dmg * 0.5, false);
     return;
   }
+  if (gunLoot(b)) { if ((b.inv.mag[W.id] | 0) <= 0) return; b.inv.mag[W.id]--; }     // Classic with gun loot: bots count their bullets too
   const [mx, my, mz] = botMuzzle(b);
   const tx = t.x, ty = t.y + midH(t), tz = t.z;
   const moving = Math.hypot(t.vx, t.vz) > 1.5, H = BOT_HIT[W.id] || BOT_HIT.rifle;
   let p = clamp(H[0] - d * H[1], H[2], H[3]) * b.diff; if (moving) p *= 0.72; if (t.crouch) p *= 0.85; if (t.prone) p *= 0.8;
-  const los = hasLOS(mx, my, mz, tx, ty, tz), n = W.pellets || 1, dmgMul = W.id === 'sniper' ? 0.5 : 0.33;
+  const los = hasLOS(mx, my, mz, tx, ty, tz) && !smokeBlocks(R.smokes, T, mx, my, mz, tx, ty, tz), n = W.pellets || 1, dmgMul = W.id === 'sniper' ? 0.5 : 0.33;
   let total = 0, anyHead = false;
   for (let i = 0; i < n; i++) {
     const hit = los && Math.random() < p;
@@ -204,26 +233,32 @@ function followPath(b, speed) {
   return [dx / d * speed, dz / d * speed];
 }
 function updateBot(b, dt) {
+  const C = !!b.inv;                                         // Classic: loot, ammo, zone, knock, revive
+  if (b.knocked) { botCrawl(b, dt); return; }
   b.scanT -= dt;
   if (b.scanT <= 0) {
     b.scanT = 0.16 + Math.random() * 0.08;
-    let best = null, bd = 1e9;
+    let best = null, bd = 1e9, kn = null, kd = 1e9;
     for (const e of ents) {
       if (!e.alive || e.team === b.team) continue;
-      const d = Math.hypot(e.x - b.x, e.z - b.z); if (d > 78 || d >= bd) continue;
-      if (hasLOS(b.x, b.y + 1.6, b.z, e.x, e.y + (e.prone ? 0.4 : e.crouch ? 0.9 : 1.3), e.z)) { best = e; bd = d; }
+      const d = Math.hypot(e.x - b.x, e.z - b.z); if (d > 78 || d >= (e.knocked ? kd : bd)) continue;
+      const ey = e.y + (e.prone ? 0.4 : e.crouch ? 0.9 : 1.3);
+      if (hasLOS(b.x, b.y + 1.6, b.z, e.x, ey, e.z) && !smokeBlocks(R.smokes, T, b.x, b.y + 1.6, b.z, e.x, ey, e.z)) { if (e.knocked) { kn = e; kd = d; } else { best = e; bd = d; } }   // smoke hides you
     }
-    if (best) { if (b.target !== best || !b.visible) { if (b.target !== best || T - b.lastSeen > 1) b.reactT = rand(0.35, 0.75) / b.diff; } b.target = best; b.visible = true; b.lastKnown.x = best.x; b.lastKnown.z = best.z; b.lastSeen = T; }
+    if (!best && kn && kd < 30) best = kn;                   // a knocked enemy is finished off only when nobody else is in sight
+    if (best) { if (b.target !== best || !b.visible) { if (b.target !== best || T - b.lastSeen > 1) b.reactT = (best.knocked ? rand(1.2, 2.4) : rand(0.35, 0.75)) / b.diff; } b.target = best; b.visible = true; b.lastKnown.x = best.x; b.lastKnown.z = best.z; b.lastSeen = T; }
     else { b.visible = false; if (b.target && (!b.target.alive || T - b.lastSeen > 6)) b.target = null; }
   }
   if (b.target && !b.target.alive) { b.target = null; b.visible = false; }
-  b.reactT -= dt; b.fireCD -= dt; b.strafeT -= dt; b.pathT -= dt;
+  b.reactT -= dt; b.fireCD -= dt; b.strafeT -= dt; b.pathT -= dt; if (C) { b.lootT -= dt; if (CLASSIC_GUN_LOOT) botGear(b); }
   let mvx = 0, mvz = 0, wantYaw = null;
-  if (b.target && b.visible) {
+  const seen = b.target && b.visible ? b.target : null;
+  if (seen && (!C || botCanFight(b, Math.hypot(seen.x - b.x, seen.z - b.z)))) {
+    if (b.heal) cancelHeal(b); if (b.revive) cancelRevive(b);
     const t = b.target, dx = t.x - b.x, dz = t.z - b.z, d = Math.hypot(dx, dz);
     wantYaw = Math.atan2(-dx, -dz);
     b.nadeCD -= dt;
-    if (b.nadeCD <= 0 && b.reactT <= 0 && d > 12 && d < 28 && state === 'playing' && Math.abs(angDiff(b.yaw, wantYaw)) < 0.4) { botNade(b, t, d); b.nadeCD = rand(18, 35); }
+    if (b.nadeCD <= 0 && b.reactT <= 0 && d > 12 && d < 28 && state === 'playing' && (!C || b.nades > 0) && Math.abs(angDiff(b.yaw, wantYaw)) < 0.4) { botNade(b, t, d); b.nadeCD = rand(18, 35); }
     const fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw), rx = Math.cos(b.yaw), rz = -Math.sin(b.yaw);
     if (b.strafeT <= 0) { b.strafe = Math.random() < 0.5 ? -1 : 1; b.strafeT = rand(0.7, 2); }
     const W = WBY[b.weapon] || WBY.rifle, [near, far, maxFire] = BOT_RANGE[W.id] || BOT_RANGE.rifle, spd = W.melee ? 5.2 * W.speed : 4.4;
@@ -235,10 +270,12 @@ function updateBot(b, dt) {
     } else if (d < near) { mvx = -fx * 3 + rx * b.strafe * 1.5; mvz = -fz * 3 + rz * b.strafe * 1.5; }
     else if (W.melee) { mvx = dx / (d || 1) * 1.4; mvz = dz / (d || 1) * 1.4; }      // in reach: stay on the target while swinging
     else { const sm = W.id === 'sniper' ? 0.8 : 2.7; mvx = rx * b.strafe * sm + fx * 0.4; mvz = rz * b.strafe * sm + fz * 0.4; }
-    if (b.reactT <= 0 && Math.abs(angDiff(b.yaw, wantYaw)) < (W.melee ? 0.5 : 0.2) && d < maxFire && state === 'playing') {
+    if (b.reactT <= 0 && Math.abs(angDiff(b.yaw, wantYaw)) < (W.melee ? 0.5 : 0.2) && d < maxFire && state === 'playing' && !b.rl && T >= b.wpnReady) {
       if (b.burstLeft <= 0) { b.pauseT -= dt; if (b.pauseT <= 0) b.burstLeft = W.melee ? 2 + ((Math.random() * 2) | 0) : W.auto ? (W.id === 'uzi' ? 5 : 3) + ((Math.random() * 4) | 0) : 1; }
       else if (b.fireCD <= 0) { botShoot(b, t, d); b.fireCD = W.rate * (W.auto ? 1.25 : 1); b.burstLeft--; if (b.burstLeft <= 0) b.pauseT = W.auto ? rand(0.35, 0.9) : rand(0.15, 0.5); }
     }
+  } else if (C && (() => { const g = botGoal(b); if (!g) return false; mvx = g[0]; mvz = g[1]; if (mvx || mvz) wantYaw = Math.atan2(-mvx, -mvz); return true; })()) {
+    // Classic chores (heal, revive, get into the zone, loot) took this tick
   } else {
     if (b.target && T - b.lastSeen < 6 && !b.path.length && b.pathT <= 0) { b.path = findPath(b.x, b.z, b.lastKnown.x, b.lastKnown.z); b.pathT = 1.5; }
     if (!b.path.length) {
@@ -260,27 +297,132 @@ function updateBot(b, dt) {
     b.sx = b.x; b.sz = b.z; b.sT = 0;
   }
 }
+/* ---- Classic bots ---- */
+function botCanFight(b, d) {                                  // fists: only when the enemy is right there (otherwise go and find a weapon)
+  const W = WBY[b.weapon] || WBY.fists;
+  if (W.id === 'fists') return d < 9 || !R.loot.length;
+  return W.melee ? d < 25 : true;
+}
+function botGear(b) {                                         // reload when the magazine is empty, else switch to a gun that still has ammo, else melee / fists
+  const v = b.inv, W = WBY[b.weapon] || WBY.fists;
+  if (b.rl || T < b.wpnReady) return;
+  if (!W.melee) { if ((v.mag[W.id] | 0) > 0) return; if ((v.ammo[W.ammo] | 0) > 0) { startReload(b); return; } }
+  const g = v.guns.find(id => (v.mag[id] | 0) > 0 || (v.ammo[WBY[id].ammo] | 0) > 0), want = g || v.melee || 'fists';
+  if (want !== b.weapon) { b.weapon = want; b.wpnReady = T + 0.5; }
+}
+function lootValue(b, it) {                                   // how much a bot wants an item (0 = not at all)
+  const v = b.inv, k = it.k, W = WBY[k];
+  if (W) { if (W.melee) return !v.melee && !v.guns.length ? 30 : 0; if (v.guns.includes(k) || v.guns.length >= 2) return 0; return v.guns.length ? 45 : 100; }
+  if (AMMO[k]) { const amt = v.ammo[k] | 0; return v.guns.some(g => WBY[g].ammo === k) ? (amt < 60 ? 55 : amt < 150 ? 12 : 0) : 0; }
+  if (k === 'med') return v.med < 1 ? 30 : v.med < 2 && b.hp < 80 ? 20 : 0;
+  if (k === 'band') return v.band < 5 ? 14 : 0;
+  if (k === 'nade') return b.nades < 2 ? 16 : 0;
+  if (k === 'vest' || k === 'helm') return v[k] ? 0 : 35;
+  return 0;                                                   // bots don't use smoke grenades
+}
+function botLootGoal(b) {
+  let best = null, bs = 0;
+  for (const it of R.loot) {
+    if (it.y > 0.5 || (b.skip && b.skip.has(it.id))) continue;          // (no roof loot: bots don't jump up the last step)
+    const d = Math.hypot(it.x - b.x, it.z - b.z); if (d > 42) continue;
+    const s = lootValue(b, it) - d * 1.1; if (s > bs) { bs = s; best = it; }
+  }
+  return best;
+}
+function botGo(b, x, z, spd, key) {                           // walk to (x,z); the path is only searched again when the goal changes
+  if (b.goKey !== key) { b.goKey = key; b.goT0 = T; b.path = findPath(b.x, b.z, x, z); b.pathT = 1.5; }
+  else if (!b.path.length && b.pathT <= 0 && Math.hypot(x - b.x, z - b.z) > 2.5) { b.path = findPath(b.x, b.z, x, z); b.pathT = 1.5; }
+  const v = followPath(b, spd); if (v) return v;
+  const dx = x - b.x, dz = z - b.z, d = Math.hypot(dx, dz), s = Math.min(spd, 3);
+  return d > 0.35 ? [dx / d * s, dz / d * s] : [0, 0];
+}
+function botGoal(b) {                                         // what a Classic bot does when it isn't fighting. null = just roam / hunt
+  const v = b.inv;
+  if (b.heal || b.revive) return [0, 0];                      // busy: stand still
+  if (R.phase !== 'live') return null;
+  const safe = T - b.lastSeen > 3 && T - b.lastDamageT > 2.5;
+  if (safe && b.hp < 65) { const k = v.med && b.hp < 80 ? 'med' : v.band && b.hp < 75 ? 'band' : null; if (k && startHeal(b, k)) return [0, 0]; }
+  let kn = null, kd = 32;                                     // a knocked teammate nearby: go and pick them up
+  for (const e of ents) if (e !== b && e.team === b.team && e.alive && e.knocked && (!e.reviver || e.reviver === b)) { const d = Math.hypot(e.x - b.x, e.z - b.z); if (d < kd) { kd = d; kn = e; } }
+  if (kn && safe) { if (kd < REVIVE_DIST - 0.7 && startRevive(b, kn)) return [0, 0]; return botGo(b, kn.x, kn.z, 5.1, 'k' + kn.id); }
+  const z = R.zone;
+  if (z) {                                                    // outside the zone, or outside the next one when it is about to close: run in
+    const c = zoneCircle(T), nb = z.b, dc = Math.hypot(b.x - c.x, b.z - c.z), dn = Math.hypot(b.x - nb.x, b.z - nb.z);
+    if (dc > c.r - 3 || (dn > nb.r - 2 && T > z.s - 20)) { const f = dn > 0.01 ? nb.r * 0.4 / dn : 0; return botGo(b, nb.x + (b.x - nb.x) * f, nb.z + (b.z - nb.z) * f, 5.6, 'z' + z.ph); }
+  }
+  if (b.lootT <= 0 || (b.lootGoal && b.lootGoal.gone)) { b.lootGoal = botLootGoal(b); b.lootT = 1.2; }
+  const it = b.lootGoal;
+  if (it) {
+    if (b.goKey === 'l' + it.id && T - b.goT0 > 14) { (b.skip = b.skip || new Set()).add(it.id); b.lootGoal = null; return null; }   // can't reach it: forget it
+    if (Math.hypot(it.x - b.x, it.z - b.z) < 1.3) { pickUp(b, it); b.lootGoal = null; b.lootT = 0.25; return [0, 0]; }
+    return botGo(b, it.x, it.z, 5.1, 'l' + it.id);
+  }
+  return null;
+}
+function botCrawl(b, dt) {                                    // knocked: crawl toward the nearest teammate who is still up (still while being revived)
+  b.prone = b.crouch = true; b.h = POSE_H[2]; b.pitch = 0; b.lean = 0;
+  let mvx = 0, mvz = 0;
+  if (!b.reviver) {
+    let best = null, bd = 1e9; for (const e of ents) if (e !== b && e.team === b.team && e.alive && !e.knocked && !e.away) { const d = Math.hypot(e.x - b.x, e.z - b.z); if (d < bd) { bd = d; best = e; } }
+    if (best && bd > 1.6) { b.pathT -= dt; if (b.pathT <= 0 || !b.path.length) { b.path = findPath(b.x, b.z, best.x, best.z); b.pathT = 2; } const v = followPath(b, 0.9); if (v) { mvx = v[0]; mvz = v[1]; } }
+  }
+  if (mvx || mvz) b.yaw += clamp(angDiff(b.yaw, Math.atan2(-mvx, -mvz)), -3 * dt, 3 * dt);
+  b.vx = mvx; b.vz = mvz; b.x += mvx * dt; b.z += mvz * dt; resolve(b); b.y = groundAt(b); b.speed = Math.hypot(mvx, mvz);
+}
 
 /* ================= COMBAT ================= */
 function hurt(v, att, dmg, head, gren) {
   if (state !== 'playing' || !v.alive) return;
+  if (classic() && R.phase !== 'live') return;                     // between Classic rounds nobody gets hurt
   if (T < v.protT) {                                               // just spawned: untouchable
     if (!att.bot && att !== v && T - (att.shieldMsgT || -9) > 0.4) { att.shieldMsgT = T; send(att, { type: 'shield' }); }
     return;
   }
-  v.hp -= dmg; v.lastDamageT = T;
-  const killed = v.hp <= 0;
+  if (v.inv && !v.knocked) { if (head && v.inv.helm) dmg *= 0.6; else if (!head && v.inv.vest) dmg *= gren ? 0.8 : 0.7; }   // Classic armour
+  v.lastDamageT = T;
   if (!v.bot) send(v, { type: 'dmg', ax: rnd2(att.x), az: rnd2(att.z) });
-  else if (att.alive && (!v.target || !v.visible)) { v.target = att; v.lastKnown.x = att.x; v.lastKnown.z = att.z; v.lastSeen = T; v.reactT = Math.min(v.reactT, 0.3); }
-  if (!att.bot && v !== att) send(att, { type: 'hit', h: head ? 1 : 0, k: killed ? 1 : 0 });
-  if (killed) die(v, att, head, gren);
+  else if (att.alive && att !== v && !v.knocked && (!v.target || !v.visible)) { v.target = att; v.lastKnown.x = att.x; v.lastKnown.z = att.z; v.lastSeen = T; v.reactT = Math.min(v.reactT, 0.3); }
+  if (v.knocked) {                                                 // shooting someone who is down finishes them
+    v.khp -= dmg; const dead = v.khp <= 0;
+    if (!att.bot && v !== att) send(att, { type: 'hit', h: head ? 1 : 0, k: dead ? 1 : 0 });
+    if (dead) die(v, att, head, gren);
+    return;
+  }
+  v.hp -= dmg;
+  const down = v.hp <= 0, kn = down && canKnock(v);
+  if (!att.bot && v !== att) send(att, { type: 'hit', h: head ? 1 : 0, k: down && !kn ? 1 : 0, kn: kn ? 1 : 0 });
+  if (down) { if (kn) knock(v, att, head, gren); else die(v, att, head, gren); }
+}
+/* damage with nobody behind it (the zone) */
+function envDamage(v, dmg) {
+  if (!v.alive) return;
+  if (v.knocked) { v.khp -= dmg; if (v.khp <= 0) die(v, v.knockedBy, false, false); return; }
+  v.hp -= dmg; v.lastDamageT = T;
+  if (v.hp <= 0) { if (canKnock(v)) knock(v, null, false, false); else die(v, null, false, false); }
+}
+/* Classic: at 0 HP you are knocked down instead of killed, as long as a teammate is still standing */
+const canKnock = v => classic() && ents.some(e => e !== v && e.team === v.team && e.alive && !e.knocked && !e.away);
+function knock(v, att, head, gren) {
+  if (v.cook !== null) dropCooking(v);
+  v.knocked = true; v.knockN++; v.khp = KNOCK_HP; v.hp = 0; v.knockedBy = att; v.lean = 0; v.prone = v.crouch = true; v.h = POSE_H[2];
+  if (v.heal) cancelHeal(v); v.rl = null; cancelRevive(v);
+  if (v.bot) { v.target = null; v.visible = false; v.path = []; v.burstLeft = 0; }
+  for (const b of ents) if (b.bot && b.target === v) { b.reactT = Math.max(b.reactT, rand(1.3, 2.6) / b.diff); b.burstLeft = 0; }   // bots look for someone still standing before they finish a knocked player
+  bcast({ type: 'kill', a: att ? att.id : 0, v: v.id, h: head ? 1 : 0, g: gren ? 1 : 0, kn: 1, z: att ? 0 : 1 });
+  checkRound();
 }
 function die(v, att, head, gren) {
+  if (!v.alive) return;
   if (v.cook !== null) dropCooking(v);
+  const wasKn = v.knocked;
   v.alive = false; v.lean = 0; v.hp = 0; v.deaths++; v.respawnT = v.bot ? 3.5 : 4; v.vx = v.vz = 0;
-  if (v !== att) { att.kills++; score[att.team]++; }              // blowing yourself up gives no point
-  bcast({ type: 'kill', a: att.id, v: v.id, h: head ? 1 : 0, g: gren ? 1 : 0 });
-  if (score[0] >= TARGET || score[1] >= TARGET) endMatch();
+  v.knocked = false; v.heal = null; v.rl = null; cancelRevive(v); if (v.reviver) cancelRevive(v.reviver);
+  const credit = att && att !== v && att.team !== v.team ? att : null;   // blowing yourself up / the zone gives nobody a point
+  if (credit) { credit.kills++; if (!classic()) score[credit.team]++; }
+  bcast({ type: 'kill', a: att ? att.id : 0, v: v.id, h: head ? 1 : 0, g: gren ? 1 : 0, z: att ? 0 : 1, f: wasKn ? 1 : 0 });
+  if (v.inv) dropAll(v);                                           // Classic: everything you carried falls on the ground
+  if (classic()) checkRound();
+  else if (score[0] >= TARGET || score[1] >= TARGET) endMatch();
 }
 function histAt(e, rt) {
   const h = e.hist; if (!h.length) return e;
@@ -292,10 +434,16 @@ function histAt(e, rt) {
   return h[0];
 }
 function onFire(e, m) {
-  if (state !== 'playing' || !e.alive) return;
+  if (state !== 'playing' || !e.alive || e.knocked) return;
   const W = WBY[e.weapon] || WBY.rifle;
   if (T - e.lastFire < W.rate * 0.75 || T < e.wpnReady) return;   // per-weapon fire rate (a little slack for network jitter) and weapon-switch delay
   if (!Array.isArray(m.d) || m.d.length !== 3 || !m.d.every(Number.isFinite)) return;
+  if (gunLoot(e)) {                                                // Classic with gun loot: you need the gun and a bullet in it
+    if (!owns(e, W.id)) return;
+    if (e.rl) { if (T >= e.rl.end - 0.25) finishReload(e); else return; }
+    if (!W.melee) { if ((e.inv.mag[W.id] | 0) <= 0) return; e.inv.mag[W.id]--; }
+  }
+  if (e.inv) { if (e.heal) cancelHeal(e); if (e.revive) cancelRevive(e); }       // shooting stops healing / reviving
   e.lastFire = T;
   let [dx, dy, dz] = m.d; const l = Math.hypot(dx, dy, dz); if (l < 0.5) return; dx /= l; dy /= l; dz /= l;
   const eye = eyeH(e), o = { x: e.x, y: e.y + eye, z: e.z };
@@ -332,32 +480,43 @@ function onFire(e, m) {
 }
 
 /* ================= GRENADES ================= */
-function throwNade(e, dir, speed, fuse = NADE_FUSE) {
+function throwNade(e, dir, speed, fuse = NADE_FUSE, kind = 'frag') {
   const eye = eyeH(e), ox = e.x, oy = e.y + eye, oz = e.z;
   let sx = ox + dir.x * 0.55, sy = oy - 0.1 + dir.y * 0.55, sz = oz + dir.z * 0.55;
   if (!hasLOS(ox, oy, oz, sx, sy, sz)) { sx = ox; sy = oy; sz = oz; }       // thrown from right at a wall: start from the eye
-  grenades.push({ id: nextGid++, owner: e, x: sx, y: sy, z: sz, vx: dir.x * speed + e.vx * 0.5, vy: dir.y * speed + 2.5, vz: dir.z * speed + e.vz * 0.5, fuse });
+  grenades.push({ id: nextGid++, owner: e, kind, x: sx, y: sy, z: sz, vx: dir.x * speed + e.vx * 0.5, vy: dir.y * speed + 2.5, vz: dir.z * speed + e.vz * 0.5, fuse });
 }
 /* PUBG-style grenade: G pulls the pin (the 5 s fuse starts), a second G puts it back, a throw uses up whatever fuse is left.
-   Not thrown within NADE_TOTAL seconds -> it goes off in your hand. */
+   Not thrown within NADE_TOTAL seconds -> it goes off in your hand. Smoke grenades (T) have no cooking: they pop SMOKE_FUSE s after the throw. */
 function onNadeStart(e) {
-  if (state !== 'playing' || !e.alive || e.nades <= 0 || e.cook !== null || T - e.lastNade < 0.8) return;
-  e.cook = T;
+  if (state !== 'playing' || !e.alive || e.knocked || e.nades <= 0 || e.cook !== null || T - e.lastNade < 0.8) return;
+  e.cook = T; if (e.heal) cancelHeal(e);
 }
 function onNadeCancel(e) { if (e.cook !== null) { e.cook = null; e.lastNade = T - 0.4; } }
 function onNade(e, m) {
-  if (state !== 'playing' || !e.alive || e.nades <= 0 || e.cook === null) return;
+  if (state !== 'playing' || !e.alive || e.knocked) return;
   if (!Array.isArray(m.d) || m.d.length !== 3 || !m.d.every(Number.isFinite)) return;
   let [dx, dy, dz] = m.d; const l = Math.hypot(dx, dy, dz); if (l < 0.5) return;
-  const left = Math.max(0.05, NADE_TOTAL - (T - e.cook));          // the server keeps the clock, the client only says "throw"
-  e.cook = null; e.nades--; e.lastNade = T;
-  throwNade(e, { x: dx / l, y: dy / l, z: dz / l }, NADE_SPEED, left);
-  send(e, { type: 'nades', n: e.nades });
+  if (m.k === 'smoke') {
+    if (e.smokes <= 0 || T - e.lastNade < 0.6) return;
+    e.smokes--; e.lastNade = T; if (e.heal) cancelHeal(e);
+    throwNade(e, { x: dx / l, y: dy / l, z: dz / l }, NADE_SPEED, SMOKE_FUSE, 'smoke');
+  } else {
+    if (e.nades <= 0 || e.cook === null) return;
+    const left = Math.max(0.05, NADE_TOTAL - (T - e.cook));          // the server keeps the clock, the client only says "throw"
+    e.cook = null; e.nades--; e.lastNade = T;
+    throwNade(e, { x: dx / l, y: dy / l, z: dz / l }, NADE_SPEED, left);
+  }
+  send(e, { type: 'nades', n: e.nades, s: e.smokes });
 }
 function dropCooking(e) {                                          // pin was pulled and the grenade was never thrown: it drops at your feet and keeps counting
   const left = Math.max(0.05, NADE_TOTAL - (T - e.cook)); e.cook = null; e.nades = Math.max(0, e.nades - 1);
-  grenades.push({ id: nextGid++, owner: e, x: e.x, y: e.y + 0.9, z: e.z, vx: 0, vy: 0, vz: 0, fuse: left });
-  send(e, { type: 'nades', n: e.nades });
+  grenades.push({ id: nextGid++, owner: e, kind: 'frag', x: e.x, y: e.y + 0.9, z: e.z, vx: 0, vy: 0, vz: 0, fuse: left });
+  send(e, { type: 'nades', n: e.nades, s: e.smokes });
+}
+function popSmoke(g) {                                             // the cloud: blocks bots' sight (players see the cloud itself)
+  const s = { x: g.x, y: Math.max(0, g.y - 0.12), z: g.z, t0: T, end: T + SMOKE_TIME };
+  R.smokes.push(s); bcast({ type: 'smoke', x: rnd2(s.x), y: rnd2(s.y), z: rnd2(s.z), d: SMOKE_TIME });
 }
 function explode(g) {
   const o = g.owner;
@@ -374,31 +533,247 @@ function explode(g) {
 function updateGrenades(dt) {
   for (let i = grenades.length - 1; i >= 0; i--) {
     const g = grenades[i]; grenadeStep(g, dt); g.fuse -= dt;
-    if (g.fuse <= 0) { grenades.splice(i, 1); explode(g); }
+    if (g.fuse <= 0) { grenades.splice(i, 1); if (g.kind === 'smoke') popSmoke(g); else explode(g); }
   }
 }
 function botNade(b, t, d) {
+  if (b.inv) b.nades--;
   const dx = t.x - b.x, dz = t.z - b.z, l = Math.hypot(dx, dz) || 1, sp = Math.min(25, Math.sqrt(GRAV_BOT * d) * rand(0.92, 1.06)), a = 0.7;   // ~40° lob
   const hx = dx / l + rand(-0.04, 0.04), hz = dz / l + rand(-0.04, 0.04), hl = Math.hypot(hx, hz);
   throwNade(b, { x: hx / hl * Math.cos(a), y: Math.sin(a), z: hz / hl * Math.cos(a) }, sp);
 }
 const GRAV_BOT = 18;
 
-/* ================= MATCH ================= */
-function startMatch() {
-  grenades.length = 0; state = 'playing'; matchLeft = MATCH_TIME; score[0] = score[1] = 0; R.matchNo++; R.res.clear();
-  balanceBots();
-  for (const e of ents) { e.kills = e.deaths = 0; e.alive = false; e.away = false; if (!e.bot) e.weapon = loadout[0]; }
-  // squad formation: each team starts side by side at its base
+/* ================= CLASSIC: INVENTORY ================= */
+const owns = (e, id) => !CLASSIC_GUN_LOOT ? loadout.includes(id) : id === 'fists' || e.inv.guns.includes(id) || e.inv.melee === id;
+function startReload(e, t) {                                       // Classic reload: the server moves rounds from your pockets into the magazine when it is done
+  const W = WBY[e.weapon]; if (!W || W.melee || !e.inv || e.rl) return false;
+  if ((e.inv.mag[W.id] | 0) >= W.mag || (e.inv.ammo[W.ammo] | 0) <= 0) return false;
+  e.rl = { w: W.id, end: T + W.reload * 0.97 }; e.lastRl = T;      // a hair shorter than the client's, so it's done before the client fires again
+  bcast({ type: 'rl', id: e.id, t: t || W.reload });
+  return true;
+}
+function finishReload(e) {
+  const r = e.rl; e.rl = null; if (!r || !e.inv || e.weapon !== r.w) return;
+  const W = WBY[r.w], v = e.inv, take = Math.min(W.mag - (v.mag[W.id] | 0), v.ammo[W.ammo] | 0);
+  if (take > 0) { v.mag[W.id] = (v.mag[W.id] | 0) + take; v.ammo[W.ammo] -= take; }
+  sendInv(e);
+}
+function startHeal(e, k) {                                         // medkit: back to 100 (6 s) · bandage: +20 up to 75 (3.5 s). You can walk slowly while healing
+  const v = e.inv; if (!v || (k !== 'med' && k !== 'band') || (v[k] | 0) <= 0 || !e.alive || e.knocked || e.heal || e.revive) return false;
+  if (e.hp >= (k === 'band' ? 75 : 100)) return false;
+  e.heal = { k, end: T + ITEMS[k].t }; e.rl = null;
+  send(e, { type: 'heal', k, d: ITEMS[k].t });
+  return true;
+}
+function cancelHeal(e) { if (!e.heal) return; e.heal = null; send(e, { type: 'healed', k: null }); }
+function finishHeal(e) {
+  const h = e.heal; e.heal = null; if (!h || !e.alive || e.knocked || (e.inv[h.k] | 0) <= 0) return;
+  e.inv[h.k]--; e.hp = h.k === 'med' ? 100 : Math.min(75, e.hp + 20);
+  sendInv(e); send(e, { type: 'healed', k: h.k });
+}
+/* revive: stand next to a knocked teammate and hold [F] for REVIVE_T seconds (moving away / getting knocked stops it). Bleeding pauses meanwhile. */
+function startRevive(r, t) {
+  if (!classic() || R.phase !== 'live' || !r.alive || r.knocked || !t || !t.alive || !t.knocked || t.team !== r.team || t === r) return false;
+  if ((t.reviver && t.reviver !== r) || Math.hypot(t.x - r.x, t.z - r.z) > REVIVE_DIST || Math.abs(t.y - r.y) > 1.5) return false;
+  cancelRevive(r); if (r.heal) cancelHeal(r); r.rl = null;
+  r.revive = { t, end: T + REVIVE_T }; t.reviver = r;
+  const msg = { type: 'rv', a: r.id, v: t.id, d: REVIVE_T }; send(r, msg); send(t, msg);
+  return true;
+}
+function cancelRevive(r) {
+  const rv = r.revive; if (!rv) return; r.revive = null;
+  if (rv.t.reviver === r) rv.t.reviver = null;
+  const msg = { type: 'rv_end', a: r.id, v: rv.t.id }; send(r, msg); send(rv.t, msg);
+}
+function updateRevive(r) {
+  const t = r.revive.t;
+  if (!r.alive || r.knocked || !t.alive || !t.knocked || Math.hypot(t.x - r.x, t.z - r.z) > REVIVE_DIST + 0.8) { cancelRevive(r); return; }
+  if (T < r.revive.end) return;
+  r.revive = null; t.reviver = null; t.knocked = false; t.hp = REVIVE_HP; t.khp = 0; t.knockedBy = null; t.lastDamageT = T; t.prone = t.crouch = false; t.h = 1.8;
+  if (t.bot) { t.path = []; t.target = null; }
+  bcast({ type: 'revived', a: r.id, v: t.id });
+}
+
+/* ================= CLASSIC: LOOT ================= */
+/* places loot can lie: inside the buildings, on the main roof, and on open ground (more of it close to cover). Worked out once from the map. */
+function spotFree(x, z, y) {
+  if (Math.abs(x) > HALF - 2 || Math.abs(z) > HALF - 2) return false;
+  for (const b of S.boxes) { if (b.top <= y + 0.4 || b.minY > y + 1.7) continue; if (x > b.minX - 0.5 && x < b.maxX + 0.5 && z > b.minZ - 0.5 && z < b.maxZ + 0.5) return false; }
+  return Math.abs(groundAt({ x, y: y + 0.1, z }) - y) < 0.05;
+}
+const LOOT_SPOTS = (() => {
+  const out = [], inB = (x, z) => S.buildings.some(bd => Math.abs(x - bd.cx) < bd.w / 2 + 0.6 && Math.abs(z - bd.cz) < bd.d / 2 + 0.6);
+  const cover = (x, z) => { let d = 99; for (const b of S.boxes) { if (b.top < 0.9 || b.minY > 1) continue; d = Math.min(d, Math.hypot(Math.max(b.minX - x, 0, x - b.maxX), Math.max(b.minZ - z, 0, z - b.maxZ))); } return d; };
+  for (const bd of S.buildings) for (let x = bd.cx - bd.w / 2 + 1.4; x <= bd.cx + bd.w / 2 - 1.4; x += 2.6) for (let z = bd.cz - bd.d / 2 + 1.4; z <= bd.cz + bd.d / 2 - 1.4; z += 2.6) if (spotFree(x, z, 0)) out.push({ x, z, y: 0, w: 3 });
+  for (let x = -10; x <= 10; x += 3.3) for (let z = -6; z <= 6; z += 3) if (spotFree(x, z, 4)) out.push({ x, z, y: 4, w: 1.2 });
+  for (let x = -55; x <= 55; x += 3.4) for (let z = -55; z <= 55; z += 3.4) {
+    if (inB(x, z) || !spotFree(x, z, 0)) continue;
+    const d = cover(x, z); out.push({ x, z, y: 0, w: d < 2.5 ? 1.2 : d < 6 ? 0.55 : 0.18 });
+  }
+  return out;
+})();
+const lootRow = it => [it.id, it.k, rnd2(it.x), rnd2(it.y), rnd2(it.z), it.n];
+let nextLid = 1;
+function pickW(obj) { let s = 0; for (const k in obj) s += obj[k]; let r = Math.random() * s; for (const k in obj) { r -= obj[k]; if (r <= 0) return k; } return Object.keys(obj)[0]; }
+function spawnLoot() {
+  R.loot = [];
+  const guns = loadout.filter(id => !WBY[id].melee), melee = loadout.filter(id => WBY[id].melee), GW = { rifle: 5, ak47: 4, uzi: 4, shotgun: 3, sniper: 1.6 };
+  const gw = {}; for (const g of guns) gw[g] = GW[g] || 2;
+  const k = clamp(ents.filter(e => !e.away).length / 8, 0.6, 1.25), N = n => Math.max(1, Math.round(n * k));
+  const items = [];                                                 // [kind, amount, kind next to it]
+  if (!CLASSIC_GUN_LOOT) for (let i = N(12); i--;) items.push(['med', 1]);   // only medkits lie around
+  else if (guns.length) for (let i = N(20); i--;) { const g = pickW(gw); items.push([g, 0, WBY[g].ammo]); }   // guns lie empty with a box of their ammo next to them
+  if (CLASSIC_GUN_LOOT) for (const m of melee) for (let i = 2; i--;) items.push([m, 0]);
+  if (CLASSIC_GUN_LOOT && guns.length) { const aw = {}; for (const g of guns) aw[WBY[g].ammo] = (aw[WBY[g].ammo] || 0) + gw[g]; for (let i = N(16); i--;) items.push([pickW(aw), -1]); }
+  if (CLASSIC_GUN_LOOT) for (const [kk, n, c] of [['med', 1, 6], ['band', 2, 10], ['nade', 1, 8], ['smoke', 1, 6], ['vest', 1, 5], ['helm', 1, 5]]) for (let i = N(c); i--;) items.push([kk, n]);
+  const tot = LOOT_SPOTS.reduce((s, p) => s + p.w, 0), used = [];
+  const spot = () => {
+    for (let t = 0; t < 40; t++) {
+      let r = Math.random() * tot, p = LOOT_SPOTS[0]; for (const q of LOOT_SPOTS) { r -= q.w; if (r <= 0) { p = q; break; } }
+      if (used.some(u => Math.hypot(u.x - p.x, u.z - p.z) < 1.8)) continue;
+      used.push(p); return p;
+    }
+    return LOOT_SPOTS[(Math.random() * LOOT_SPOTS.length) | 0];
+  };
+  const put = (kk, n, x, y, z) => { const it = { id: nextLid++, k: kk, x, y, z, n: n < 0 ? AMMO[kk].n : n }; R.loot.push(it); return it; };
+  for (const [kk, n, extra] of items) {
+    const p = spot(), x = p.x + rand(-0.5, 0.5), z = p.z + rand(-0.5, 0.5);
+    put(kk, n, x, p.y, z);
+    if (extra) { const a = rand(0, Math.PI * 2), ex = x + Math.cos(a) * 0.75, ez = z + Math.sin(a) * 0.75; put(extra, -1, spotFree(ex, ez, p.y) ? ex : x, p.y, spotFree(ex, ez, p.y) ? ez : z + 0.3); }
+  }
+}
+function dropItem(e, k, n, i = 0, cnt = 1) {                       // put an item on the ground around e (not inside a wall)
+  let x = e.x, z = e.z;
+  for (let t = 0; t < 6; t++) { const a = (i / cnt) * Math.PI * 2 + t * 0.9 + rand(-0.2, 0.2), r = (cnt > 1 ? 0.95 : 0.7) + t * 0.15, px = e.x + Math.cos(a) * r, pz = e.z + Math.sin(a) * r; if (spotFree(px, pz, groundAt({ x: px, y: e.y + 0.3, z: pz }))) { x = px; z = pz; break; } }
+  const it = { id: nextLid++, k, x, y: groundAt({ x, y: e.y + 0.3, z }), z, n };
+  R.loot.push(it); return it;
+}
+function dropAll(e) {
+  const v = e.inv, list = [];
+  for (const g of v.guns) list.push([g, v.mag[g] | 0]);
+  if (v.melee) list.push([v.melee, 0]);
+  for (const k in v.ammo) if (v.ammo[k] > 0) list.push([k, v.ammo[k]]);
+  for (const [k, n] of CLASSIC_GUN_LOOT ? [['med', v.med], ['band', v.band], ['nade', e.nades], ['smoke', e.smokes], ['vest', v.vest], ['helm', v.helm]] : [['med', v.med]]) if (n > 0) list.push([k, n]);
+  e.inv = newInv(); e.nades = e.smokes = 0;
+  if (list.length) bcast({ type: 'loot', add: list.map(([k, n], i) => lootRow(dropItem(e, k, n, i, list.length))), rm: [] });
+}
+/* pick up `it` (validated by the caller). Two guns at most: a third one takes the place of the gun in your hands, which drops. */
+function pickUp(e, it) {
+  const v = e.inv, k = it.k, W = WBY[k]; if (!v || it.gone) return false;
+  let take = it.n, err = ''; const drops = [];
+  if (W) {
+    if (W.melee) {
+      if (v.melee === k) err = 'YOU ALREADY HAVE A ' + W.name;
+      else { if (v.melee) drops.push([v.melee, 0]); if (e.weapon === v.melee || e.weapon === 'fists') { e.weapon = k; e.wpnReady = T + 0.4; } v.melee = k; }
+    } else if (v.guns.includes(k)) err = 'YOU ALREADY HAVE THE ' + W.name;
+    else {
+      if (v.guns.length < 2) v.guns.push(k);
+      else { let i = v.guns.indexOf(e.weapon); if (i < 0) i = 0; const old = v.guns[i]; drops.push([old, v.mag[old] | 0]); delete v.mag[old]; v.guns[i] = k; if (e.weapon === old) e.weapon = k; }
+      v.mag[k] = it.n | 0; e.rl = null;
+      if ((WBY[e.weapon] || WBY.fists).melee) { e.weapon = k; e.wpnReady = T + 0.5; }     // hands were empty (or a melee weapon): the gun goes in them
+    }
+  } else if (AMMO[k]) v.ammo[k] = (v.ammo[k] | 0) + it.n;
+  else if (k === 'nade' || k === 'smoke') { const f = k === 'nade' ? 'nades' : 'smokes', room = ITEMS[k].max - e[f]; if (room <= 0) err = (k === 'nade' ? 'GRENADES' : 'SMOKE GRENADES') + ' FULL'; else { take = Math.min(room, it.n); e[f] += take; } }
+  else if (k === 'med' || k === 'band') { const room = ITEMS[k].max - v[k]; if (room <= 0) err = ITEMS[k].name + 'S FULL'; else { take = Math.min(room, it.n); v[k] += take; } }
+  else if (k === 'vest' || k === 'helm') { if (v[k]) err = 'YOU ALREADY WEAR A ' + ITEMS[k].name; else v[k] = 1; }
+  else return false;
+  if (err) { send(e, { type: 'err', text: err }); return false; }
+  const msg = { type: 'loot', add: [], rm: [] };
+  if (take < it.n) { it.n -= take; msg.add.push(lootRow(it)); }
+  else { it.gone = true; R.loot.splice(R.loot.indexOf(it), 1); msg.rm.push(it.id); }
+  for (const [dk, dn] of drops) msg.add.push(lootRow(dropItem(e, dk, dn)));
+  bcast(msg);
+  if (!e.bot) { sendInv(e); send(e, { type: 'picked', k, n: take }); }
+  return true;
+}
+
+/* ================= CLASSIC: ZONE ================= */
+/* the safe circle shrinks in steps (ZONE_PH). zone.a = circle now, zone.b = next circle; it shrinks from a to b between times s and e (server clock). */
+function zoneCircle(now) {
+  const z = R.zone; if (now <= z.s) return z.a; if (now >= z.e) return z.b;
+  const f = (now - z.s) / (z.e - z.s); return { x: z.a.x + (z.b.x - z.a.x) * f, z: z.a.z + (z.b.z - z.a.z) * f, r: z.a.r + (z.b.r - z.a.r) * f };
+}
+const zoneMsg = () => { const z = R.zone; return { type: 'zone', a: [rnd2(z.a.x), rnd2(z.a.z), rnd2(z.a.r)], b: [rnd2(z.b.x), rnd2(z.b.z), rnd2(z.b.r)], s: rnd2(z.s), e: rnd2(z.e), dps: z.dps, ph: z.ph }; };
+function zoneNext() {
+  const z = R.zone; z.ph++; if (z.b) z.a = z.b;
+  const [wait, shrink, rr, dps] = ZONE_PH[z.ph], room = Math.max(0, z.a.r - rr), lim = HALF - Math.max(5, rr * 0.55);
+  let x = z.a.x, zz = z.a.z;
+  for (let i = 0; i < 30; i++) {                                    // new circle inside the old one (and mostly inside the map)
+    const a = rand(0, Math.PI * 2), d = Math.sqrt(Math.random()) * room, px = clamp(z.a.x + Math.cos(a) * d, -lim, lim), pz = clamp(z.a.z + Math.sin(a) * d, -lim, lim);
+    if (Math.hypot(px - z.a.x, pz - z.a.z) + rr <= z.a.r + 0.01) { x = px; zz = pz; break; }
+  }
+  z.b = { x, z: zz, r: rr }; z.s = T + wait; z.e = z.s + shrink; z.dps = dps;
+  bcast(zoneMsg());
+}
+function updateZone(dt) {
+  const z = R.zone; if (!z) return;
+  if (T >= z.e && z.ph < ZONE_PH.length - 1) zoneNext();
+  const c = zoneCircle(T);
+  for (const e of ents) if (!e.away && e.alive && Math.hypot(e.x - c.x, e.z - c.z) > c.r) envDamage(e, z.dps * dt);
+}
+
+/* ================= CLASSIC: ROUNDS ================= */
+function formation() {                                              // each team starts side by side at its base
   for (const team of [0, 1]) {
-    const mem = ents.filter(e => e.team === team).sort((a, b) => (a.bot ? 1 : 0) - (b.bot ? 1 : 0) || a.join - b.join);
+    const mem = ents.filter(e => e.team === team && !e.away).sort((a, b) => (a.bot ? 1 : 0) - (b.bot ? 1 : 0) || a.join - b.join);
     mem.forEach((e, i) => respawn(e, { x: (i - (mem.length - 1) / 2) * 3.5, z: (team === 0 ? 52 : -52) + rand(-0.4, 0.4) }));
   }
-  bcast({ type: 'start', lo: loadout }); bcast(rosterMsg()); broadcastRooms();
+}
+function startRound() {
+  R.round++; R.phase = 'live'; R.roundEnd = T + ROUND_TIME; grenades.length = 0; R.smokes = []; matchLeft = ROUND_TIME;
+  for (const e of ents) { e.alive = false; e.knocked = false; e.reviver = null; e.revive = null; e.heal = null; e.rl = null; e.cook = null; }
+  spawnLoot();
+  if (CLASSIC_ZONE) { R.zone = { a: { x: 0, z: 0, r: 90 }, b: null, ph: -1, s: 0, e: 0, dps: 0 }; zoneNext(); } else R.zone = null;
+  bcast({ type: 'round', r: R.round, sc: score.slice(), loot: R.loot.map(lootRow), copt: COPT });
+  formation();
+  console.log(`  "${R.name}" round ${R.round} (blue ${score[0]} - ${score[1]} red)`);
+}
+function endRound(w) {                                              // w = team that won the round, -1 = nobody
+  if (R.phase !== 'live') return;
+  R.phase = 'post'; R.phaseT = ROUND_PAUSE; if (w >= 0) score[w]++;
+  for (const e of ents) { e.cook = null; e.heal = null; e.rl = null; if (e.revive) cancelRevive(e); }
+  grenades.length = 0;
+  console.log(`  "${R.name}" round ${R.round} -> ${w === 0 ? 'blue' : w === 1 ? 'red' : 'nobody'} after ${Math.round(ROUND_TIME - (R.roundEnd - T))}s`);
+  bcast({ type: 'round_end', w, sc: score.slice(), r: R.round, over: score[0] >= CLASSIC_WIN || score[1] >= CLASSIC_WIN ? 1 : 0, next: ROUND_PAUSE });
+}
+/* a team with nobody standing loses the round (its knocked players bleed out at once). A team with no players at all can't lose (practice alone). */
+function checkRound() {
+  if (!classic() || state !== 'playing' || R.phase !== 'live' || R.inCheck) return;
+  R.inCheck = true;
+  try {
+    const up = [0, 0], here = [0, 0];
+    for (const e of ents) { if (e.away) continue; here[e.team]++; if (e.alive && !e.knocked) up[e.team]++; }
+    for (const t of [0, 1]) if (!up[t]) for (const e of ents) if (e.team === t && e.alive && e.knocked) die(e, e.knockedBy, false, false);
+    if (!here[0] || !here[1] || (up[0] && up[1])) return;
+    endRound(up[0] ? 0 : up[1] ? 1 : -1);
+  } finally { R.inCheck = false; }
+}
+function timeUpRound() {                                            // the round clock ran out: more players standing wins, then more health
+  const up = [0, 0], hp = [0, 0];
+  for (const e of ents) if (!e.away && e.alive && !e.knocked) { up[e.team]++; hp[e.team] += e.hp; }
+  endRound(up[0] !== up[1] ? (up[0] > up[1] ? 0 : 1) : hp[0] !== hp[1] ? (hp[0] > hp[1] ? 0 : 1) : -1);
+}
+/* what someone who arrives in the middle of a match needs to see the world as it is (smoke clouds; Classic: zone, loot, round) */
+function sendWorld(me) {
+  if (state === 'lobby') return;
+  if (classic()) { if (R.zone) send(me, zoneMsg()); send(me, { type: 'round', r: R.round, sc: score.slice(), loot: R.loot.map(lootRow), join: 1, post: R.phase !== 'live' ? 1 : 0, copt: COPT }); }
+  if (R.smokes.length) send(me, { type: 'smokes', list: R.smokes.map(s => [rnd2(s.x), rnd2(s.y), rnd2(s.z), rnd2(T - s.t0), rnd2(s.end - s.t0)]) });
+}
+
+/* ================= MATCH ================= */
+function startMatch() {
+  grenades.length = 0; state = 'playing'; matchLeft = MATCH_TIME; score[0] = score[1] = 0; R.matchNo++; R.res.clear(); R.smokes = []; R.loot = []; R.zone = null; R.round = 0; R.phase = 'live';
+  for (const e of ents) e.away = false;
+  balanceBots();
+  for (const e of ents) { e.kills = e.deaths = 0; e.alive = false; if (!e.bot) e.weapon = loadout[0]; }
+  if (classic()) { bcast({ type: 'start', lo: loadout, mode: 'classic', copt: COPT }); bcast(rosterMsg()); startRound(); broadcastRooms(); return; }
+  formation();                                                       // squad formation: each team starts side by side at its base
+  bcast({ type: 'start', lo: loadout, mode: 'quick' }); bcast(rosterMsg()); broadcastRooms();
 }
 function toLobby() {
-  for (const e of ents) e.cook = null;
-  grenades.length = 0; state = 'lobby'; score[0] = score[1] = 0;
+  for (const e of ents) { e.cook = null; e.knocked = false; e.heal = null; e.revive = null; e.reviver = null; e.rl = null; e.inv = null; }
+  grenades.length = 0; state = 'lobby'; score[0] = score[1] = 0; R.loot = []; R.smokes = []; R.zone = null;
   for (let i = ents.length - 1; i >= 0; i--) if (ents[i].bot) ents.splice(i, 1);
   for (const e of ents) { e.alive = false; e.away = false; e.hist.length = 0; }
   bcastRoom(lobbyMsg(true)); broadcastRooms();
@@ -414,24 +789,38 @@ function tick(dt) {
   if (!players().length) { if (!humans().length && R.res.size) return; toLobby(); return; }     // nobody left but someone may be reconnecting: freeze the match for a while
   // (otherwise: everybody left the match, so it ends; the room and anyone in its lobby stay)
   T += dt;
+  const C = classic();
+  if (state === 'playing' && C && R.phase === 'post') {             // Classic: pause between rounds, then the next round (or the end)
+    R.phaseT -= dt;
+    if (R.phaseT <= 0) { if (score[0] >= CLASSIC_WIN || score[1] >= CLASSIC_WIN) endMatch(); else startRound(); }
+  }
   if (state === 'playing') {
-    matchLeft -= dt;
+    if (C) matchLeft = R.phase === 'live' ? Math.max(0, R.roundEnd - T) : Math.max(0, R.phaseT); else matchLeft -= dt;
     for (const e of ents) {
       if (e.away) continue;
-      if (!e.alive) { e.respawnT -= dt; if (e.respawnT <= 0) respawn(e); continue; }
+      if (!e.alive) { if (!C) { e.respawnT -= dt; if (e.respawnT <= 0) respawn(e); } continue; }   // Classic: no respawn inside a round
       if (e.cook !== null && T - e.cook >= NADE_TOTAL) { dropCooking(e); grenades[grenades.length - 1].fuse = 0.02; }   // held too long: it explodes in your hand
+      if (e.rl && T >= e.rl.end) finishReload(e);
+      if (e.heal && T >= e.heal.end) finishHeal(e);
+      if (e.revive) updateRevive(e);
+      if (e.knocked && !e.reviver) { e.khp -= KNOCK_HP / BLEED_T * (1 + 0.5 * (e.knockN - 1)) * dt; if (e.khp <= 0) { die(e, e.knockedBy, false, false); continue; } }   // bleeding out (faster every time you go down)
       if (e.bot) updateBot(e, dt);
-      else if (T - e.lastDamageT > 6 && e.hp < 100) e.hp = Math.min(100, e.hp + 10 * dt);
+      else if (!C && T - e.lastDamageT > 6 && e.hp < 100) e.hp = Math.min(100, e.hp + 10 * dt);       // Quick Fight: health comes back by itself
     }
+    if (C && R.phase === 'live') updateZone(dt);
     updateGrenades(dt);
-    if (matchLeft <= 0) endMatch();
+    if (R.smokes.length && R.smokes[0].end <= T) R.smokes = R.smokes.filter(s => s.end > T);
+    if (!C && matchLeft <= 0) endMatch();
+    if (C && R.phase === 'live' && T >= R.roundEnd) timeUpRound();
   } else {
     endT -= dt; if (endT <= 0) toLobby();
   }
   for (const e of ents) { const lo = e.lean * LEAN_HIT; e.hist.push({ t: T, x: e.x + Math.cos(e.yaw) * lo, y: e.y, z: e.z - Math.sin(e.yaw) * lo }); if (e.hist.length > 40) e.hist.shift(); }
   const live = ents.filter(e => !e.away);                      // players sitting in the lobby are not part of the world
   const snap = JSON.stringify({ type: 's', t: rnd2(T), tl: Math.max(0, rnd2(matchLeft)), sc: score, e: live.map(e =>
-    [e.id, rnd2(e.x), rnd2(e.y), rnd2(e.z), rnd2(e.yaw), Math.round(e.hp), e.alive ? 1 : 0, e.prone ? 2 : e.crouch ? 1 : 0, e.kills, e.deaths, rnd2(e.speed), e.ep, rnd2(e.lean), rnd2(e.pitch), WIDX[e.weapon] | 0, T < e.protT ? 1 : 0]), g: grenades.map(g => [g.id, rnd2(g.x), rnd2(g.y), rnd2(g.z)]) });
+    [e.id, rnd2(e.x), rnd2(e.y), rnd2(e.z), rnd2(e.yaw), Math.round(e.knocked ? e.khp : e.hp), e.alive ? 1 : 0, e.prone ? 2 : e.crouch ? 1 : 0, e.kills, e.deaths, rnd2(e.speed), e.ep, rnd2(e.lean), rnd2(e.pitch), WIDX[e.weapon] | 0, T < e.protT ? 1 : 0,
+      (e.knocked ? 1 : 0) | (e.reviver ? 2 : 0) | (e.heal ? 4 : 0) | (e.revive ? 8 : 0)]),          // flags: 1 knocked, 2 being revived, 4 healing, 8 reviving someone
+    g: grenades.map(g => [g.id, rnd2(g.x), rnd2(g.y), rnd2(g.z), g.kind === 'smoke' ? 1 : 0]) });
   for (const e of live) if (e.ws && e.ws.readyState === 1) e.ws.send(snap);
 }
 let lastT = Date.now();
@@ -467,13 +856,15 @@ function joinRoom(conn, room, asLeader, rec) {
   }
   conn.room = room; conn.me = me; if (asLeader || R.leaderId < 0 || (rec && rec.leader)) R.leaderId = me.id; ensureLeader();
   sendWelcome(me);
-  if (state === 'playing') { balanceBots(); respawn(me); bcast(rosterMsg()); bcastRoom(lobbyMsg()); }   // join a running match as a teammate
+  if (state === 'playing') {                                       // join a running match as a teammate (Classic: you watch until the next round)
+    balanceBots(); sendWorld(me); if (!classic()) respawn(me); bcast(rosterMsg()); bcastRoom(lobbyMsg()); checkRound();
+  }
   else bcastRoom(lobbyMsg());
   console.log(`${rec ? '~' : '+'} ${me.name} ${rec ? 'came back to' : 'joined'} "${room.name}" #${room.id} — ${humans().length}/${MAX_HUMANS}${me.id === R.leaderId ? ' (leader)' : ''}`);
   broadcastRooms();
   return true;
 }
-function sendWelcome(me) { send(me, { type: 'welcome', id: me.id, team: me.team, state, tl: rnd2(matchLeft), sc: score, t: rnd2(T), target: TARGET, next: Math.max(0, rnd2(endT)), leader: R.leaderId, lo: loadout, bots: R.bots, marks: R.marks !== false, room: { id: R.id, name: R.name } }); }
+function sendWelcome(me) { send(me, { type: 'welcome', id: me.id, team: me.team, state, tl: rnd2(matchLeft), sc: score, t: rnd2(T), target: TARGET, next: Math.max(0, rnd2(endT)), leader: R.leaderId, lo: loadout, bots: R.bots, marks: R.marks !== false, mode: R.mode, copt: COPT, room: { id: R.id, name: R.name } }); }
 /* take a member out of its room (closed tab, "leave lobby"). The last one out closes the room. */
 function removeMember(conn, keepSeat) {
   const room = conn.room; if (!room) return;
@@ -487,9 +878,13 @@ function removeMember(conn, keepSeat) {
       rooms.delete(room.id); console.log(`  room #${room.id} closed`); return;
     }
     ensureLeader();
+    if (me && me.inv && me.alive && state === 'playing') dropAll(me);       // Classic: what they carried stays in the world
+    if (me && me.revive) cancelRevive(me);
+    for (const e of ents) if (e.revive && e.revive.t === me) cancelRevive(e);
     if (state !== 'lobby') { balanceBots(); bcast(rosterMsg()); }
     bcastRoom(lobbyMsg());
     if (state !== 'lobby' && !players().length) toLobby();     // the last player left the match: it is over
+    else checkRound();
   });
   conn.room = null; conn.me = null; broadcastRooms();
 }
@@ -549,9 +944,22 @@ function roomMsg(conn, m) {
     const n = [m.x, m.y, m.z, m.yaw, m.pitch, m.vx, m.vz]; if (!n.every(Number.isFinite)) return;
     me.x = clamp(m.x, -HALF + 0.4, HALF - 0.4); me.z = clamp(m.z, -HALF + 0.4, HALF - 0.4); me.y = clamp(m.y, 0, 12);
     me.yaw = m.yaw; me.pitch = clamp(m.pitch, -1.5, 1.5); me.vx = m.vx; me.vz = m.vz; me.speed = Math.hypot(m.vx, m.vz);
-    const pose = m.c === 2 ? 2 : m.c ? 1 : 0; me.crouch = pose > 0; me.prone = pose === 2; me.h = POSE_H[pose];       // c: 0 standing, 1 crouching, 2 prone
-    me.lean = Number.isFinite(m.l) ? clamp(m.l, -1, 1) : 0;
+    const pose = me.knocked ? 2 : m.c === 2 ? 2 : m.c ? 1 : 0; me.crouch = pose > 0; me.prone = pose === 2; me.h = POSE_H[pose];       // c: 0 standing, 1 crouching, 2 prone (knocked = always on the ground)
+    me.lean = Number.isFinite(m.l) && !me.knocked ? clamp(m.l, -1, 1) : 0;
   } else if (m.type === 'fire') { if (!me.away) onFire(me, m); }
+  else if (m.type === 'set_mode') {                         // leader picks Quick Fight (TDM) or Classic
+    if (state !== 'lobby' || leader() !== me) return;
+    R.mode = m.mode === 'classic' ? 'classic' : 'quick'; bcastRoom(lobbyMsg()); broadcastRooms();
+  }
+  else if (m.type === 'pick') {                             // Classic: pick up the item with this id (must be within reach)
+    if (!me.inv || me.away || !me.alive || me.knocked || state !== 'playing') return;
+    const it = R.loot.find(i => i.id === m.id);
+    if (it && Math.hypot(it.x - me.x, it.z - me.z) <= PICK_DIST && Math.abs(it.y - me.y) < 2.2) pickUp(me, it);
+  }
+  else if (m.type === 'heal') { if (!me.away && state === 'playing' && !startHeal(me, m.k)) send(me, { type: 'healed', k: null }); }
+  else if (m.type === 'heal_cancel') cancelHeal(me);
+  else if (m.type === 'revive_start') { if (!me.away && state === 'playing' && !startRevive(me, ents.find(e => e.id === m.id))) send(me, { type: 'rv_end', a: me.id, v: m.id | 0 }); }
+  else if (m.type === 'revive_stop') cancelRevive(me);
   else if (m.type === 'set_team') {                         // leader splits the lobby into two teams
     if (state !== 'lobby' || leader() !== me) return;
     const p = humans().find(h => h.id === m.id), t = m.team === 1 ? 1 : 0;
@@ -563,12 +971,13 @@ function roomMsg(conn, m) {
     const p = humans().find(h => h.id === m.id); if (!p || p === me) return;
     R.leaderId = p.id; console.log(`> ${me.name} made ${p.name} leader of "${R.name}"`); bcastRoom(lobbyMsg()); broadcastRooms();
   }
-  else if (m.type === 'wpn') {                              // pick a weapon from the leader's loadout (also allowed while dead: you respawn with it)
-    if (state === 'playing' && typeof m.w === 'string' && WBY[m.w] && loadout.includes(m.w) && me.weapon !== m.w) { me.weapon = m.w; me.wpnReady = T + 0.4; }
+  else if (m.type === 'wpn') {                              // pick a weapon from the leader's loadout (also allowed while dead: you respawn with it). Classic: one you carry
+    if (state !== 'playing' || typeof m.w !== 'string' || !WBY[m.w] || me.weapon === m.w) return;
+    if (me.inv ? owns(me, m.w) && !me.knocked : loadout.includes(m.w)) { me.weapon = m.w; me.wpnReady = T + 0.4; me.rl = null; if (me.heal) cancelHeal(me); }
   }
-  else if (m.type === 'set_weapons') {                      // leader chooses which weapons the match allows (at least one)
+  else if (m.type === 'set_weapons') {                      // leader chooses which weapons the match allows (at least one). Classic: which weapons lie on the ground
     if (state !== 'lobby' || leader() !== me || !Array.isArray(m.list)) return;
-    const l = WEAPONS.map(w => w.id).filter(id => m.list.includes(id));
+    const l = PICKABLE.filter(id => m.list.includes(id));
     if (l.length) { loadout = l; bcastRoom(lobbyMsg()); }
   }
   else if (m.type === 'set_bots') {                         // leader decides whether empty slots / the enemy team are filled with bots
@@ -579,8 +988,9 @@ function roomMsg(conn, m) {
     if (state !== 'lobby' || leader() !== me) return;
     R.marks = !!m.on; bcastRoom(lobbyMsg());
   }
-  else if (m.type === 'reload') {                          // started reloading: everybody sees the reload animation (the ammo itself is counted by the client)
-    if (me.away || !me.alive || T - (me.lastRl || -9) < 0.4) return;
+  else if (m.type === 'reload') {                          // started reloading: everybody sees the reload animation (Quick Fight: the ammo itself is counted by the client)
+    if (me.away || !me.alive || me.knocked || T - (me.lastRl || -9) < 0.4) return;
+    if (gunLoot(me)) { startReload(me, clamp(+m.t || 2, 0.5, 6)); return; }
     me.lastRl = T; bcast({ type: 'rl', id: me.id, t: clamp(+m.t || 2, 0.5, 6) });
   }
   else if (m.type === 'nade_start') { if (!me.away) onNadeStart(me); }
@@ -589,15 +999,18 @@ function roomMsg(conn, m) {
   else if (m.type === 'start_match') { if (state === 'lobby' && leader() === me) { console.log(`> ${me.name} started a match in "${R.name}"`); startMatch(); } }
   else if (m.type === 'leave_game') {                       // back to the room's lobby while the match goes on (stats are kept)
     if (me.away || state === 'lobby') return;
-    me.cook = null; me.alive = false; me.away = true; me.hist.length = 0;
+    if (me.inv && me.alive && state === 'playing') dropAll(me);
+    if (me.revive) cancelRevive(me); for (const e of ents) if (e.revive && e.revive.t === me) cancelRevive(e);
+    me.cook = null; me.alive = false; me.knocked = false; me.heal = null; me.away = true; me.hist.length = 0;
     if (state === 'playing') { balanceBots(); bcast(rosterMsg()); }
     send(me, lobbyMsg(true)); bcastRoom(lobbyMsg());
     if (!players().length) toLobby();                        // that was the last player in the match: it ends
+    else checkRound();
     broadcastRooms();
   }
-  else if (m.type === 'join_match') {                       // lobby -> straight back into the running match with your old kills/deaths
+  else if (m.type === 'join_match') {                       // lobby -> straight back into the running match with your old kills/deaths (Classic: from the next round)
     if (!me.away || state !== 'playing') return;
-    me.away = false; sendWelcome(me); balanceBots(); respawn(me); bcast(rosterMsg()); bcastRoom(lobbyMsg()); broadcastRooms();
+    me.away = false; sendWelcome(me); balanceBots(); sendWorld(me); if (!classic()) respawn(me); bcast(rosterMsg()); bcastRoom(lobbyMsg()); broadcastRooms(); checkRound();
   }
 }
 

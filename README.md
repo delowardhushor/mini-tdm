@@ -14,14 +14,23 @@ Wi-Fi / LAN open `http://<host-computer-ip>:PORT` (PC browser or phone).
   If the leader leaves, the longest-staying player takes over. New players fill Blue first, then Red.
 * **Leaving:** you can leave a running match at any time (Esc → LEAVE MATCH, or ✕ on phones) and sit in the lobby, where you see who is still **IN GAME**. **JOIN MATCH** puts you back with your old kills/deaths.
   **LEAVE LOBBY** takes you back to the list. If you reload or your connection drops you come back as a **new player** (stats are not restored). When the last player leaves a match it ends; the lobby stays until everyone has left.
-* **Match:** each team is topped up to 4 with bots (so with no human on Red, it's you vs 4 bots). First to 30 kills or the higher
+* **Game modes:** the lobby leader picks **QUICK FIGHT** or **CLASSIC** (the mode chips at the top of the lobby).
+* **Quick Fight (team deathmatch):** each team is topped up to 4 with bots (so with no human on Red, it's you vs 4 bots). First to 30 kills or the higher
   score after 5:00 wins, then everyone returns to the lobby. Joining a lobby whose match is running drops you
-  straight in as a teammate.
+  straight in as a teammate. You respawn, every life starts with the leader's weapons, 2 grenades and 1 smoke.
+* **Classic (rounds):** one life per round, **first team to win 3 rounds** wins the match. A round is lost when nobody of a team is standing (or, after 4:30, by the team with fewer players / less health).
+  * **Start:** every round starts with the leader's weapons (pick with 1-7 like Quick Fight, reloads are unlimited), 2 grenades and 1 smoke grenade. There is **no health regeneration**.
+  * **Medkits** lie on the ground, inside the buildings and on the main roof: look at one and press **F** to pick it up (you carry up to 4). **H** uses one: 6 s, heals to 100. You walk slowly while healing; shooting stops it. When someone dies their medkits fall on the ground.
+  * **Knock & revive:** at 0 HP you are **knocked down** instead of dying, as long as a teammate is still standing: you crawl, can't shoot, and slowly bleed out (faster every time you go down). Enemies can finish you. A teammate stands next to you and **holds F for 6 s** to revive you (back with 30 HP). When the last standing player of a team goes down the whole team is out.
+  * **Seeing a knocked teammate:** a pulsing red **✚** stays above them (also through walls, and on the screen edge when they are behind you) with their name, the distance and a bar showing how long they can still bleed; it turns green while someone revives them. The minimap shows a red cross, an alert sound plays and a message tells you who went down.
+  * When you are out you watch a teammate (click = next teammate). Players joining a running Classic match play from the next round. Bots pick up medkits, heal, revive their teammates and crawl to them when knocked.
+  * Switched off for now in `server.js`: `CLASSIC_GUN_LOOT` (PUBG style: start with fists, guns / ammo / armour / bandages / grenades on the ground, ammo is counted) and `CLASSIC_ZONE` (a shrinking blue zone that hurts whoever is outside it). Set them to `true` to bring them back.
 * **Enemy markers / sound map:** the lobby leader can switch **ENEMY MARKERS** on/off (the diamond + name above enemies; teammates always keep theirs). With them off you have to rely on your ears: enemy footsteps, gunshots, melee and explosions you can hear leave a fading ping on the minimap (edge of the minimap = further than it shows).
 * **Soldier animations:** besides the glTF Idle/Walk/Run the soldier plays Mixamo clips (crouch idle/walk/strafe/back, prone idle/crawl, walking backwards, jump, death) from `vendor/anims.json`, which `tools/convert-anims.mjs` builds from the FBX files in `vendor/soilder/`. Without that file the old Idle/Walk/Run behaviour is used.
 * **Sounds & size:** shots, reload, footsteps, bullet whizzes, explosion and the low-health heartbeat are cut from real recordings (`vendor/sound/*.mp3`, only the source material) and packed by `tools/build-sfx.mjs` into one 125 KB `vendor/sound/sfx.mp3`. Below 45 HP the world's sounds get blurred (low-pass) and a heartbeat comes in (faster/louder the lower you are); it fades back as health regenerates.
   The server gzip-compresses scripts/JSON/glb and answers repeat visits with `304` (ETag), so a first load is ~1.4 MB and a reload almost nothing. `tools/optimize-glb.mjs` shrank the soldier's textures; `tools/convert-anims.mjs` thins the animation keyframes.
-* **Grenades (PUBG style):** every life starts with 2. **Hold G**: the grenade replaces your weapon, a **5 s** timer appears next to the crosshair and a dotted arc shows where it will blow up.
+* **Smoke grenades:** **hold T** and click to throw (release T = put it back). It pops ~2 s after landing into a thick cloud (about 5 m wide) that lasts ~28 s. You can't see through it, bots can't see you through it, and enemy name tags behind it are hidden.
+* **Grenades (PUBG style):** every life (Classic: every round) starts with 2. **Hold G**: the grenade replaces your weapon, a **5 s** timer appears next to the crosshair and a dotted arc shows where it will blow up.
   **Release G** = put it back and your weapon returns. **Left click** (while holding G) throws it; it explodes when the fuse that is left runs out (throw with 1 s left and it blows 1 s later, mid-air if it is still flying).
   Hold it for the full 5 s and it **goes off in your hand**; die while cooking and it drops at your feet. Bounces off walls, radius ~7.5 m, walls block the blast, no team damage but you can hurt yourself. Bots throw them too (simple 2.4 s throw).
 * **Weapons:** Assault Rifle, AK-47, UZI, Shotgun (8 pellets, falls off with distance), Sniper (scope, one-shot body kill), Knife and Frying Pan (melee).
@@ -37,15 +46,16 @@ Wi-Fi / LAN open `http://<host-computer-ip>:PORT` (PC browser or phone).
 * **Hit feedback:** enemies flash white when you hit them and fall away from the shooter when killed.
 * **Prone:** press **Z** to lie flat (PUBG style): you are a much smaller target (about 0.6 m tall, the hit zones lie along your body), the camera drops to the ground, you crawl at 1.1 m/s, can't sprint or lean, and **you can still shoot**. **Space**, **C** or **Ctrl** stand you back up (Space only stands you up, press it again to jump). Other players see you lying down. Phones have a **PRONE** button. Bots can't go prone but they do aim at the lower target.
 * **Peek / lean:** hold **Q** (left) or **E** (right) to lean around corners; phones have ◀ PEEK / PEEK ▶ buttons. Your shots and hitbox lean with you, and you can't lean into a wall.
-* **PC:** WASD, mouse, left click fire, right click aim, Shift sprint, C crouch, **Z prone**, Space jump, R reload, Q/E lean, G grenade, **V third-person view** (aiming switches back to first person), Tab scoreboard.
+* **PC:** WASD, mouse, left click fire, right click aim, Shift sprint, C crouch, **Z prone**, Space jump, R reload, Q/E lean, G grenade, **T smoke**, **V third-person view** (aiming switches back to first person), Tab scoreboard.
+  Classic: **F** pick up a medkit / hold to revive, **H** use a medkit. All keys can be changed in the menu.
 * **Phone (landscape):** left thumb = move (push fully forward to sprint), right side = look,
-  FIRE / AIM / JUMP / CROUCH / RELOAD buttons. Dragging on the FIRE button also aims.
+  FIRE / AIM / JUMP / CROUCH / RELOAD / SMOKE buttons. Dragging on the FIRE button also aims. Classic adds **USE** (pick up / hold to revive) and **HEAL** (use a medkit).
 
 If others cannot connect: allow `node` through the macOS firewall and make sure everyone is on the
 same network (guest Wi-Fi often isolates devices).
 
 ## Files
-* `server.js` – HTTP + WebSocket server, lobby/leader, bots, lag-compensated hit validation, match flow
+* `server.js` – HTTP + WebSocket server, lobby/leader, bots, lag-compensated hit validation, match flow, Classic mode (rounds, medkits, knock/revive; optional gun loot and zone)
 * `shared.js` – map, collision, raycasts, pathfinding (used by both server and browser)
 * `client.js`, `index.html` – the game in the browser (3D lobby, HUD, touch controls)
 * `visuals.js` – procedural art: sky shader, terrain + hills, textures with bump maps, grass, trees, props, window details
