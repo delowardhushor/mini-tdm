@@ -24,6 +24,7 @@ const MAP = {                                    // file -> [name, loop (1 = rep
   'Walking Backwards': ['walk_back', 1],
   'Idle To Running': ['run_start', 0, 1],
   'Rifle Run': ['run', 1],
+  'Crawling': ['knock_crawl', 1],                 // knocked down (Classic): crawling without the rifle
   'Reloading': ['reload', 0], 'Reload': ['crouch_reload', 0], 'Prone Reloading': ['prone_reload', 0], 'Rifle Jump': ['jump', 0], 'Death': ['death', 0],
 };
 const FPS = 30, r4 = v => Math.round(v * 1e4) / 1e4, r2 = v => Math.round(v * 100) / 100;

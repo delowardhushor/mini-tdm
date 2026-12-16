@@ -373,16 +373,24 @@ function groundAt(e) {
 }
 /* body poses: 0 standing, 1 crouching, 2 prone (lying flat, head toward the facing direction). e.crouch is true for both crouch and prone, e.prone only for prone. */
 const POSE_H = [1.8, 1.2, 0.6];
-const eyeH = e => e.prone ? 0.5 : e.crouch ? 1.12 : 1.65;          // eye height above the feet
-const midH = e => e.prone ? 0.3 : e.crouch ? 0.8 : 1.25;           // where bots aim at (chest)
+const downed = e => !!(e.knocked || e.kn);                          // knocked in Classic (server: e.knocked, client remotes: r.kn): on hands and knees
+const eyeH = e => downed(e) ? 0.6 : e.prone ? 0.5 : e.crouch ? 1.12 : 1.65;          // eye height above the feet
+const midH = e => downed(e) ? 0.45 : e.prone ? 0.3 : e.crouch ? 0.8 : 1.25;          // where bots aim at (chest)
 function raySphere(o, d, cx, cy, cz, rr, tmax) {
   const ox = o.x - cx, oy = o.y - cy, oz = o.z - cz, b = ox * d.x + oy * d.y + oz * d.z, c = ox * ox + oy * oy + oz * oz - rr * rr, disc = b * b - c;
   if (disc < 0) return -1; const t = -b - Math.sqrt(disc); return t > 0 && t < tmax ? t : -1;
 }
+/* on the ground, as spheres along the facing direction: [forward, up, radius]. Measured from the animations (vendor/anims.json):
+   prone = lying flat (prone_idle / prone_crawl); knocked = on hands and knees (knock_crawl: hips 0.45 m up, head 0.6 m up and 0.6 m in front) */
+const LYING = {
+  prone: { head: [0.78, 0.26, 0.2], body: [[0.4, 0.24, 0.27], [0.05, 0.24, 0.27], [-0.3, 0.24, 0.27], [-0.65, 0.24, 0.27], [-0.95, 0.24, 0.27]] },
+  knocked: { head: [0.6, 0.6, 0.18], body: [[0.36, 0.48, 0.24], [0.5, 0.14, 0.15], [0.02, 0.42, 0.25], [-0.32, 0.22, 0.21], [-0.68, 0.12, 0.16]] },
+};
 function hitEnt(e, o, d, tmax) {
-  if (e.prone) {                                                    // lying down: a head sphere in front and a row of body spheres behind it, along the facing direction
-    const fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw), th = raySphere(o, d, e.x + fx * 0.78, e.y + 0.26, e.z + fz * 0.78, 0.2, tmax);
-    let tb = -1; for (const k of [0.4, 0.05, -0.3, -0.65, -0.95]) { const t = raySphere(o, d, e.x + fx * k, e.y + 0.24, e.z + fz * k, 0.27, tmax); if (t > 0 && (tb < 0 || t < tb)) tb = t; }
+  if (e.prone || downed(e)) {                                       // lying / crawling: a head sphere in front and a row of body spheres behind it
+    const L = downed(e) ? LYING.knocked : LYING.prone, fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw), H = L.head;
+    const th = raySphere(o, d, e.x + fx * H[0], e.y + H[1], e.z + fz * H[0], H[2], tmax);
+    let tb = -1; for (const [k, y, r] of L.body) { const t = raySphere(o, d, e.x + fx * k, e.y + y, e.z + fz * k, r, tmax); if (t > 0 && (tb < 0 || t < tb)) tb = t; }
     if (th < 0 && tb < 0) return null;
     if (th >= 0 && (tb < 0 || th <= tb + 0.4)) return { t: th, head: true };
     return { t: tb, head: false };

@@ -264,7 +264,7 @@ function nameSprite(txt, color, depth = false) {
 }
 // Realistic animated soldier (glTF, skinned + Idle/Walk/Run clips). Falls back to a simple blocky model if it can't load.
 let soldier = null;
-/* extra animations (crouch, prone, strafe, backwards, jump, death) made from Mixamo FBX files and retargeted onto this skeleton: vendor/anims.json.
+/* extra animations (crouch, prone, strafe, backwards, jump, death, knocked crawl) made from Mixamo FBX files and retargeted onto this skeleton: vendor/anims.json.
    clip.userData = { loop, speed (m/s the legs cover per loop, to match the playback rate to how fast someone really moves) } */
 let extraClips = [];
 function buildClips(A) {
@@ -485,6 +485,7 @@ function makeSoldier(team) {
       let w;
       if (!alive) w = pose === 2 ? 'prone_idle' : 'death';                 // someone who died lying down just stays down
       else if (air && pose === 0) w = 'jump';
+      else if (downed && act.knock_crawl) w = 'knock_crawl';               // knocked: on hands and knees (held still when not moving)
       else if (reloadT > 0 && speed < 1 && !air && act[pose === 2 ? 'prone_reload' : pose === 1 ? 'crouch_reload' : 'reload']) w = pose === 2 ? 'prone_reload' : pose === 1 ? 'crouch_reload' : 'reload';   // standing still: the reload animation (moving: just the walk)
       else if (speed < 0.3) w = pose === 2 ? 'prone_idle' : pose === 1 ? 'crouch_idle' : 'idle';
       else if (pose === 2) w = 'prone_crawl';
@@ -498,7 +499,7 @@ function makeSoldier(team) {
         }
       }
       clock += dt; play(w, w === 'death' ? 0.08 : 0.2);
-      if (cur) { const sp = (cur.getClip().userData || {}).speed; cur.timeScale = !alive ? (w === 'prone_idle' ? 0 : 1) : reloadT > 0 && /reload$/.test(w) ? clamp(cur.getClip().duration / reloadT, 0.5, 4) : sp > 0.2 ? clamp(speed / sp, 0.5, 2.4) : w === 'Walk' ? clamp(speed / 1.6, 0.6, 1.8) : w === 'Run' ? clamp(speed / 4.4, 0.7, 1.6) : 1; }
+      if (cur) { const sp = (cur.getClip().userData || {}).speed; cur.timeScale = !alive ? (w === 'prone_idle' ? 0 : 1) : w === 'knock_crawl' ? (speed < 0.2 ? 0 : clamp(speed / sp, 0.5, 2.4)) : reloadT > 0 && /reload$/.test(w) ? clamp(cur.getClip().duration / reloadT, 0.5, 4) : sp > 0.2 ? clamp(speed / sp, 0.5, 2.4) : w === 'Walk' ? clamp(speed / 1.6, 0.6, 1.8) : w === 'Run' ? clamp(speed / 4.4, 0.7, 1.6) : 1; }
       mixer.update(dt);
     },
     setPose(p) {                                   // 0 standing, 1 crouching, 2 prone: the body lies flat on its belly with the head pointing forward (-Z), centred on the root
@@ -670,7 +671,7 @@ function updateSelf(dt) {
   }
   const ch = selfChar, m = ch.root;
   m.visible = tpDist > 1.0;                                   // camera squeezed against a wall: hide the body so it doesn't fill the screen
-  ch.setPose(P.prone ? 2 : P.crouch ? 1 : 0);
+  ch.setPose(P.prone ? 2 : P.crouch ? 1 : 0); ch.setKnocked(P.knocked);
   { const sy = Math.sin(P.yaw), cy = Math.cos(P.yaw); ch.update(dt, Math.hypot(P.vx, P.vz), true, -P.vx * sy - P.vz * cy, P.vx * cy - P.vz * sy, !P.onGround, gun.reloading > 0 ? gun.reloadT : 0); }
   m.rotation.set(0, P.yaw, -P.lean * LEAN_TILT);
   m.position.set(P.x + Math.cos(P.yaw) * P.lean * LEAN_BODY, P.y, P.z - Math.sin(P.yaw) * P.lean * LEAN_BODY);
@@ -1370,7 +1371,7 @@ function updatePlayer(dt, ctl) {
   P.vx += (wx * speed - P.vx) * Math.min(1, acc * dt); P.vz += (wz * speed - P.vz) * Math.min(1, acc * dt);
   if ((K[kc.jump] || (ctl && touch.jump)) && P.onGround && !stoodUp && !jumpBlock && !P.knocked) { P.vy = 7.3; P.onGround = false; }
   P.h = POSE_H[P.prone ? 2 : P.crouch ? 1 : 0];
-  const eyeT = P.prone ? 0.5 : P.crouch ? 1.12 : 1.65; P.eye += (eyeT - P.eye) * Math.min(1, dt * 12);
+  const eyeT = P.knocked ? 0.6 : P.prone ? 0.5 : P.crouch ? 1.12 : 1.65; P.eye += (eyeT - P.eye) * Math.min(1, dt * 12);   // knocked: on hands and knees, head a bit higher than lying flat
   P.x += P.vx * dt; P.z += P.vz * dt; resolve(P);
   P.x = clamp(P.x, -S.HALF + 0.4, S.HALF - 0.4); P.z = clamp(P.z, -S.HALF + 0.4, S.HALF - 0.4);
   P.vy -= 21 * dt; P.y += P.vy * dt;
