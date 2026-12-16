@@ -268,24 +268,96 @@ void main(){ vec2 d=gl_PointCoord-0.5; float r=length(d)*2.0; if(r>=1.0) discard
     }
   }
 
+  /* ---------- smoke grenade clouds ----------
+     Big soft camera-facing puffs, all drawn by one instanced mesh (point sprites have a size limit, so they'd leave holes up close).
+     Each cloud grows for SMOKE_GROW s, sits there and thins out over the last SMOKE_FADE s. Puffs very close to the camera fade out
+     (no hard cut at the near plane); inside the cloud the game lays a grey screen over everything (smokeAt). */
+  const { SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks: sBlocks } = Shared;
+  const CVS = `attribute vec3 iPos; attribute vec4 iDat; varying vec2 vUv; varying float vA; varying float vSh; varying float vSeed;
+void main(){ float c=cos(iDat.z), s=sin(iDat.z); vec2 p=vec2(position.x*c-position.y*s, position.x*s+position.y*c)*iDat.x;
+  vec3 R=vec3(viewMatrix[0][0],viewMatrix[1][0],viewMatrix[2][0]), U=vec3(viewMatrix[0][1],viewMatrix[1][1],viewMatrix[2][1]);
+  vec4 mv=viewMatrix*vec4(iPos+R*p.x+U*p.y,1.0); vUv=uv; vSh=iDat.w; vSeed=fract(iDat.z*0.37);
+  vA=iDat.y*smoothstep(0.25,2.4,-mv.z); gl_Position=projectionMatrix*mv; }`;
+  const CFS = `varying vec2 vUv; varying float vA; varying float vSh; varying float vSeed;
+float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+float nz(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h(i),h(i+vec2(1.0,0.0)),f.x),mix(h(i+vec2(0.0,1.0)),h(i+vec2(1.0,1.0)),f.x),f.y); }
+void main(){ vec2 d=vUv-0.5; float r=length(d)*2.0; if(r>=1.0) discard;
+  float n=nz(d*3.0+vSeed*41.0)*0.6+nz(d*7.0-vSeed*17.0)*0.4;
+  float a=clamp(pow(1.0-r,1.15)*(0.45+0.9*n),0.0,1.0)*vA; if(a<0.004) discard;
+  gl_FragColor=vec4(vec3(vSh)*(0.92+0.16*(0.5+d.y)),a); }`;
+  const clouds = []; let cloudMesh = null, cP = null, cD = null, CMAX = 0;
+  const nowC = () => performance.now() / 1000;
+  function initClouds() {
+    CMAX = TOUCH ? 160 : 300;
+    const base = new THREE.PlaneGeometry(1, 1), geo = new THREE.InstancedBufferGeometry();
+    geo.index = base.index; geo.setAttribute('position', base.attributes.position); geo.setAttribute('uv', base.attributes.uv);
+    cP = new THREE.InstancedBufferAttribute(new Float32Array(CMAX * 3), 3); cD = new THREE.InstancedBufferAttribute(new Float32Array(CMAX * 4), 4);
+    cP.setUsage(THREE.DynamicDrawUsage); cD.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iPos', cP); geo.setAttribute('iDat', cD); geo.instanceCount = 0;
+    cloudMesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: CVS, fragmentShader: CFS, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    cloudMesh.frustumCulled = false; cloudMesh.renderOrder = 3; cloudMesh.visible = false; scene.add(cloudMesh);
+  }
+  /* a smoke grenade went off at (x,y,z): the cloud lasts `dur` s; `age` = how long ago (someone joining sees a cloud that is already there) */
+  function smokeCloud(x, y, z, dur, age = 0) {
+    if (!scene) return;
+    const t0 = nowC() - age, n = TOUCH ? 24 : 40, puffs = [];
+    for (let i = 0; i < n; i++) {
+      const a = rnd(0, TAU), rr = Math.pow(Math.random(), 0.7) * 4.4, hh = rnd(0.2, 3.6) * (1 - rr / 9);
+      puffs.push({ ox: Math.cos(a) * rr, oy: hh, oz: Math.sin(a) * rr, s: rnd(3.4, 5.6), rot: rnd(0, TAU), vr: rnd(-0.1, 0.1), sh: rnd(0.6, 0.76), ph: rnd(0, TAU) });
+    }
+    clouds.push({ x, y, z, t0, end: t0 + dur, puffs });
+    if (age < 0.5) {                                  // the pop: a quick white gush out of the canister
+      for (let i = TOUCH ? 8 : 16; i--;) { const a = rnd(0, TAU), sp = rnd(2, 6); smoke.emit({ x, y: y + 0.2, z, vx: Math.cos(a) * sp, vy: rnd(1, 4), vz: Math.sin(a) * sp, life: rnd(0.8, 1.6), s0: 0.6, s1: 2.6, c0: [0.85, 0.86, 0.87], c1: [0.7, 0.71, 0.72], a: 0.7, drag: 2.5, grav: -0.6 }); }
+    }
+  }
+  function updateClouds() {
+    if (!cloudMesh) return;
+    const now = nowC(); let k = 0;
+    for (let i = clouds.length - 1; i >= 0; i--) if (now >= clouds[i].end) clouds.splice(i, 1);
+    for (const c of clouds) {
+      const age = now - c.t0, g = 1 - Math.pow(1 - Math.min(1, age / SMOKE_GROW), 2.2), fade = clamp01((c.end - now) / SMOKE_FADE), A = 0.94 * fade * Math.min(1, age * 2.5);
+      for (const p of c.puffs) {
+        if (k >= CMAX) break;
+        const sp = 0.3 + 0.7 * g, wob = Math.sin(now * 0.25 + p.ph) * 0.35, i3 = k * 3, i4 = k * 4;
+        cP.array[i3] = c.x + p.ox * sp + wob; cP.array[i3 + 1] = c.y + 0.3 + p.oy * (0.35 + 0.65 * g) + Math.sin(now * 0.18 + p.ph * 2) * 0.15; cP.array[i3 + 2] = c.z + p.oz * sp - wob * 0.6;
+        cD.array[i4] = p.s * (0.4 + 0.6 * g) * (1 + (1 - fade) * 0.25); cD.array[i4 + 1] = A; cD.array[i4 + 2] = p.rot + now * p.vr; cD.array[i4 + 3] = p.sh;
+        k++;
+      }
+    }
+    cloudMesh.geometry.instanceCount = k; cloudMesh.visible = k > 0;
+    if (k) { cP.needsUpdate = true; cD.needsUpdate = true; }
+  }
+  const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
+  /* how deep the point is inside smoke: 0 = clear air, 1 = the thick of it */
+  function smokeAt(x, y, z) {
+    const now = nowC(); let best = 0;
+    for (const c of clouds) {
+      const r = smokeRadius(c, now); if (r < 0.5) continue;
+      const d = Math.hypot(x - c.x, (y - c.y - 1.6) * 1.4, z - c.z);
+      best = Math.max(best, clamp01((1 - d / (r * 1.05)) * 1.8));
+    }
+    return best;
+  }
+
   const api = {
     onTink: null, starTex, makeFlash, impact, blood, boom, casing,
     setSnow(on) { DUST = on ? rgb(0xe6edf6) : rgb(0xb4ac9c); DIRT = on ? rgb(0xd4dfec) : rgb(0x85755d); },      // dust and dirt turn into snow powder on the snow map
+    smoke: smokeCloud, smokeAt, smokeBlocks: (ax, ay, az, bx, by, bz) => clouds.length > 0 && sBlocks(clouds, nowC(), ax, ay, az, bx, by, bz),
     init(o) {
       scene = o.scene; camera = o.camera; renderer = o.renderer; TOUCH = !!o.touch;
       smoke = PSys(TOUCH ? 320 : 700, false, 1.6, 0.9); fire = PSys(TOUCH ? 260 : 600, true, 2.2, 0.35);
       scene.add(smoke.pts); scene.add(fire.pts);
       holes = Decals(TOUCH ? 40 : 90); scorches = Decals(6);
+      initClouds();
     },
     update(dt) {
       if (!scene) return;
       renderer.getDrawingBufferSize(_sz); const u = _sz.y / (2 * Math.tan(camera.fov * Math.PI / 360));
       smoke.mat.uniforms.uScale.value = fire.mat.uniforms.uScale.value = u;
-      smoke.update(dt); fire.update(dt); holes.update(dt); scorches.update(dt); updateCasings(dt); updateRings(dt);
+      smoke.update(dt); fire.update(dt); holes.update(dt); scorches.update(dt); updateCasings(dt); updateRings(dt); updateClouds();
     },
     clear() {
       if (!scene) return;
-      smoke.clear(); fire.clear(); holes.clear(); scorches.clear();
+      smoke.clear(); fire.clear(); holes.clear(); scorches.clear(); clouds.length = 0; updateClouds();
       for (const c of casings) scene.remove(c.m); casings.length = 0;
       for (const r of rings) { scene.remove(r.m); r.m.material.dispose(); } rings.length = 0;
     },

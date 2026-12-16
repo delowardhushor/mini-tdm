@@ -38,7 +38,7 @@ canvas#game{display:block;width:100%;height:100%}
 #ammo .n small{font-size:24px;opacity:.6}
 #ammo .w{font-size:13px;letter-spacing:2px;opacity:.8;margin-top:2px}
 #ammo.low .n{color:#ff5a4a}
-#gren{font-size:20px;font-weight:800;margin-top:6px}#gren small{font-size:12px;opacity:.6}#gren.none{opacity:.35}
+#gren{font-size:20px;font-weight:800;margin-top:6px}#gren small{font-size:12px;opacity:.6}#gren .none{opacity:.35}
 .tl{top:12px;width:150px;font-size:13px;font-weight:600;display:none;flex-direction:column;gap:2px}
 .tl.b{left:16px;align-items:flex-start}.tl.r{right:16px;align-items:flex-end}
 body[data-state=playing] .tl,body[data-state=ended] .tl{display:flex}
@@ -121,6 +121,40 @@ button.ghost{background:transparent;color:#fff;border:2px solid rgba(255,255,255
 #stats{margin:12px 0;font-size:16px;opacity:.9;line-height:1.7}
 #endboard{width:620px;max-width:95vw;margin-top:8px}
 
+/* ---- Classic mode ---- */
+#items{font-size:15px;font-weight:800;margin-top:4px;display:none}#items small{font-size:11px;opacity:.6}#items .none{opacity:.35}
+body.classic #items{display:block}
+#armor{left:50%;bottom:72px;transform:translateX(-50%);font-size:12px;font-weight:800;letter-spacing:1px;display:none;gap:6px}
+#armor span{padding:2px 8px;background:rgba(10,14,20,.55);border-bottom:2px solid #9fd36a}
+#use{left:50%;top:calc(50% + 46px);transform:translateX(-50%);font-size:15px;font-weight:700;letter-spacing:1px;display:none;padding:5px 14px;background:rgba(10,14,20,.6);white-space:nowrap}
+#use b{display:inline-block;background:#fff;color:#111;padding:0 7px;margin-right:8px;text-shadow:none;border-radius:2px}
+#prog{left:50%;top:calc(50% - 88px);transform:translateX(-50%);width:260px;text-align:center;display:none;font-size:13px;font-weight:800;letter-spacing:2px}
+#prog .bar{height:7px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.35);margin-top:4px}#prog .bar i{display:block;height:100%;width:0;background:#7bd34a}
+#kmarks{inset:0;z-index:3;display:none}body.classic[data-state=playing] #kmarks{display:block}
+.kmark{position:absolute;transform:translate(-50%,-100%);text-align:center;white-space:nowrap;font-weight:900;letter-spacing:1px}
+.kmark .ic{width:30px;height:30px;margin:0 auto;border-radius:50%;background:rgba(215,38,28,.9);border:2px solid #fff;color:#fff;font-size:22px;line-height:27px;animation:kpulse 1s ease-in-out infinite}
+.kmark .nm{font-size:12px;color:#ffd6cc;margin-top:3px}.kmark .ds{font-size:11px;color:#fff;opacity:.85}
+.kmark .bb{width:46px;height:4px;margin:2px auto 0;background:rgba(0,0,0,.55)}.kmark .bb i{display:block;height:100%;background:#ff5a44}
+.kmark.rv .ic{background:rgba(60,165,55,.95);animation:none}.kmark.rv .nm{color:#bff0b0}.kmark.rv .bb i{background:#7bd34a}
+.kmark.edge{opacity:.92;transform:translate(-50%,-50%)}.kmark.edge .ic{width:26px;height:26px;font-size:19px;line-height:23px}
+@keyframes kpulse{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(255,70,50,.75)}50%{transform:scale(1.13);box-shadow:0 0 0 9px rgba(255,70,50,0)}}
+#knockHud{left:50%;bottom:120px;transform:translateX(-50%);width:340px;text-align:center;display:none;font-size:17px;font-weight:900;letter-spacing:2px;color:#ff6a5a}
+#knockHud small{display:block;font-size:12px;color:#fff;opacity:.85;letter-spacing:1px;margin-top:2px;font-weight:600}
+#knockHud .bar{height:8px;background:rgba(0,0,0,.55);border:1px solid rgba(255,120,100,.6);margin-top:6px}#knockHud .bar i{display:block;height:100%;width:100%;background:#e5483a}
+canvas#game.knocked{filter:grayscale(.75) brightness(.8) contrast(1.05)}
+#zoneHud{left:16px;bottom:196px;font-size:13px;font-weight:800;letter-spacing:1px;display:none;padding:4px 10px;background:rgba(10,14,20,.6);border-left:3px solid #5aa0ff}
+#zoneHud.out{border-left-color:#ff5a4a;color:#ffb0a6}
+#zoneOv{inset:0;opacity:0;background:radial-gradient(ellipse at center,rgba(40,90,220,0) 35%,rgba(40,90,230,.55) 100%);transition:opacity .4s;z-index:1}
+#smokeOv{inset:0;opacity:0;background:#b9bcbe;z-index:1}
+#banner{top:24%;left:50%;transform:translateX(-50%);text-align:center;opacity:0;transition:opacity .4s;white-space:nowrap}
+#banner b{display:block;font-size:52px;font-weight:900;letter-spacing:6px}#banner small{display:block;font-size:17px;font-weight:700;letter-spacing:3px;opacity:.85;margin-top:4px}
+.tl div.p.kn{color:#ff8a7a}
+.wchip.mode{padding:9px 18px;font-size:13px}
+#lbModeInfo{width:100%;font-size:12px;opacity:.92;letter-spacing:1px;margin-bottom:4px;text-shadow:0 1px 3px rgba(0,0,0,.95),0 0 10px rgba(0,0,0,.7)}
+.rs.cl{background:#8a5cd0}
+#tbUse,#tbHeal{display:none}body.classic #tbUse,body.classic #tbHeal{display:block}
+#tbUse{right:262px;bottom:100px;width:52px;height:52px;font-size:11px}#tbHeal{right:262px;bottom:162px;width:44px;height:44px;font-size:18px}
+#tbSmoke{right:150px;bottom:162px;width:44px;height:44px;font-size:18px}
 #prot{bottom:34%;left:50%;transform:translateX(-50%);font-size:15px;font-weight:800;letter-spacing:2px;color:#9fd2ff;display:none;padding:4px 14px;background:rgba(20,60,110,.55);border:1px solid rgba(150,210,255,.6)}
 #prot b{font-variant-numeric:tabular-nums;margin-left:6px}
 body.prot #vitals .bar{border-color:#8cf;box-shadow:0 0 8px #6bf}body.prot #vitals .bar i{background:#6bd0ff!important}
@@ -164,7 +198,7 @@ body[data-state=lobby] #lobby{display:block}
 .mk{pointer-events:auto;margin:0 0 0 6px;padding:0 6px;letter-spacing:0;font-size:12px;cursor:pointer;background:rgba(255,210,74,.25);border:0;border-radius:3px}.mk:hover{background:rgba(255,210,74,.6)}
 .lbcol.t1 .mk{margin:0 6px 0 0}
 #lbWeapons{display:flex;flex-wrap:wrap;justify-content:center;gap:5px;max-width:calc(100vw - 380px);margin:10px auto 0}
-#lbWeapons .wl{width:100%;font-size:12px;letter-spacing:2px;opacity:.8}
+#lbWeapons .wl{width:100%;font-size:12px;letter-spacing:2px;opacity:.92;text-shadow:0 1px 3px rgba(0,0,0,.95),0 0 10px rgba(0,0,0,.7)}
 .wchip{pointer-events:auto;margin:0;padding:7px 13px;font-size:12px;letter-spacing:1px;background:rgba(10,14,20,.7);color:#fff;border:2px solid rgba(255,255,255,.3)}
 .wchip:hover{background:rgba(40,50,70,.85)}
 .wchip.on{background:#ff9d2e;color:#111;border-color:#ff9d2e}.wchip.off{opacity:.55}
@@ -218,10 +252,10 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <body>
 <canvas id="game"></canvas>
 
-<div id="topbar" class="hud"><div class="b" id="sB">0</div><div class="t"><span id="timer">5:00</span><small>FIRST TO 30</small></div><div class="r" id="sR">0</div></div>
+<div id="topbar" class="hud"><div class="b" id="sB">0</div><div class="t"><span id="timer">5:00</span><small id="goal">FIRST TO 30</small></div><div class="r" id="sR">0</div></div>
 <div id="rdot" class="hud"></div>
 
-<div id="cook" class="hud"><div class="n" id="cookT">5.0</div><div class="bar"><i id="cookBar"></i></div><small>💣 HOLD [<span class="kb-nade">G</span>] · [CLICK] THROW · RELEASE = PUT BACK</small></div>
+<div id="cook" class="hud"><div class="n" id="cookT">5.0</div><div class="bar"><i id="cookBar"></i></div><small id="cookHint">💣 HOLD [<span class="kb-nade">G</span>] · [CLICK] THROW · RELEASE = PUT BACK</small></div>
 <div id="wbar" class="hud"></div>
 <div id="cross"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i></div>
 <div id="hit"></div>
@@ -232,7 +266,15 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <div id="msg" class="hud"></div>
 <div id="mmwrap" class="hud"><canvas id="mm" width="340" height="340"></canvas></div>
 <div id="vitals" class="hud"><div class="num"><span id="hp">100</span></div><div class="bar"><i id="hpbar"></i></div></div>
-<div id="ammo" class="hud"><div class="n"><span id="mag">30</span> <small id="ammoSub">/ ∞</small></div><div class="w" id="wname">ASSAULT RIFLE</div><div id="gren">💣 <span id="nades">2</span> &nbsp;<small>[<span class="kb-nade">G</span>]</small></div></div>
+<div id="ammo" class="hud"><div class="n"><span id="mag">30</span> <small id="ammoSub">/ ∞</small></div><div class="w" id="wname">ASSAULT RIFLE</div><div id="gren"><span id="nadeBox">💣 <span id="nades">2</span> <small>[<span class="kb-nade">G</span>]</small></span> &nbsp; <span id="smokeBox">💨 <span id="smokes">1</span> <small>[<span class="kb-smoke">T</span>]</small></span></div><div id="items"><span id="medBox">✚ <span id="medN">0</span> <small>[<span class="kb-heal">H</span>]</small></span> &nbsp; <span id="bandBox">🩹 <span id="bandN">0</span> <small>[<span class="kb-band">B</span>]</small></span></div></div>
+<div id="armor" class="hud"></div>
+<div id="use" class="hud"></div>
+<div id="prog" class="hud"><span id="progT"></span><div class="bar"><i id="progBar"></i></div></div>
+<div id="kmarks" class="hud"></div>
+<div id="knockHud" class="hud">KNOCKED DOWN<small id="knockSub">Crawl to cover — a teammate can revive you</small><div class="bar"><i id="knockBar"></i></div></div>
+<div id="zoneHud" class="hud"></div>
+<div id="zoneOv" class="hud"></div><div id="smokeOv" class="hud"></div>
+<div id="banner" class="hud"><b id="banT"></b><small id="banS"></small></div>
 <div id="respawn" class="hud"></div>
 <div id="prot" class="hud">🛡 SPAWN PROTECTION <b id="protT">4.0</b></div>
 <div id="board" class="hud"></div>
@@ -264,6 +306,9 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
   <button class="tb" id="tbLeanR" data-act="leanR">PEEK ▶</button>
   <button class="tb" id="tbReload" data-act="reload">RELOAD</button>
   <button class="tb" id="tbNade" data-act="nade">💣</button>
+  <button class="tb" id="tbSmoke" data-act="smoke">💨</button>
+  <button class="tb" id="tbUse" data-act="use">PICK UP</button>
+  <button class="tb" id="tbHeal" data-act="heal">✚</button>
   <button class="tb" id="tbView" data-act="view">VIEW</button>
   <button class="tb" id="tbLeave" data-act="leave">✕</button>
 </div>
@@ -271,7 +316,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 
 <div id="menu" class="screen on">
   <h1>MINI <span>TDM</span></h1>
-  <p class="sub">UP TO 8 PLAYERS (4 vs 4) &nbsp;·&nbsp; BOTS FILL EMPTY SLOTS &nbsp;·&nbsp; FIRST TO 30 KILLS OR 5 MINUTES</p>
+  <p class="sub">UP TO 8 PLAYERS (4 vs 4) &nbsp;·&nbsp; BOTS FILL EMPTY SLOTS &nbsp;·&nbsp; QUICK FIGHT (FIRST TO 30 KILLS) OR CLASSIC (ONE LIFE, KNOCK &amp; REVIVE, MEDKITS · FIRST TO 3 ROUNDS)</p>
   <div class="keys" id="keysHelp"></div>
   <button class="ghost" data-open-controls style="margin:2px 0 0;padding:7px 22px;font-size:13px">⌨ CHANGE CONTROLS</button>
   <div class="sens">Sensitivity <input id="sens" type="range" min="0.3" max="3" step="0.05" value="1"></div>
