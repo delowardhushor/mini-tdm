@@ -859,9 +859,58 @@ function updateLobby(dt) {
 }
 
 /* ================= NETWORK ================= */
+/* Clock + interpolation for remote players on a shaky link (e.g. Bangladesh -> a server in Europe over TCP: one lost packet stalls everything
+   behind it for a few hundred ms, then it all arrives in a burst).
+   - NET.base: server time minus the SMALLEST delay seen in the last NET_WIN seconds (= the max of t_server - t_arrival). Late packets can't drag it back.
+   - NET.delay: how far behind base the remotes are drawn = the 95th percentile of how late snapshots came recently + one tick. Grows quickly
+     after stalls, shrinks slowly once the link is calm again.
+   - rClock: the time the remotes are drawn at. It never jumps: it runs up to 20% faster / slower until it reaches base - delay
+     (it only jumps when the gap is over a second, e.g. the server clock moved on while you sat in the lobby).
+   When the newest snapshot is older than rClock, remotes keep moving on their last velocity for up to EXTRAP_MAX (no freeze), and any jump
+   when real data comes back is spread over ~0.1 s (see updateRemotes). */
+const NET = { base: null, delay: 0.1, jit: 0, rtt: 0, rttOk: false, samples: [], n: 0, lastSnap: 0, stalls: 0, down: 0, up: 0, kbDown: 0, kbUp: 0, statT: nowS(), detail: false };
+const NET_WIN = 8, DELAY_MIN = 0.07, DELAY_MAX = 0.35, EXTRAP_MAX = 0.25;
+try { NET.detail = localStorage.getItem('tdm_netstat') === '1'; } catch (e) {}
+let rClock = null, rWall = 0;
 const serverNow = () => nowS() + clockOff;
-const renderTime = () => serverNow() - 0.1;      // remote players are drawn 100ms in the past
-function net(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+const renderTime = () => rClock == null ? serverNow() - NET.delay : rClock;      // remote players are drawn this far in the past
+function net(obj) { if (ws && ws.readyState === 1) { const s = JSON.stringify(obj); NET.up += s.length; ws.send(s); } }
+function netReset(t) { NET.samples.length = 0; NET.base = null; NET.lastSnap = 0; clockOff = t - nowS(); clockInit = true; rClock = null; }
+function netSnap(t) {
+  const now = nowS(), off = t - now, s = NET.samples;
+  if (NET.lastSnap && now - NET.lastSnap > 0.25) NET.stalls++;
+  NET.lastSnap = now;
+  if (NET.base != null && off > NET.base + 1) s.length = 0;                       // the server clock moved on (a new match after the lobby)
+  s.push({ o: off, a: now });
+  while (s[0].a < now - NET_WIN) s.shift();
+  let base = -Infinity; for (const x of s) if (x.o > base) base = x.o;
+  NET.base = clockOff = base; clockInit = true;
+  if (++NET.n % 6 && s.length > 6) return;                                       // the buffer size is worked out ~5 times a second
+  const late = s.map(x => base - x.o).sort((p, q) => p - q), p95 = late[Math.floor((late.length - 1) * 0.95)];
+  NET.jit = p95;
+  const target = clamp(p95 + 0.045, DELAY_MIN, DELAY_MAX);
+  NET.delay += (target - NET.delay) * (target > NET.delay ? 0.6 : 0.04);
+}
+function stepRenderClock() {
+  const now = nowS(), dt = rWall ? Math.min(now - rWall, 1) : 0; rWall = now;
+  if (NET.base == null) { rClock = null; return; }
+  const target = now + NET.base - NET.delay;
+  if (rClock == null || Math.abs(target - rClock) > 1) { rClock = target; return; }
+  rClock += dt * (1 + clamp((target - rClock) * 2, -0.2, 0.2));
+}
+function onPong(m) {
+  const s = nowS() - m.c; if (!(s >= 0 && s < 5)) return;
+  NET.rtt = NET.rttOk ? NET.rtt + (s - NET.rtt) * 0.3 : s; NET.rttOk = true;
+}
+setInterval(() => { if (ws && ws.readyState === 1) net({ type: 'ping', c: +nowS().toFixed(4) }); }, 2000);
+/* small network readout under the score bar: ping always, F3 for the details */
+setInterval(() => {
+  const now = nowS(), el2 = $('netstat'); if (!el2) return;
+  const sec = Math.max(0.1, now - NET.statT); NET.kbDown = NET.down / 1024 / sec; NET.kbUp = NET.up / 1024 / sec; NET.down = NET.up = 0; NET.statT = now;
+  if (!NET.rttOk) { el2.textContent = ''; return; }
+  const ms = Math.round(NET.rtt * 1000), col = ms < 90 ? '#7bd34a' : ms < 170 ? '#f0b73a' : '#e5483a';
+  el2.innerHTML = `<b style="color:${col}">${ms}</b> ms` + (NET.detail ? ` · jitter ${Math.round(NET.jit * 1000)} · buffer ${Math.round(NET.delay * 1000)} ms · ↓${NET.kbDown.toFixed(1)} ↑${NET.kbUp.toFixed(1)} KB/s · stalls ${NET.stalls}` : '');
+}, 500);
 
 /* random id of this browser tab, kept across reloads (sessionStorage): when the page is reloaded or the connection drops, the server hands you the same seat back (team, kills, deaths) */
 function sessionToken() {
@@ -873,7 +922,7 @@ function connect(name) {
   catch (e) { return fail('Could not open connection'); }
   let opened = false;
   ws.onopen = () => { opened = true; net({ type: 'hello', name, token: sessionToken() }); };       // the server answers with the list of lobbies
-  ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
+  ws.onmessage = ev => { NET.down += ev.data.length || 0; let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
   ws.onclose = () => {
     if (sock !== ws) return;                                                // we closed it ourselves (BACK to the menu)
     if (state === 'connecting') fail(opened ? 'Connection closed' : 'Could not reach server');
@@ -921,7 +970,7 @@ function onMsg(m) {
     case 'welcome':
       myId = m.id; myTeam = P.team = m.team; targetScore = m.target || 30; score[0] = m.sc[0]; score[1] = m.sc[1]; matchLeft = m.tl;
       sleeveMat.color.copy(lin(myTeam === 0 ? 0x1f4fa0 : 0x9a2e22));
-      clockOff = m.t - nowS(); clockInit = true;
+      netReset(m.t);
       setMapId(m.map); lobby.leader = m.leader; lobby.room = m.room; lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; lobby.mode = m.mode || 'quick'; if (m.lo) lobbyLo = m.lo.slice(); if (m.copt) cOpt = m.copt;
       setMode(lobby.mode);
       if (gunLoot()) { resetInv(); loadoutIds = ['fists']; selectWeapon('fists', true); } else setLoadout(m.lo);
@@ -940,6 +989,7 @@ function onMsg(m) {
     case 'roster': onRoster(m.list); break;
     case 'rtc': Voice.signal(m.from, m.data); break;                          // voice-chat set-up message from another player
     case 's': onSnap(m); break;
+    case 'pong': onPong(m); break;
     case 'spawn':
       P.x = m.x; P.y = m.y; P.z = m.z; P.yaw = m.yaw; P.pitch = 0; P.vx = P.vz = P.vy = 0; ep = m.ep; P.hp = 100; P.alive = true; P.prot = m.prot || 0;
       if (P.knocked) setKnocked(false); proneOn = false; healing = reviving = revivedBy = null; specId = -1;
@@ -1016,8 +1066,7 @@ function onRoster(list) {
 }
 function onSnap(m) {
   syncNades(m.g || []);
-  const off = m.t - nowS();
-  if (!clockInit || Math.abs(off - clockOff) > 0.5) { clockOff = off; clockInit = true; } else clockOff += (off - clockOff) * 0.08;
+  netSnap(m.t);
   score[0] = m.sc[0]; score[1] = m.sc[1]; matchLeft = m.tl;
   for (const a of m.e) {
     const id = a[0], i = info.get(id); if (i) { i.kills = a[8]; i.deaths = a[9]; }
@@ -1083,16 +1132,39 @@ function onRoundEnd(m) {
 }
 
 /* ---- remote interpolation ---- */
+const _ex = { x: 0, y: 0, z: 0, h: 1.8, r: 0.4 };
 function updateRemotes(dt) {
+  stepRenderClock();
   const rt = renderTime();
   for (const r of remotes.values()) {
     const buf = r.buf; if (!buf.length) continue;
+    const last = buf[buf.length - 1];
     let a, b, f = 0;
     if (rt <= buf[0].t) a = b = buf[0];
-    else if (rt >= buf[buf.length - 1].t) a = b = buf[buf.length - 1];
+    else if (rt >= last.t) a = b = last;
     else { for (let i = buf.length - 1; i > 0; i--) if (buf[i - 1].t <= rt) { a = buf[i - 1]; b = buf[i]; f = (rt - a.t) / ((b.t - a.t) || 1); break; } }
     if (a.ep !== b.ep) { a = b; f = 0; }                       // respawn: don't slide across the map
-    r.x = a.x + (b.x - a.x) * f; r.y = a.y + (b.y - a.y) * f; r.z = a.z + (b.z - a.z) * f;
+    let tx = a.x + (b.x - a.x) * f, ty = a.y + (b.y - a.y) * f, tz = a.z + (b.z - a.z) * f;
+    if (a === last && rt > last.t && last.alive && buf.length > 1) {          // no newer snapshot yet (the link stalled): keep them moving for a moment instead of freezing
+      const p = buf[buf.length - 2], span = last.t - p.t;
+      if (p.ep === last.ep && p.alive && span > 0.001 && span < 0.3) {
+        let vx = (last.x - p.x) / span, vz = (last.z - p.z) / span; const sp = Math.hypot(vx, vz); if (sp > 9) { vx *= 9 / sp; vz *= 9 / sp; }
+        const k = Math.min(rt - last.t, EXTRAP_MAX);
+        _ex.x = tx + vx * k; _ex.z = tz + vz * k; _ex.y = ty; _ex.h = POSE_H[last.pose | 0]; resolve(_ex); tx = _ex.x; tz = _ex.z;   // not through walls
+      }
+    }
+    /* smooth corrections: a jump in the target (a guess that was off, a burst after a stall) becomes an offset that fades in ~0.1 s, so they glide, not teleport */
+    const cep = (f >= 0.5 ? b : a).ep;
+    if (r.tx === undefined || r.oep !== cep) r.ox = r.oz = 0;
+    else {
+      const sx = tx - r.tx, sz = tz - r.tz, step = Math.hypot(sx, sz), maxStep = 11 * dt + 0.01;
+      if (step > 4) r.ox = r.oz = 0;                           // really far: just put them there
+      else if (step > maxStep) { const k = 1 - maxStep / step; r.ox -= sx * k; r.oz -= sz * k; }
+      const d = Math.exp(-dt / 0.1); r.ox *= d; r.oz *= d;
+      const ol = Math.hypot(r.ox, r.oz); if (ol > 1.5) { r.ox *= 1.5 / ol; r.oz *= 1.5 / ol; }
+    }
+    r.oep = cep; r.tx = tx; r.tz = tz;
+    r.x = tx + r.ox; r.y = ty; r.z = tz + r.oz;
     r.yaw = a.yaw + angDiff(a.yaw, b.yaw) * f; r.lean = (a.lean || 0) + ((b.lean || 0) - (a.lean || 0)) * f; r.pitch = (a.pitch || 0) + ((b.pitch || 0) - (a.pitch || 0)) * f;
     if (r.pvx === undefined || a.ep !== b.ep || Math.hypot(r.x - r.px, r.z - r.pz) > 2) { r.mvx = r.mvz = r.mvy = 0; }                       // first frame / respawn: no velocity
     else if (dt > 0) { const k = Math.min(1, dt * 9); r.mvx += ((r.x - r.px) / dt - r.mvx) * k; r.mvz += ((r.z - r.pz) / dt - r.mvz) * k; r.mvy += ((r.y - r.py) / dt - r.mvy) * k; }
@@ -1702,6 +1774,7 @@ addEventListener('keydown', e => {
   if (e.code === kc.board) { e.preventDefault(); showBoard = true; }
   if (e.repeat) return;
   keys[e.code] = true;
+  if (e.code === 'F3') { e.preventDefault(); NET.detail = !NET.detail; try { localStorage.setItem('tdm_netstat', NET.detail ? '1' : '0'); } catch (er) {} }   // network details on / off
   if (e.code === kc.mute && Voice.on) { Voice.toggleMute(); showMsg(Voice.muted ? 'MIC MUTED' : 'MIC ON', '#fff', 800); }
   if (e.code === kc.prone && state === 'playing' && locked && P.alive && !P.knocked) { proneOn = !proneOn; showMsg(proneOn ? 'PRONE' : 'STANDING', '#fff', 500); }
   if (e.code === kc.reload && state === 'playing' && locked) startReload();
@@ -1906,7 +1979,7 @@ function frame(now) {
 const _lf = new THREE.Vector3(), _lu = new THREE.Vector3();
 P.x = 0; P.z = S.spawnZ; P.alive = false;
 requestAnimationFrame(frame);
-window.__g = { P, camera, S, V, scene, get mapId() { return mapId; }, get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play,
+window.__g = { NET, get rClock() { return rClock; }, P, camera, S, V, scene, get mapId() { return mapId; }, get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play,
   onMsg, loot, inv, get mode() { return mode; }, get zone() { return zone; }, zoneNow, doUse, useHeal, findUse, get useTgt() { return useTgt; }, get healing() { return healing; }, get reviving() { return reviving; }, get revivedBy() { return revivedBy; }, nextSpec, get specId() { return specId; }, FX, net: m => net(m) };
 if (AUTO) { $('name').value = 'Tester'; play(); }
 })();

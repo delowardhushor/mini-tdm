@@ -26,7 +26,11 @@ const COPT = { gl: CLASSIC_GUN_LOOT ? 1 : 0, zn: CLASSIC_ZONE ? 1 : 0 };      //
 const CLASSIC_WIN = 3, ROUND_TIME = 270, ROUND_PAUSE = 7;
 const KNOCK_HP = 100, BLEED_T = 40, REVIVE_T = 6, REVIVE_HP = 30, REVIVE_DIST = 2.4, PICK_DIST = 2.6;
 const ZONE_PH = [[45, 30, 46, 1], [25, 25, 29, 2], [20, 20, 16, 4], [15, 18, 7, 7], [12, 15, 0, 12]];     // [wait s, shrink s, radius after it, damage per second outside]
-const TICK = 1 / 30, REWIND_MAX = 0.4;
+/* lag compensation: a shot is checked against where the shooter saw the others. How far back that may go = the shooter's measured ping + the
+   client's interpolation buffer (up to ~0.35 s on a shaky link) + slack, never more than REWIND_MAX. */
+const TICK = 1 / 30, REWIND_MAX = 0.8, REWIND_SLACK = 0.45;
+const EXTRAP_FROM = 0.045, EXTRAP_TO = 0.25;     // a player whose position updates are late (one missed = gap over one tick + slack): keep them moving on their last velocity for up to ~200 ms (no freeze-then-jump for everybody else)
+const SNAP_BACKLOG = 16384;                      // bytes waiting in a socket: above this the client can't keep up, so skip snapshots (the next one is fresher) instead of queueing seconds of lag
 const rand = (a, b) => a + Math.random() * (b - a);
 const rnd2 = v => Math.round(v * 100) / 100;
 
@@ -448,7 +452,8 @@ function onFire(e, m) {
   let [dx, dy, dz] = m.d; const l = Math.hypot(dx, dy, dz); if (l < 0.5) return; dx /= l; dy /= l; dz /= l;
   const eye = eyeH(e), o = { x: e.x, y: e.y + eye, z: e.z };
   if (e.lean) { const lx = e.x + Math.cos(e.yaw) * e.lean * LEAN_EYE, lz = e.z - Math.sin(e.yaw) * e.lean * LEAN_EYE; if (hasLOS(e.x, o.y, e.z, lx, o.y, lz)) { o.x = lx; o.z = lz; } }   // shots come from the leaned eye
-  const rt = clamp(Number.isFinite(m.rt) ? m.rt : T, T - REWIND_MAX, T);
+  const rwMax = e.ws && e.ws.rtt != null ? Math.min(REWIND_MAX, e.ws.rtt + REWIND_SLACK) : REWIND_MAX;
+  const rt = clamp(Number.isFinite(m.rt) ? m.rt : T, T - rwMax, T);
   const maxT = W.melee ? W.range : 300, pellets = W.melee ? 1 : (W.pellets || 1), wi = WIDX[W.id] | 0, hits = new Map();
   // lag compensation: rewind other entities to where this shooter saw them
   const saved = [];
@@ -830,13 +835,19 @@ function tick(dt) {
   } else {
     endT -= dt; if (endT <= 0) toLobby();
   }
+  if (state === 'playing') for (const e of ents) {               // humans whose updates stalled (bad upload): carry on along their last velocity for a moment
+    if (e.bot || e.away || !e.alive || e.stEp !== e.ep || e.speed < 0.3) continue;
+    const gap = T - e.stT; if (gap <= EXTRAP_FROM || gap > EXTRAP_TO) continue;
+    const k = dt * Math.min(1, 9 / e.speed);                    // never faster than a sprint
+    e.x = clamp(e.x + e.vx * k, -S.HALF + 0.4, S.HALF - 0.4); e.z = clamp(e.z + e.vz * k, -S.HALF + 0.4, S.HALF - 0.4); resolve(e);
+  }
   for (const e of ents) { const lo = e.lean * LEAN_HIT; e.hist.push({ t: T, x: e.x + Math.cos(e.yaw) * lo, y: e.y, z: e.z - Math.sin(e.yaw) * lo }); if (e.hist.length > 40) e.hist.shift(); }
   const live = ents.filter(e => !e.away);                      // players sitting in the lobby are not part of the world
-  const snap = JSON.stringify({ type: 's', t: rnd2(T), tl: Math.max(0, rnd2(matchLeft)), sc: score, e: live.map(e =>
+  const snap = JSON.stringify({ type: 's', t: Math.round(T * 1000) / 1000, tl: Math.max(0, rnd2(matchLeft)), sc: score, e: live.map(e =>
     [e.id, rnd2(e.x), rnd2(e.y), rnd2(e.z), rnd2(e.yaw), Math.round(e.knocked ? e.khp : e.hp), e.alive ? 1 : 0, e.prone ? 2 : e.crouch ? 1 : 0, e.kills, e.deaths, rnd2(e.speed), e.ep, rnd2(e.lean), rnd2(e.pitch), WIDX[e.weapon] | 0, T < e.protT ? 1 : 0,
       (e.knocked ? 1 : 0) | (e.reviver ? 2 : 0) | (e.heal ? 4 : 0) | (e.revive ? 8 : 0)]),          // flags: 1 knocked, 2 being revived, 4 healing, 8 reviving someone
     g: grenades.map(g => [g.id, rnd2(g.x), rnd2(g.y), rnd2(g.z), g.kind === 'smoke' ? 1 : 0]) });
-  for (const e of live) if (e.ws && e.ws.readyState === 1) e.ws.send(snap);
+  for (const e of live) if (e.ws && e.ws.readyState === 1 && e.ws.bufferedAmount < SNAP_BACKLOG) e.ws.send(snap);
 }
 let lastT = Date.now();
 setInterval(() => { const n = Date.now(); const dt = Math.min((n - lastT) / 1000, 0.1); lastT = n; for (const room of rooms.values()) inRoom(room, () => tick(dt)); }, TICK * 1000);
@@ -850,13 +861,15 @@ setInterval(() => {                                            // forget seats n
 setInterval(broadcastRooms, 3000);                             // keeps the 'time left' of running matches fresh on the room list
 
 /* ================= CONNECTIONS ================= */
-// heartbeat: drop half-open connections (phone locked, Wi-Fi dropped) so ghost players don't hold slots or the leader role
+// heartbeat: drop half-open connections (phone locked, Wi-Fi dropped) so ghost players don't hold slots or the leader role.
+// The pings carry the send time, so every pong also measures the round trip (ws.rtt, seconds): it limits how far back lag compensation may rewind.
 setInterval(() => {
+  const now = Date.now();
   for (const ws of wss.clients) {
-    if (ws.isAlive === false) { ws.terminate(); continue; }
-    ws.isAlive = false; try { ws.ping(); } catch (e) {}
+    if (now - ws.lastPong > 25000) { ws.terminate(); continue; }
+    try { ws.ping(String(now)); } catch (e) {}
   }
-}, 10000);
+}, 2000);
 
 /* join `conn` to `room` (call inside inRoom). Returns false when the room is full.
    `rec` = the seat this browser held before a reload / dropped connection: it gets the same team, kills and deaths back. */
@@ -906,10 +919,15 @@ function removeMember(conn, keepSeat) {
 
 wss.on('connection', ws => {
   const conn = { ws, name: null, room: null, me: null }; ws.conn = conn;
-  ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; });
+  ws.lastPong = Date.now(); ws.rtt = null;
+  ws.on('pong', data => {
+    const now = Date.now(), sent = +String(data); ws.lastPong = now;
+    if (Number.isFinite(sent) && sent > 0 && now >= sent) { const s = Math.min((now - sent) / 1000, 2); ws.rtt = ws.rtt == null ? s : ws.rtt + (s - ws.rtt) * 0.3; }
+  });
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch (e) { return; }
     if (!m || typeof m.type !== 'string') return;
+    if (m.type === 'ping') { if (Number.isFinite(m.c) && ws.readyState === 1) ws.send(JSON.stringify({ type: 'pong', c: m.c })); return; }      // the client measures its ping (shown in the HUD)
     if (m.type === 'hello') {                                 // name entered: show the room list
       if (conn.name) return;
       conn.name = String(m.name || 'Player').replace(/[^\w \-.]/g, '').trim().slice(0, 14) || 'Player';
@@ -961,6 +979,7 @@ function roomMsg(conn, m) {
     me.yaw = m.yaw; me.pitch = clamp(m.pitch, -1.5, 1.5); me.vx = m.vx; me.vz = m.vz; me.speed = Math.hypot(m.vx, m.vz);
     const pose = me.knocked ? 2 : m.c === 2 ? 2 : m.c ? 1 : 0; me.crouch = pose > 0; me.prone = pose === 2; me.h = POSE_H[pose];       // c: 0 standing, 1 crouching, 2 prone (knocked = always on the ground)
     me.lean = Number.isFinite(m.l) && !me.knocked ? clamp(m.l, -1, 1) : 0;
+    me.stT = T; me.stEp = me.ep;                              // when the last position update came (stalls get extrapolated in tick)
   } else if (m.type === 'fire') { if (!me.away) onFire(me, m); }
   else if (m.type === 'set_mode') {                         // leader picks Quick Fight (TDM) or Classic
     if (state !== 'lobby' || leader() !== me) return;
