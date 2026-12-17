@@ -526,6 +526,63 @@ const NADE_SPEED = 23, NADE_TOTAL = 5;   // 18 -> 23 m/s: ~1.5x the old throw di
 const WIDX = {}; WEAPONS.forEach((w, i) => { WIDX[w.id] = i; });
 
 const mapDef = id => ({ info: MAP_INFO[id], height: MAPS[id] && MAPS[id].height });
+
+/* ================= BINARY MESSAGES (the two hot paths, 30 a second each way) ================= */
+/* JSON for these cost ~600 bytes a snapshot; binary ~210. All little-endian. Everything else stays JSON.
+   Snapshot (server -> client), kind 1:
+     head 13 B: u8 kind, u32 t (ms), u16 time left (x10), u16 score blue, u16 score red, u8 entities, u8 grenades
+     entity 24 B: u32 id, i16 x, i16 y, i16 z (cm), u16 yaw (0..2pi), i8 pitch, i8 lean (x100), u8 speed (x10), u8 hp,
+                  u8 bits (1 alive, 2-4 pose<<1, 8 spawn protection, 16.. flags<<4), u8 weapon, u16 ep, u16 kills, u16 deaths
+     grenade 11 B: u32 id, i16 x, i16 y, i16 z (cm), u8 smoke
+   unpackSnap returns the same shape the JSON snapshot had: { type: 's', t, tl, sc, e: [[id, x, y, z, yaw, hp, alive, pose, kills, deaths,
+   speed, ep, lean, pitch, weapon, prot, flags]], g: [[id, x, y, z, smoke]] }, so the code that reads it doesn't care which one came.
+   Position (client -> server), kind 2, 27 B: u8 kind, u16 ep, f32 x, f32 y, f32 z, f32 yaw, i16 pitch (x10000), i16 vx, i16 vz (x100), u8 pose, i8 lean (x100) */
+const SNAP_HEAD = 13, SNAP_ENT = 24, SNAP_NADE = 11, ST_LEN = 27, PITCH_K = 127 / 1.5;
+const i16 = v => clamp(Math.round(v), -32768, 32767), u16 = v => clamp(Math.round(v), 0, 65535), u8 = v => clamp(Math.round(v), 0, 255), i8 = v => clamp(Math.round(v), -128, 127);
+function packSnap(t, tl, sc, ents, nades) {
+  const ne = Math.min(ents.length, 255), ng = Math.min(nades.length, 255), buf = new ArrayBuffer(SNAP_HEAD + ne * SNAP_ENT + ng * SNAP_NADE), d = new DataView(buf);
+  d.setUint8(0, 1); d.setUint32(1, Math.max(0, Math.round(t * 1000)) >>> 0, true); d.setUint16(5, u16(tl * 10), true); d.setUint16(7, u16(sc[0]), true); d.setUint16(9, u16(sc[1]), true);
+  d.setUint8(11, ne); d.setUint8(12, ng);
+  let o = SNAP_HEAD;
+  for (let i = 0; i < ne; i++, o += SNAP_ENT) {
+    const a = ents[i];
+    d.setUint32(o, a[0] >>> 0, true); d.setInt16(o + 4, i16(a[1] * 100), true); d.setInt16(o + 6, i16(a[2] * 100), true); d.setInt16(o + 8, i16(a[3] * 100), true);
+    d.setUint16(o + 10, Math.round(((a[4] % TAU) + TAU) % TAU / TAU * 65536) & 0xffff, true);
+    d.setInt8(o + 12, i8(a[13] * PITCH_K)); d.setInt8(o + 13, i8(a[12] * 100)); d.setUint8(o + 14, u8(a[10] * 10)); d.setUint8(o + 15, u8(a[5]));
+    d.setUint8(o + 16, (a[6] ? 1 : 0) | (a[7] & 3) << 1 | (a[15] ? 8 : 0) | (a[16] & 15) << 4); d.setUint8(o + 17, u8(a[14]));
+    d.setUint16(o + 18, a[11] & 0xffff, true); d.setUint16(o + 20, u16(a[8]), true); d.setUint16(o + 22, u16(a[9]), true);
+  }
+  for (let i = 0; i < ng; i++, o += SNAP_NADE) {
+    const g = nades[i];
+    d.setUint32(o, g[0] >>> 0, true); d.setInt16(o + 4, i16(g[1] * 100), true); d.setInt16(o + 6, i16(g[2] * 100), true); d.setInt16(o + 8, i16(g[3] * 100), true); d.setUint8(o + 10, g[4] ? 1 : 0);
+  }
+  return new Uint8Array(buf);
+}
+function unpackSnap(d) {
+  if (d.byteLength < SNAP_HEAD || d.getUint8(0) !== 1) return null;
+  const ne = d.getUint8(11), ng = d.getUint8(12); if (d.byteLength < SNAP_HEAD + ne * SNAP_ENT + ng * SNAP_NADE) return null;
+  const m = { type: 's', t: d.getUint32(1, true) / 1000, tl: d.getUint16(5, true) / 10, sc: [d.getUint16(7, true), d.getUint16(9, true)], e: [], g: [] };
+  let o = SNAP_HEAD;
+  for (let i = 0; i < ne; i++, o += SNAP_ENT) {
+    const yaw = d.getUint16(o + 10, true) / 65536 * TAU, b = d.getUint8(o + 16);
+    m.e.push([d.getUint32(o, true), d.getInt16(o + 4, true) / 100, d.getInt16(o + 6, true) / 100, d.getInt16(o + 8, true) / 100, yaw > Math.PI ? yaw - TAU : yaw,
+      d.getUint8(o + 15), b & 1, (b >> 1) & 3, d.getUint16(o + 20, true), d.getUint16(o + 22, true), d.getUint8(o + 14) / 10, d.getUint16(o + 18, true),
+      d.getInt8(o + 13) / 100, d.getInt8(o + 12) / PITCH_K, d.getUint8(o + 17), (b >> 3) & 1, b >> 4]);
+  }
+  for (let i = 0; i < ng; i++, o += SNAP_NADE) m.g.push([d.getUint32(o, true), d.getInt16(o + 4, true) / 100, d.getInt16(o + 6, true) / 100, d.getInt16(o + 8, true) / 100, d.getUint8(o + 10)]);
+  return m;
+}
+function packSt(s) {
+  const buf = new ArrayBuffer(ST_LEN), d = new DataView(buf);
+  d.setUint8(0, 2); d.setUint16(1, s.ep & 0xffff, true); d.setFloat32(3, s.x, true); d.setFloat32(7, s.y, true); d.setFloat32(11, s.z, true); d.setFloat32(15, s.yaw, true);
+  d.setInt16(19, i16(s.pitch * 10000), true); d.setInt16(21, i16(s.vx * 100), true); d.setInt16(23, i16(s.vz * 100), true); d.setUint8(25, u8(s.c)); d.setInt8(26, i8(s.l * 100));
+  return buf;
+}
+function unpackSt(d) {
+  if (d.byteLength < ST_LEN || d.getUint8(0) !== 2) return null;
+  return { type: 'st', ep: d.getUint16(1, true), x: d.getFloat32(3, true), y: d.getFloat32(7, true), z: d.getFloat32(11, true), yaw: d.getFloat32(15, true),
+    pitch: d.getInt16(19, true) / 10000, vx: d.getInt16(21, true) / 100, vz: d.getInt16(23, true) / 100, c: d.getUint8(25), l: d.getInt8(26) / 100 };
+}
 return { get HALF() { return HALF; }, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
-  AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks };
+  packSnap, unpackSnap, packSt, unpackSt, AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks };
 });

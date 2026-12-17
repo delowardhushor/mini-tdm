@@ -868,18 +868,20 @@ function updateLobby(dt) {
      (it only jumps when the gap is over a second, e.g. the server clock moved on while you sat in the lobby).
    When the newest snapshot is older than rClock, remotes keep moving on their last velocity for up to EXTRAP_MAX (no freeze), and any jump
    when real data comes back is spread over ~0.1 s (see updateRemotes). */
-const NET = { base: null, delay: 0.1, jit: 0, rtt: 0, rttOk: false, samples: [], n: 0, lastSnap: 0, stalls: 0, down: 0, up: 0, kbDown: 0, kbUp: 0, statT: nowS(), detail: false };
+const NET = { bin: false, gap: 1 / 30, lastT: 0, base: null, delay: 0.1, jit: 0, rtt: 0, rttOk: false, samples: [], n: 0, lastSnap: 0, stalls: 0, down: 0, up: 0, kbDown: 0, kbUp: 0, statT: nowS(), detail: false };
 const NET_WIN = 8, DELAY_MIN = 0.07, DELAY_MAX = 0.35, EXTRAP_MAX = 0.25;
 try { NET.detail = localStorage.getItem('tdm_netstat') === '1'; } catch (e) {}
 let rClock = null, rWall = 0;
 const serverNow = () => nowS() + clockOff;
 const renderTime = () => rClock == null ? serverNow() - NET.delay : rClock;      // remote players are drawn this far in the past
 function net(obj) { if (ws && ws.readyState === 1) { const s = JSON.stringify(obj); NET.up += s.length; ws.send(s); } }
-function netReset(t) { NET.samples.length = 0; NET.base = null; NET.lastSnap = 0; clockOff = t - nowS(); clockInit = true; rClock = null; }
+function netReset(t) { NET.lastT = 0; NET.samples.length = 0; NET.base = null; NET.lastSnap = 0; clockOff = t - nowS(); clockInit = true; rClock = null; }
 function netSnap(t) {
   const now = nowS(), off = t - now, s = NET.samples;
   if (NET.lastSnap && now - NET.lastSnap > 0.25) NET.stalls++;
   NET.lastSnap = now;
+  if (NET.lastT && t > NET.lastT && t - NET.lastT < 0.5) NET.gap += (t - NET.lastT - NET.gap) * 0.1;      // server time between snapshots (1/30 s, 1/15 s when the server slows down for us)
+  NET.lastT = t;
   if (NET.base != null && off > NET.base + 1) s.length = 0;                       // the server clock moved on (a new match after the lobby)
   s.push({ o: off, a: now });
   while (s[0].a < now - NET_WIN) s.shift();
@@ -888,7 +890,7 @@ function netSnap(t) {
   if (++NET.n % 6 && s.length > 6) return;                                       // the buffer size is worked out ~5 times a second
   const late = s.map(x => base - x.o).sort((p, q) => p - q), p95 = late[Math.floor((late.length - 1) * 0.95)];
   NET.jit = p95;
-  const target = clamp(p95 + 0.045, DELAY_MIN, DELAY_MAX);
+  const target = clamp(p95 + Math.max(0.045, NET.gap * 1.35), DELAY_MIN, DELAY_MAX);
   NET.delay += (target - NET.delay) * (target > NET.delay ? 0.6 : 0.04);
 }
 function stepRenderClock() {
@@ -918,11 +920,19 @@ function sessionToken() {
 }
 function connect(name) {
   setState('connecting'); setStatus('Connecting…');
+  NET.bin = false;                                                        // position updates go as JSON until this server sends its first binary snapshot
   let sock; try { sock = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host); }
   catch (e) { return fail('Could not open connection'); }
   let opened = false;
   ws.onopen = () => { opened = true; net({ type: 'hello', name, token: sessionToken() }); };       // the server answers with the list of lobbies
-  ws.onmessage = ev => { NET.down += ev.data.length || 0; let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
+  ws.binaryType = 'arraybuffer';
+  ws.onmessage = ev => {
+    if (typeof ev.data !== 'string') {                                    // binary = a snapshot (see packSnap in shared.js); it also tells us this server reads binary position updates
+      NET.down += ev.data.byteLength; NET.bin = true;
+      const m = S.unpackSnap(new DataView(ev.data)); if (m) onMsg(m); return;
+    }
+    NET.down += ev.data.length; let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m);
+  };
   ws.onclose = () => {
     if (sock !== ws) return;                                                // we closed it ourselves (BACK to the menu)
     if (state === 'connecting') fail(opened ? 'Connection closed' : 'Could not reach server');
@@ -1928,7 +1938,9 @@ const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, le
 /* ================= MAIN LOOP ================= */
 setInterval(() => {
   if (!P.alive || (state !== 'playing' && state !== 'ended')) return;
-  net({ type: 'st', x: +P.x.toFixed(3), y: +P.y.toFixed(3), z: +P.z.toFixed(3), yaw: +P.yaw.toFixed(4), pitch: +P.pitch.toFixed(4), vx: +P.vx.toFixed(2), vz: +P.vz.toFixed(2), c: P.prone ? 2 : P.crouch ? 1 : 0, l: +P.lean.toFixed(2), ep });
+  const st = { type: 'st', x: P.x, y: P.y, z: P.z, yaw: P.yaw, pitch: P.pitch, vx: P.vx, vz: P.vz, c: P.prone ? 2 : P.crouch ? 1 : 0, l: P.lean, ep };
+  if (NET.bin && ws && ws.readyState === 1) { const b = S.packSt(st); NET.up += b.byteLength; ws.send(b); }   // 27 bytes instead of ~150
+  else net({ type: 'st', x: +P.x.toFixed(3), y: +P.y.toFixed(3), z: +P.z.toFixed(3), yaw: +P.yaw.toFixed(4), pitch: +P.pitch.toFixed(4), vx: +P.vx.toFixed(2), vz: +P.vz.toFixed(2), c: st.c, l: +P.lean.toFixed(2), ep });
 }, 33);
 
 let last = performance.now();

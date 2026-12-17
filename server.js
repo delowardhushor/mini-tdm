@@ -31,6 +31,7 @@ const ZONE_PH = [[45, 30, 46, 1], [25, 25, 29, 2], [20, 20, 16, 4], [15, 18, 7, 
 const TICK = 1 / 30, REWIND_MAX = 0.8, REWIND_SLACK = 0.45;
 const EXTRAP_FROM = 0.045, EXTRAP_TO = 0.25;     // a player whose position updates are late (one missed = gap over one tick + slack): keep them moving on their last velocity for up to ~200 ms (no freeze-then-jump for everybody else)
 const SNAP_BACKLOG = 16384;                      // bytes waiting in a socket: above this the client can't keep up, so skip snapshots (the next one is fresher) instead of queueing seconds of lag
+const SNAP_SLOW = 2048;                          // above this the client gets snapshots at half rate for 5 s
 const rand = (a, b) => a + Math.random() * (b - a);
 const rnd2 = v => Math.round(v * 100) / 100;
 
@@ -843,14 +844,21 @@ function tick(dt) {
   }
   for (const e of ents) { const lo = e.lean * LEAN_HIT; e.hist.push({ t: T, x: e.x + Math.cos(e.yaw) * lo, y: e.y, z: e.z - Math.sin(e.yaw) * lo }); if (e.hist.length > 40) e.hist.shift(); }
   const live = ents.filter(e => !e.away);                      // players sitting in the lobby are not part of the world
-  const snap = JSON.stringify({ type: 's', t: Math.round(T * 1000) / 1000, tl: Math.max(0, rnd2(matchLeft)), sc: score, e: live.map(e =>
-    [e.id, rnd2(e.x), rnd2(e.y), rnd2(e.z), rnd2(e.yaw), Math.round(e.knocked ? e.khp : e.hp), e.alive ? 1 : 0, e.prone ? 2 : e.crouch ? 1 : 0, e.kills, e.deaths, rnd2(e.speed), e.ep, rnd2(e.lean), rnd2(e.pitch), WIDX[e.weapon] | 0, T < e.protT ? 1 : 0,
+  const snap = S.packSnap(T, Math.max(0, matchLeft), score, live.map(e =>                                 // binary, ~24 bytes a player (see shared.js)
+    [e.id, e.x, e.y, e.z, e.yaw, e.knocked ? e.khp : e.hp, e.alive ? 1 : 0, e.prone ? 2 : e.crouch ? 1 : 0, e.kills, e.deaths, e.speed, e.ep, e.lean, e.pitch, WIDX[e.weapon] | 0, T < e.protT ? 1 : 0,
       (e.knocked ? 1 : 0) | (e.reviver ? 2 : 0) | (e.heal ? 4 : 0) | (e.revive ? 8 : 0)]),          // flags: 1 knocked, 2 being revived, 4 healing, 8 reviving someone
-    g: grenades.map(g => [g.id, rnd2(g.x), rnd2(g.y), rnd2(g.z), g.kind === 'smoke' ? 1 : 0]) });
-  for (const e of live) if (e.ws && e.ws.readyState === 1 && e.ws.bufferedAmount < SNAP_BACKLOG) e.ws.send(snap);
+    grenades.map(g => [g.id, g.x, g.y, g.z, g.kind === 'smoke' ? 1 : 0]));
+  const now = Date.now();
+  for (const e of live) {
+    const w = e.ws; if (!w || w.readyState !== 1) continue;
+    const q = w.bufferedAmount; if (q >= SNAP_BACKLOG) continue;
+    if (q > SNAP_SLOW) w.slowUntil = now + 5000;                // falling behind: half rate (15 a second) for a while
+    if (w.slowUntil > now && tickNo % 2) continue;
+    w.send(snap);
+  }
 }
-let lastT = Date.now();
-setInterval(() => { const n = Date.now(); const dt = Math.min((n - lastT) / 1000, 0.1); lastT = n; for (const room of rooms.values()) inRoom(room, () => tick(dt)); }, TICK * 1000);
+let lastT = Date.now(), tickNo = 0;
+setInterval(() => { const n = Date.now(); const dt = Math.min((n - lastT) / 1000, 0.1); lastT = n; tickNo++; for (const room of rooms.values()) inRoom(room, () => tick(dt)); }, TICK * 1000);
 setInterval(() => {                                            // forget seats nobody came back for; close rooms that stayed empty
   const now = Date.now();
   for (const room of [...rooms.values()]) {
@@ -924,7 +932,12 @@ wss.on('connection', ws => {
     const now = Date.now(), sent = +String(data); ws.lastPong = now;
     if (Number.isFinite(sent) && sent > 0 && now >= sent) { const s = Math.min((now - sent) / 1000, 2); ws.rtt = ws.rtt == null ? s : ws.rtt + (s - ws.rtt) * 0.3; }
   });
-  ws.on('message', raw => {
+  ws.on('message', (raw, isBinary) => {
+    if (isBinary) {                                           // the only binary message: your position, 30 a second (see packSt in shared.js)
+      if (!conn.room || !conn.me) return;
+      const m = S.unpackSt(new DataView(raw.buffer, raw.byteOffset, raw.byteLength)); if (m) inRoom(conn.room, () => roomMsg(conn, m));
+      return;
+    }
     let m; try { m = JSON.parse(raw); } catch (e) { return; }
     if (!m || typeof m.type !== 'string') return;
     if (m.type === 'ping') { if (Number.isFinite(m.c) && ws.readyState === 1) ws.send(JSON.stringify({ type: 'pong', c: m.c })); return; }      // the client measures its ping (shown in the HUD)
@@ -973,7 +986,7 @@ function roomMsg(conn, m) {
     return;
   }
   if (m.type === 'st') {
-    if (me.away || !me.alive || m.ep !== me.ep) return;
+    if (me.away || !me.alive || (m.ep & 0xffff) !== (me.ep & 0xffff)) return;      // binary updates carry ep in 16 bits
     const n = [m.x, m.y, m.z, m.yaw, m.pitch, m.vx, m.vz]; if (!n.every(Number.isFinite)) return;
     me.x = clamp(m.x, -S.HALF + 0.4, S.HALF - 0.4); me.z = clamp(m.z, -S.HALF + 0.4, S.HALF - 0.4); me.y = clamp(m.y, 0, 30);
     me.yaw = m.yaw; me.pitch = clamp(m.pitch, -1.5, 1.5); me.vx = m.vx; me.vz = m.vz; me.speed = Math.hypot(m.vx, m.vz);
