@@ -6,7 +6,7 @@ const DEFS = [                                    // [action, name, default key 
   ['fwd', 'Move forward', 'KeyW'], ['back', 'Move back', 'KeyS'], ['left', 'Move left', 'KeyA'], ['right', 'Move right', 'KeyD'],
   ['sprint', 'Sprint', 'ShiftLeft'], ['jump', 'Jump / stand up', 'Space'], ['crouch', 'Crouch', 'KeyC'], ['prone', 'Prone (lie down)', 'KeyZ'],
   ['leanL', 'Lean (peek) left', 'KeyQ'], ['leanR', 'Lean (peek) right', 'KeyE'], ['reload', 'Reload', 'KeyR'],
-  ['nade', 'Grenade (hold = cook)', 'KeyG'], ['smoke', 'Smoke grenade (hold)', 'KeyT'], ['view', 'Third-person view', 'KeyV'], ['board', 'Scoreboard (hold)', 'Tab'], ['mute', 'Mute / unmute mic', 'KeyM'],
+  ['nade', 'Grenade (hold = cook)', 'KeyG'], ['smoke', 'Smoke grenade (hold)', 'KeyT'], ['molo', 'Molotov (hold)', 'KeyB'], ['ping', 'Ping: mark a spot / enemy for your team', 'KeyX'], ['view', 'Third-person view', 'KeyV'], ['board', 'Scoreboard (hold)', 'Tab'], ['mute', 'Mute / unmute mic', 'KeyM'],
   ['use', 'Classic: pick up / revive (hold)', 'KeyF'], ['heal', 'Classic: use medkit', 'KeyH'],
 ];
 const DEFAULT = {}; for (const [a, , c] of DEFS) DEFAULT[a] = c;
@@ -47,7 +47,7 @@ let waiting = null;                               // action whose key we are wai
 function render() {
   const box = $('ctlList'); if (!box) return;
   box.innerHTML = DEFS.map(([a, name]) => `<div class="crow"><span>${name}</span><button class="ckey${waiting === a ? ' wait' : ''}" data-a="${a}">${waiting === a ? 'PRESS A KEY…' : label(map[a])}</button></div>`).join('') +
-    '<div class="cfix">Fixed: LEFT CLICK fire · RIGHT CLICK aim · 1–7 / WHEEL pick weapon · CTRL also crouches · ESC pause</div>';
+    '<div class="cfix">Fixed: LEFT CLICK fire · RIGHT CLICK aim · MIDDLE CLICK ping · 1–7 / WHEEL pick weapon · CTRL also crouches · ESC pause</div>';
 }
 function close() { waiting = null; Binds.capturing = false; $('controls').classList.remove('on'); }
 function open() { waiting = null; Binds.capturing = false; render(); $('controls').classList.add('on'); }

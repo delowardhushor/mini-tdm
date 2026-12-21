@@ -519,6 +519,7 @@ function grenadeStep(g, dt) {
         if (g.x > b.minX - GR && g.x < b.maxX + GR && g.z > b.minZ - GR && g.z < b.maxZ + GR && g.y > b.minY - GR && g.y < b.top + GR) { g[k] = old; hit = true; break; }
       }
       if (!hit) continue;
+      if (ax === 1 && g.vy < 0) g.land = true;                 // came down on something (the ground, a roof, a crate): a molotov bursts here
       g[vk] = -g[vk] * (ground ? 0.38 : 0.45);
       if (ground && Math.abs(g.vy) < 1.3) g.vy = 0;
       if (ax === 1) { g.vx *= 0.72; g.vz *= 0.72; } else { const o = ax === 0 ? 'vz' : 'vx'; g[o] *= 0.85; }
@@ -543,9 +544,11 @@ const WEAPONS = [
 ];
 /* Classic mode loot. AMMO: one kind per gun (n = how many rounds one box on the ground holds). ITEMS: max = how many you can carry, t = seconds it takes to use. */
 const AMMO = { a556: { name: '5.56 AMMO', n: 30, col: 0x4b7a3a }, a762: { name: '7.62 AMMO', n: 30, col: 0x9a6a2a }, a9: { name: '9MM AMMO', n: 40, col: 0x2f5f9a }, a12: { name: '12 GAUGE SHELLS', n: 10, col: 0xa8352c }, a300: { name: '.300 MAGNUM', n: 10, col: 0x6a3f8a } };
-const ITEMS = { med: { name: 'MEDKIT', max: 4, t: 6 }, band: { name: 'BANDAGE', max: 10, t: 3.5 }, nade: { name: 'FRAG GRENADE', max: 4 }, smoke: { name: 'SMOKE GRENADE', max: 3 }, vest: { name: 'VEST' }, helm: { name: 'HELMET' } };
+const ITEMS = { med: { name: 'MEDKIT', max: 4, t: 6 }, band: { name: 'BANDAGE', max: 10, t: 3.5 }, nade: { name: 'FRAG GRENADE', max: 4 }, smoke: { name: 'SMOKE GRENADE', max: 3 }, molo: { name: 'MOLOTOV', max: 2 }, vest: { name: 'VEST' }, helm: { name: 'HELMET' } };
 /* smoke grenade: pops SMOKE_FUSE s after the throw, the cloud grows for SMOKE_GROW s, lasts SMOKE_TIME s and thins out over the last SMOKE_FADE s */
 const SMOKE_R = 5.4, SMOKE_TIME = 28, SMOKE_FUSE = 1.8, SMOKE_GROW = 2.5, SMOKE_FADE = 4;
+/* molotov: bursts where it lands (or MOLO_FUSE s after the throw, whichever comes first); the fire burns MOLO_TIME s on a disc of radius MOLO_R and shrinks over the last MOLO_FADE s */
+const MOLO_R = 3.3, MOLO_TIME = 9, MOLO_FUSE = 4, MOLO_FADE = 1.8;
 function smokeRadius(s, now) { const a = now - s.t0, left = s.end - now; if (a < 0 || left <= 0) return 0; return SMOKE_R * Math.min(1, a / SMOKE_GROW) * Math.min(1, left / SMOKE_FADE); }
 /* true when the line a->b passes through a smoke cloud (the cloud is treated as a squashed ball, wider than it is tall) */
 function smokeBlocks(list, now, ax, ay, az, bx, by, bz) {
@@ -572,9 +575,9 @@ const mapDef = id => ({ info: MAP_INFO[id], height: MAPS[id] && MAPS[id].height 
      head 13 B: u8 kind, u32 t (ms), u16 time left (x10), u16 score blue, u16 score red, u8 entities, u8 grenades
      entity 24 B: u32 id, i16 x, i16 y, i16 z (cm), u16 yaw (0..2pi), i8 pitch, i8 lean (x100), u8 speed (x10), u8 hp,
                   u8 bits (1 alive, 2-4 pose<<1, 8 spawn protection, 16.. flags<<4), u8 weapon, u16 ep, u16 kills, u16 deaths
-     grenade 11 B: u32 id, i16 x, i16 y, i16 z (cm), u8 smoke
+     grenade 11 B: u32 id, i16 x, i16 y, i16 z (cm), u8 kind (0 frag, 1 smoke, 2 molotov)
    unpackSnap returns the same shape the JSON snapshot had: { type: 's', t, tl, sc, e: [[id, x, y, z, yaw, hp, alive, pose, kills, deaths,
-   speed, ep, lean, pitch, weapon, prot, flags]], g: [[id, x, y, z, smoke]] }, so the code that reads it doesn't care which one came.
+   speed, ep, lean, pitch, weapon, prot, flags]], g: [[id, x, y, z, kind]] }, so the code that reads it doesn't care which one came.
    Position (client -> server), kind 2, 27 B: u8 kind, u16 ep, f32 x, f32 y, f32 z, f32 yaw, i16 pitch (x10000), i16 vx, i16 vz (x100), u8 pose, i8 lean (x100) */
 const SNAP_HEAD = 13, SNAP_ENT = 24, SNAP_NADE = 11, ST_LEN = 27, PITCH_K = 127 / 1.5;
 const i16 = v => clamp(Math.round(v), -32768, 32767), u16 = v => clamp(Math.round(v), 0, 65535), u8 = v => clamp(Math.round(v), 0, 255), i8 = v => clamp(Math.round(v), -128, 127);
@@ -593,7 +596,7 @@ function packSnap(t, tl, sc, ents, nades) {
   }
   for (let i = 0; i < ng; i++, o += SNAP_NADE) {
     const g = nades[i];
-    d.setUint32(o, g[0] >>> 0, true); d.setInt16(o + 4, i16(g[1] * 100), true); d.setInt16(o + 6, i16(g[2] * 100), true); d.setInt16(o + 8, i16(g[3] * 100), true); d.setUint8(o + 10, g[4] ? 1 : 0);
+    d.setUint32(o, g[0] >>> 0, true); d.setInt16(o + 4, i16(g[1] * 100), true); d.setInt16(o + 6, i16(g[2] * 100), true); d.setInt16(o + 8, i16(g[3] * 100), true); d.setUint8(o + 10, g[4] & 3);
   }
   return new Uint8Array(buf);
 }
@@ -623,5 +626,5 @@ function unpackSt(d) {
     pitch: d.getInt16(19, true) / 10000, vx: d.getInt16(21, true) / 100, vz: d.getInt16(23, true) / 100, c: d.getUint8(25), l: d.getInt8(26) / 100 };
 }
 return { get HALF() { return HALF; }, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
-  packSnap, unpackSnap, packSt, unpackSt, AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks };
+  packSnap, unpackSnap, packSt, unpackSt, AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks, MOLO_R, MOLO_TIME, MOLO_FUSE, MOLO_FADE };
 });

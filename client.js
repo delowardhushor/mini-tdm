@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const S = Shared;
-const { boxes, resolve, groundAt, worldShot, hasLOS, clamp, angDiff, TAU, LEAN_EYE, LEAN_BODY, LEAN_TILT, POSE_H, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL, AMMO, ITEMS, itemName, SMOKE_FUSE } = S;
+const { boxes, resolve, groundAt, worldShot, hasLOS, clamp, angDiff, TAU, LEAN_EYE, LEAN_BODY, LEAN_TILT, POSE_H, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL, AMMO, ITEMS, itemName, SMOKE_FUSE, MOLO_FUSE } = S;
 const WB = {}; for (const w of WEAPONS) WB[w.id] = w;
 const AUTO = /[?&]auto/.test(location.search);
 const $ = id => document.getElementById(id);
@@ -129,12 +129,13 @@ let mmImg = null;
 setMapId('depot'); useWorld('depot');
 
 /* ================= AUDIO ================= */
-let AC = null, noiseBuf = null, sfxBuf = null, SFX = null;      // sfxBuf = every recorded sound in one buffer, SFX = where each piece is (see tools/build-sfx.mjs)
+let AC = null, noiseBuf = null, sfxBuf = null, SFX = null, pingBuf = null;      // sfxBuf = every recorded sound in one buffer, SFX = where each piece is (see tools/build-sfx.mjs)
 function initAudio() {
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
   try {
     AC = new (window.AudioContext || window.webkitAudioContext)(); Aud.init(AC); applyAudioPrefs();
     Aud.setOcclusion(w => !hasLOS(camera.position.x, camera.position.y, camera.position.z, w.x, w.y, w.z));   // a wall between you and a sound muffles it
+    fetch('vendor/sound/ping.mp3').then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => AC.decodeAudioData(b, res, rej))).then(b => { pingBuf = b; }).catch(() => {});   // the voice line for a ping (until it is loaded the chime plays)
     noiseBuf = AC.createBuffer(1, AC.sampleRate * 0.6, AC.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     Promise.all([fetch('vendor/sound/sfx.json').then(r => r.json()), fetch('vendor/sound/sfx.mp3').then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => AC.decodeAudioData(b, res, rej)))]).then(([man, buf]) => {
       const d = buf.getChannelData(0); let k = 0; while (k < d.length && Math.abs(d[k]) < 0.4) k++;          // every decoder shifts mp3 audio a little: the click at the start tells how much
@@ -207,6 +208,19 @@ function sfxHealed() { if (!AC) return; const t = AC.currentTime, o = sOut(0.3, 
 function sfxSmoke(where) {                                         // the canister pops and hisses
   if (!AC) return; const t = AC.currentTime, o = sOut(0.75, where, { ref: 8, roll: 1.2, rev: 0.25 });
   sNoise(o, t, 0.08, 1600, 400, 'lowpass', 1.2); sNoise(o, t + 0.03, 2.6, 5200, 1800, 'highpass', 0.45); sNoise(o, t + 0.05, 2.0, 2200, 700, 'bandpass', 0.3);
+}
+function sfxMolo(where) {                                         // the bottle shatters and the fuel catches with a whoosh
+  if (!AC) return; const t = AC.currentTime, o = sOut(0.85, where, { ref: 8, roll: 1.1, rev: 0.4 });
+  sNoise(o, t, 0.12, 7000, 3000, 'highpass', 0.9); sTone(o, t, 0.05, rand(3200, 4200), 2400, 'triangle', 0.5); sTone(o, t + 0.04, 0.05, rand(4400, 5600), 3000, 'triangle', 0.4);
+  sNoise(o, t + 0.05, 0.9, 500, 1400, 'bandpass', 1.0); sNoise(o, t + 0.08, 0.5, 220, 90, 'lowpass', 1.5);
+}
+function sfxCrackle(where) { if (!AC) return; const t = AC.currentTime, o = sOut(rand(0.12, 0.3), where, { ref: 6, roll: 1.3, rev: 0.2 }); sNoise(o, t, rand(0.015, 0.05), rand(2500, 5500), 1200, 'bandpass', 1.1); }
+function sfxPing(enemy) {                                          // the voice line (vendor/sound/ping.mp3); a short two-note chime until it is loaded
+  if (!AC) return;
+  if (pingBuf) { const src = AC.createBufferSource(); src.buffer = pingBuf; src.connect(sOut(1, 'dry')); src.start(); return; }
+  const t = AC.currentTime, o = sOut(0.4, 0);
+  if (enemy) { sTone(o, t, 0.09, 880, 860, 'square', 0.35); sTone(o, t + 0.11, 0.14, 1180, 1160, 'square', 0.35); }
+  else { sTone(o, t, 0.1, 740, 760, 'triangle', 0.7); sTone(o, t + 0.09, 0.18, 1110, 1130, 'triangle', 0.7); }
 }
 let lastWhizI = -1;
 function sfxWhiz(where) {                                          // bullet passing close to your head
@@ -620,7 +634,7 @@ function banner(t, sub = '', color = '#fff', dur = 3000) { $('banT').textContent
 function feed(aId, vId, head, gren, kn, zoneK) {      // kn = knocked down (not dead yet), zoneK = the zone did it
   const a = zoneK ? { name: 'ZONE', team: -1 } : info.get(aId), v = info.get(vId); if (!a || !v) return;
   const d = document.createElement('div'), c = e => `<span class="${e.team === 0 ? 'b' : e.team === 1 ? 'r' : 'k'}">${esc(e.name)}</span>`;
-  d.innerHTML = `${c(a)}<span class="k">${kn ? '🔻 knocked' : gren ? '💣' : head ? '🎯' : '⌖'}</span>${c(v)}`;
+  d.innerHTML = `${c(a)}<span class="k">${kn ? '🔻 knocked' : gren === 2 ? '🔥' : gren ? '💣' : head ? '🎯' : '⌖'}</span>${c(v)}`;
   el.feed.appendChild(d); while (el.feed.children.length > 6) el.feed.removeChild(el.feed.firstChild);
   setTimeout(() => d.remove(), 6000);
 }
@@ -652,7 +666,7 @@ function updateTeamLists() {
 }
 
 /* ================= VIEWMODEL ================= */
-const gun = { nades: 2, smokes: 1, mag: 30, ammo: 30, rate: 0.092, reloadT: 2.1, cd: 0, reloading: 0 };
+const gun = { nades: 2, smokes: 1, molos: 2, mag: 30, ammo: 30, rate: 0.092, reloadT: 2.1, cd: 0, reloading: 0 };
 let curId = 'rifle', cur = WB.rifle, loadoutIds = WEAPONS.filter(w => !w.hidden).map(w => w.id), swapT = 0, firedHeld = false, vmDip = 0, swingT = 0, swingDur = 0.45, VMP = [0, 0, 0], VMR = [0, 0, 0];
 const ammoBy = {};                                   // remembered ammo per weapon until you respawn
 let cooking = false, cook0 = 0, cookF = 0, cookTick = -1;     // grenade: pin pulled (cooking) since cook0, cookF = hand-raise animation 0..1
@@ -731,12 +745,12 @@ function setLoadout(list) {
 /* Classic: the server sent your inventory (after a pick-up, reload, heal, respawn). Weapon bar = guns, melee, fists. */
 function applyInv(m) {
   if (!m.gl) {                                         // weapons come from the lobby loadout: only medkits & co. are counted
-    inv.med = m.med | 0; inv.band = m.band | 0; inv.v = m.v | 0; inv.h = m.h | 0; gun.nades = m.n | 0; gun.smokes = m.s | 0;
+    inv.med = m.med | 0; inv.band = m.band | 0; inv.v = m.v | 0; inv.h = m.h | 0; gun.nades = m.n | 0; gun.smokes = m.s | 0; gun.molos = m.mo | 0;
     const ar = $('armor'); ar.innerHTML = (inv.v ? '<span>🦺 VEST</span>' : '') + (inv.h ? '<span>⛑ HELMET</span>' : ''); ar.style.display = inv.v || inv.h ? 'flex' : 'none';
     return;
   }
   inv.g = m.g || []; inv.m = m.m || null; inv.mg = Object.assign({}, m.mg); inv.am = Object.assign({}, m.am); inv.med = m.med | 0; inv.band = m.band | 0; inv.v = m.v | 0; inv.h = m.h | 0;
-  gun.nades = m.n | 0; gun.smokes = m.s | 0;
+  gun.nades = m.n | 0; gun.smokes = m.s | 0; gun.molos = m.mo | 0;
   loadoutIds = [...inv.g, inv.m, 'fists'].filter(Boolean);
   if (m.w && m.w !== curId && WB[m.w]) selectWeapon(m.w, true);
   else {
@@ -1006,7 +1020,7 @@ function onMsg(m) {
       if (mode === 'classic') { resetInv(); if (gunLoot()) loadoutIds = ['fists']; }                         // Classic: the inventory follows in an 'inv' message (with gun loot: empty hands)
       cooking = false; for (const k in ammoBy) delete ammoBy[k]; if (m.w) selectWeapon(m.w, true); swapT = 0; gun.cd = 0; vmDip = 0;      // you respawn with the weapon you died with; every weapon has a full mag again
       if (loadoutIds.length > 1 && !gunLoot()) { const wb = $('wbar'); wb.classList.remove('pulse'); void wb.offsetWidth; wb.classList.add('pulse'); }   // reminder: pick a weapon from the bar
-      gun.ammo = gunLoot() ? 0 : gun.mag; gun.reloading = 0; gun.nades = m.n == null ? 2 : m.n; gun.smokes = m.s == null ? 1 : m.s; nadeCD = 0; bloom = 0; deathCam = 0; el.resp.style.display = 'none';
+      gun.ammo = gunLoot() ? 0 : gun.mag; gun.reloading = 0; gun.nades = m.n == null ? 2 : m.n; gun.smokes = m.s == null ? 1 : m.s; gun.molos = m.mo == null ? 2 : m.mo; burnT = 0; nadeCD = 0; bloom = 0; deathCam = 0; el.resp.style.display = 'none';
       break;
     case 'inv': applyInv(m); break;
     case 'loot': if (m.all) setLoot(m.all); for (const r of m.add || []) addLoot(r); for (const id of m.rm || []) rmLoot(id); break;
@@ -1015,6 +1029,10 @@ function onMsg(m) {
     case 'round': onRound(m); break;
     case 'round_end': onRoundEnd(m); break;
     case 'smoke': FX.smoke(m.x, m.y, m.z, m.d); sfxSmoke({ x: m.x, y: m.y + 0.4, z: m.z }); break;
+    case 'molo': FX.molo(m.x, m.y, m.z, m.d); sfxMolo({ x: m.x, y: m.y + 0.4, z: m.z }); if (Math.hypot(m.x - P.x, m.z - P.z) > 10) soundPing('m' + (++boomN), m.x, m.z, 'boom', 60); break;
+    case 'molos': for (const f of m.list) FX.molo(f[0], f[1], f[2], f[4], f[3]); break;                 // fires that were already burning when you joined
+    case 'burn': burnT = Math.max(burnT, m.d); break;                                                     // you are on fire (the server says for how long)
+    case 'mark': addMark(m); break;
     case 'smokes': for (const s of m.list) FX.smoke(s[0], s[1], s[2], s[4], s[3]); break;                 // clouds that were already there when you joined
     case 'heal': if (!healing) healing = { t0: nowS(), d: m.d, label: m.k === 'med' ? 'USING MEDKIT' : 'USING BANDAGE' }; break;
     case 'healed': healing = null; if (m.k) { sfxHealed(); showMsg(m.k === 'med' ? '✚ HEALED' : '🩹 BANDAGED', '#7bd34a', 900); } break;
@@ -1032,7 +1050,7 @@ function onMsg(m) {
     case 'shot': onShot(m); break;
     case 'swing': onSwing(m); break;
     case 'rl': { const r = remotes.get(m.id); if (r && m.id !== myId) { r.rlTot = r.rlLeft = m.t; sfxReload(m.t, { x: r.x, y: r.y + 1, z: r.z }); } break; }                      // someone started reloading
-    case 'nades': gun.nades = m.n; if (m.s != null) gun.smokes = m.s; break;
+    case 'nades': gun.nades = m.n; if (m.s != null) gun.smokes = m.s; if (m.mo != null) gun.molos = m.mo; break;
     case 'boom': onBoom(m); break;
     case 'hit': P.hits++; if (m.h) P.hs++; hitmarker(!!m.h, !!(m.k || m.kn)); sfxHit(!!m.h, !!(m.k || m.kn)); break;
     case 'shield': showMsg('🛡 SPAWN PROTECTED', '#9fd2ff', 500); break;                     // the enemy you shot has just spawned
@@ -1042,15 +1060,15 @@ function onMsg(m) {
       const v = info.get(m.v), a = info.get(m.a);
       if (m.kn) {                                                              // knocked down, not dead (Classic)
         const r = remotes.get(m.v); if (r) r.kn = true;
-        if (m.v === myId) setKnocked(true, m.z ? 'the zone' : m.a === m.v ? 'your own grenade' : a ? a.name : '');
+        if (m.v === myId) setKnocked(true, m.z ? 'the zone' : m.a === m.v ? (m.g === 2 ? 'your own fire' : 'your own grenade') : a ? a.name : '');
         else if (v && v.team === myTeam) { sfxAllyDown(); if (m.a !== myId) showMsg(`✚ ${v.name.toUpperCase()} IS DOWN — HOLD ${Binds.key('use')} NEXT TO THEM TO REVIVE`, '#ff8a6a', 2600); }
-        if (m.a === myId && m.v !== myId && v) showMsg(`KNOCKED DOWN ${v.name.toUpperCase()}${m.g ? '  💣' : m.h ? '  🎯' : ''}`, '#ffcf5a');
+        if (m.a === myId && m.v !== myId && v) showMsg(`KNOCKED DOWN ${v.name.toUpperCase()}${m.g === 2 ? '  🔥' : m.g ? '  💣' : m.h ? '  🎯' : ''}`, '#ffcf5a');
         break;
       }
       { const rv = remotes.get(m.v), at = m.a === myId ? P : remotes.get(m.a);
         if (rv) { rv.kn = false; rv.twist = rand(-0.35, 0.35); rv.fall = null; if (at && !m.g && at !== rv) { const dx = rv.x - at.x, dz = rv.z - at.z, l = Math.hypot(dx, dz); if (l > 0.05) rv.fall = [dx / l, dz / l]; } } }
-      if (m.v === myId) setDead(m.z ? 'the zone' : m.a === m.v ? 'your own grenade' : a ? a.name : '');
-      if (m.a === myId && m.v !== myId && v) showMsg(`${m.f ? 'FINISHED' : 'ELIMINATED'} ${v.name.toUpperCase()}${m.g ? '  💣 GRENADE' : m.h ? '  🎯 HEADSHOT' : ''}`, '#ffcf5a');
+      if (m.v === myId) setDead(m.z ? 'the zone' : m.a === m.v ? (m.g === 2 ? 'your own fire' : 'your own grenade') : a ? a.name : '');
+      if (m.a === myId && m.v !== myId && v) showMsg(`${m.f ? 'FINISHED' : 'ELIMINATED'} ${v.name.toUpperCase()}${m.g === 2 ? '  🔥 BURNED' : m.g ? '  💣 GRENADE' : m.h ? '  🎯 HEADSHOT' : ''}`, '#ffcf5a');
       break;
     }
     case 'start':
@@ -1219,6 +1237,13 @@ function smokeCan() {                                  // smoke grenade: grey ca
   const band = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.04, 12), sBand); band.position.y = 0.05; m.add(band);
   const cap = new THREE.Mesh(nCap, nMat2); cap.position.y = 0.12; m.add(cap); return m;
 }
+const mGlass = new THREE.MeshLambertMaterial({ color: lin(0x3c6b3a), transparent: true, opacity: 0.88 }), mRag = new THREE.MeshLambertMaterial({ color: lin(0xd9cfb0) }), mFlame = new THREE.MeshBasicMaterial({ color: 0xff6a10, fog: false });
+function moloBottle() {                                // molotov: green glass bottle with a burning rag in the neck
+  const m = new THREE.Group(), body = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.16, 12), mGlass), neck = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.04, 0.08, 10), mGlass);
+  neck.position.y = 0.12; m.add(body, neck);
+  const rag = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.07, 8), mRag); rag.position.y = 0.185; m.add(rag);
+  const fl = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.13, 8), mFlame); fl.position.y = 0.28; m.add(fl); m.userData.flame = fl; return m;
+}
 const boomLight = new THREE.PointLight(0xff9040, 0, 28); boomLight.position.set(0, -50, 0); scene.add(boomLight);
 const fireGeo = new THREE.SphereGeometry(1, 14, 10);
 function syncNades(list) {
@@ -1226,7 +1251,7 @@ function syncNades(list) {
   for (const [id, x, y, z, k] of list) {
     seen.add(id);
     let n = nadeMeshes.get(id);
-    if (!n) { let m; if (k === 1) m = smokeCan(); else { m = new THREE.Group(); m.add(new THREE.Mesh(nGeo, nMat)); const cap = new THREE.Mesh(nCap, nMat2); cap.position.y = 0.12; m.add(cap); } m.traverse(o => { if (o.isMesh) o.castShadow = true; }); m.position.set(x, y, z); scene.add(m); n = { m, x, y, z }; nadeMeshes.set(id, n); }
+    if (!n) { let m; if (k === 1) m = smokeCan(); else if (k === 2) m = moloBottle(); else { m = new THREE.Group(); m.add(new THREE.Mesh(nGeo, nMat)); const cap = new THREE.Mesh(nCap, nMat2); cap.position.y = 0.12; m.add(cap); } m.traverse(o => { if (o.isMesh) o.castShadow = true; }); m.position.set(x, y, z); scene.add(m); n = { m, x, y, z }; nadeMeshes.set(id, n); }
     n.x = x; n.y = y; n.z = z;
   }
   for (const [id, n] of nadeMeshes) if (!seen.has(id)) { scene.remove(n.m); nadeMeshes.delete(id); }
@@ -1241,7 +1266,7 @@ function updateNades(dt) {
   }
   if (boomLight.intensity > 0) { boomLight.intensity = Math.max(0, boomLight.intensity - dt * 160); if (boomLight.intensity === 0) boomLight.position.y = -50; }
 }
-function clearNades() { for (const n of nadeMeshes.values()) scene.remove(n.m); nadeMeshes.clear(); for (const b of booms) scene.remove(b.m); booms.length = 0; FX.clear(); }
+function clearNades() { for (const n of nadeMeshes.values()) scene.remove(n.m); nadeMeshes.clear(); for (const b of booms) scene.remove(b.m); booms.length = 0; FX.clear(); clearMarks(); }
 function onBoom(m) {
   boomLight.position.set(m.x, m.y + 1.5, m.z); boomLight.intensity = 90;
   FX.boom(m.x, m.y, m.z);
@@ -1261,24 +1286,26 @@ function nadeLaunch() {                               // start position + veloci
   if (!hasLOS(ox, oy, oz, sx, sy, sz)) { sx = ox; sy = oy; sz = oz; }
   return { d: [dx, dy, dz], g: { x: sx, y: sy, z: sz, vx: dx * NADE_SPEED + P.vx * 0.5, vy: dy * NADE_SPEED + 2.5, vz: dz * NADE_SPEED + P.vz * 0.5 } };
 }
-let cookKind = 'frag';                               // 'frag' (G, PUBG cooking) | 'smoke' (T: no fuse while you hold it, it pops SMOKE_FUSE s after the throw)
-function startCook(kind = 'frag') {                  // G / T pressed (and held): the grenade replaces your weapon in your hand
+let cookKind = 'frag';                               // 'frag' (G, PUBG cooking) | 'smoke' (T: no fuse while you hold it, it pops SMOKE_FUSE s after the throw) | 'molo' (B: bursts into flames where it lands)
+const NADE_UI = { frag: ['💣', 'nade', 'GRENADE', 'NO GRENADES'], smoke: ['💨', 'smoke', 'SMOKE', 'NO SMOKE GRENADES'], molo: ['🔥', 'molo', 'MOLOTOV', 'NO MOLOTOVS'] };
+const nadeCount = k => k === 'smoke' ? gun.smokes : k === 'molo' ? gun.molos : gun.nades;
+function startCook(kind = 'frag') {                  // G / T / B pressed (and held): the grenade replaces your weapon in your hand
   if (!P.alive || P.knocked || state !== 'playing' || cooking || healing || reviving) return;
-  if ((kind === 'smoke' ? gun.smokes : gun.nades) <= 0) { if (kind === 'smoke' || mode === 'classic') showMsg(kind === 'smoke' ? 'NO SMOKE GRENADES' : 'NO GRENADES', '#ddd', 800); return; }
+  if (nadeCount(kind) <= 0) { if (kind !== 'frag' || mode === 'classic') showMsg(NADE_UI[kind][3], '#ddd', 800); return; }
   if (nadeCD > 0) return;
   cooking = true; cookKind = kind; cook0 = nowS(); cookTick = -1; ads = false; if (kind === 'frag') net({ type: 'nade_start' }); sfxPin();
-  $('cookHint').textContent = `${kind === 'smoke' ? '💨' : '💣'} HOLD [${Binds.key(kind === 'smoke' ? 'smoke' : 'nade')}] · [CLICK] THROW · RELEASE = PUT BACK`;
+  $('cookHint').textContent = `${NADE_UI[kind][0]} HOLD [${Binds.key(NADE_UI[kind][1])}] · [CLICK] THROW · RELEASE = PUT BACK`;
 }
 function cancelCook(notify) {
   if (!cooking) return; cooking = false;
-  if (notify) { if (cookKind === 'frag') net({ type: 'nade_cancel' }); nadeCD = 0.4; showMsg(cookKind === 'smoke' ? 'SMOKE PUT BACK' : 'GRENADE PUT BACK', '#ddd', 900); }
+  if (notify) { if (cookKind === 'frag') net({ type: 'nade_cancel' }); nadeCD = 0.4; showMsg(NADE_UI[cookKind][2] + ' PUT BACK', '#ddd', 900); }
 }
 function throwNadeLocal() {
   if (!cooking || !P.alive || state !== 'playing') return;
   if (cookKind === 'frag' && nowS() - cook0 >= NADE_TOTAL) { cooking = false; return; }
   const L = nadeLaunch();
-  net({ type: 'nade', d: L.d.map(v => +v.toFixed(4)), k: cookKind === 'smoke' ? 'smoke' : undefined });
-  cooking = false; if (cookKind === 'smoke') gun.smokes--; else gun.nades--; nadeCD = 0.8; sfxThrow(); vmKick = 1; ads = false;
+  net({ type: 'nade', d: L.d.map(v => +v.toFixed(4)), k: cookKind === 'frag' ? undefined : cookKind });
+  cooking = false; if (cookKind === 'smoke') gun.smokes--; else if (cookKind === 'molo') gun.molos--; else gun.nades--; nadeCD = 0.8; sfxThrow(); vmKick = 1; ads = false;
 }
 const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); g.arc(16, 16, 14, 0, TAU); g.fill(); return new THREE.CanvasTexture(c); })();
 const NP = 160, trajPos = new Float32Array(NP * 3), trajGeo = new THREE.BufferGeometry(), endPos = new Float32Array(3), endGeo = new THREE.BufferGeometry();
@@ -1290,28 +1317,30 @@ const vmNade = new THREE.Group();                      // grenade in your hand w
 vmNade.add(new THREE.Mesh(nGeo, nMat)); { const cap = new THREE.Mesh(nCap, nMat2); cap.position.y = 0.12; vmNade.add(cap); }
 vmNade.scale.setScalar(1.1); vmNade.visible = false; camera.add(vmNade); vmNade.traverse(o => { o.renderOrder = 6; });
 const vmSmoke = smokeCan(); vmSmoke.scale.setScalar(1.1); vmSmoke.visible = false; camera.add(vmSmoke); vmSmoke.traverse(o => { o.renderOrder = 6; });
+const vmMolo = moloBottle(); vmMolo.scale.setScalar(0.62); vmMolo.visible = false; camera.add(vmMolo); vmMolo.traverse(o => { o.renderOrder = 6; });
 function updateCook(dt) {
   if (cooking && (!P.alive || P.knocked || state !== 'playing')) cooking = false;
-  const smk = cookKind === 'smoke', rem = smk ? SMOKE_FUSE : NADE_TOTAL - (nowS() - cook0);
+  const smk = cookKind !== 'frag', molo = cookKind === 'molo', rem = molo ? MOLO_FUSE : smk ? SMOKE_FUSE : NADE_TOTAL - (nowS() - cook0);
   if (cooking && rem <= 0) cooking = false;           // it went off in your hand (the server decides)
   cookF += ((cooking ? 1 : 0) - cookF) * Math.min(1, dt * 10);
   const box = $('cook');
-  if (!cooking) { box.style.display = 'none'; trajPts.visible = endPts.visible = false; vmNade.visible = vmSmoke.visible = false; return; }
+  if (!cooking) { box.style.display = 'none'; trajPts.visible = endPts.visible = false; vmNade.visible = vmSmoke.visible = vmMolo.visible = false; return; }
   box.style.display = 'block';
   const urgent = !smk && rem < 1.5, sec = Math.ceil(rem);
-  $('cookT').textContent = smk ? 'SMOKE' : rem.toFixed(1); $('cookBar').style.width = (smk ? 100 : rem / NADE_TOTAL * 100) + '%';
+  $('cookT').textContent = smk ? NADE_UI[cookKind][2] : rem.toFixed(1); $('cookBar').style.width = (smk ? 100 : rem / NADE_TOTAL * 100) + '%';
   box.classList.toggle('urgent', urgent);
   if (!smk && sec !== cookTick) { cookTick = sec; if (sec < NADE_TOTAL) sfxTick(urgent); }
   // dotted arc: simulate the throw with the physics the server uses, for as long as the fuse that is left
   const L = nadeLaunch(), g = L.g; let t = 0, n = 0;
   trajPos[0] = g.x; trajPos[1] = g.y; trajPos[2] = g.z; n = 1;
-  while (t < rem - 1e-4 && n < NP) { const h = Math.min(0.0333, rem - t); S.grenadeStep(g, h); t += h; trajPos[n * 3] = g.x; trajPos[n * 3 + 1] = g.y; trajPos[n * 3 + 2] = g.z; n++; }
+  while (t < rem - 1e-4 && n < NP && !(molo && g.land)) { const h = Math.min(0.0333, rem - t); S.grenadeStep(g, h); t += h; trajPos[n * 3] = g.x; trajPos[n * 3 + 1] = g.y; trajPos[n * 3 + 2] = g.z; n++; }
   trajGeo.setDrawRange(0, n); trajGeo.attributes.position.needsUpdate = true;
   endPos[0] = g.x; endPos[1] = Math.max(0.15, g.y); endPos[2] = g.z; endGeo.attributes.position.needsUpdate = true;
   trajPts.visible = endPts.visible = true;
-  const hand = smk ? vmSmoke : vmNade; (smk ? vmNade : vmSmoke).visible = false;
+  const hand = molo ? vmMolo : smk ? vmSmoke : vmNade; for (const o of [vmNade, vmSmoke, vmMolo]) if (o !== hand) o.visible = false;
+  if (molo) { const f = vmMolo.userData.flame; f.scale.set(1 + Math.sin(nowS() * 31) * 0.15, 1 + Math.sin(nowS() * 23) * 0.3, 1); }
   hand.visible = cookF > 0.15 && !tpView;
-  hand.position.set(0.17 + (urgent ? rand(-0.004, 0.004) : 0), -0.17 - (1 - cookF) * 0.3, -0.5); hand.rotation.set(0.3, 0, Math.sin(nowS() * 3) * 0.12);
+  hand.position.set(0.17 + (urgent ? rand(-0.004, 0.004) : 0), -0.17 - (1 - cookF) * 0.3, -0.5); hand.rotation.set(molo ? 0.55 : 0.3, 0, Math.sin(nowS() * 3) * 0.12);
 }
 
 /* ================= PLAYER ================= */
@@ -1628,6 +1657,7 @@ function lootModel(k) {
     else if (k === 'band') { for (const dx of [-0.07, 0.07]) { const m = add(new THREE.CylinderGeometry(0.065, 0.065, 0.12, 14), 0xe8dcc0, dx, 0.065, 0, 0.95, 0); m.rotation.x = Math.PI / 2; } }
     else if (k === 'nade') { const m = add(nGeo, 0x3b4a2c, 0, 0.14, 0, 0.7, 0.2); m.scale.setScalar(1.3); add(nCap, 0x777a80, 0, 0.3, 0, 0.4, 0.5).scale.setScalar(1.3); }
     else if (k === 'smoke') { const c = smokeCan(); c.rotation.z = Math.PI / 2; c.position.y = 0.075; c.scale.setScalar(1.3); g.add(c); }
+    else if (k === 'molo') { const b = add(new THREE.CylinderGeometry(0.05, 0.055, 0.16, 12), 0x3c6b3a, 0, 0.055, 0, 0.3, 0.1); b.rotation.z = Math.PI / 2; b.scale.setScalar(1.3); const n = add(new THREE.CylinderGeometry(0.02, 0.04, 0.08, 10), 0x3c6b3a, 0.17, 0.07, 0, 0.3, 0.1); n.rotation.z = Math.PI / 2; n.scale.setScalar(1.3); }
     else if (k === 'vest') { box(0.52, 0.1, 0.58, 0x55603e, 0, 0.05, 0); for (const dx of [-0.15, 0, 0.15]) box(0.12, 0.06, 0.12, 0x47512f, dx, 0.13, 0.15); box(0.1, 0.04, 0.2, 0x47512f, -0.18, 0.12, -0.24); box(0.1, 0.04, 0.2, 0x47512f, 0.18, 0.12, -0.24); }
     else if (k === 'helm') { add(new THREE.SphereGeometry(0.18, 16, 8, 0, TAU, 0, Math.PI / 2), 0x56603f, 0, 0.01, 0, 0.75, 0.1); add(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 18), 0x4a5436, 0, 0.012, 0); }
     else box(0.25, 0.25, 0.25, 0x888888, 0, 0.125, 0);
@@ -1689,6 +1719,52 @@ function updateKnockMarks(on) {
     d.children[3].firstChild.style.width = clamp(r.hp | 0, 0, 100) + '%';
   }
   for (const [id, d] of kMarks) if (!seen.has(id)) { d.remove(); kMarks.delete(id); }
+}
+/* ---- ping ----
+   X / middle click: a marker where you look, shown to the whole team for MARK_LIFE s (above the spot, with who and how far; off screen it sticks to the screen edge and the minimap).
+   Aim at an enemy and it becomes a red ENEMY marker. One marker per person: a new ping replaces your old one. */
+const MARK_LIFE = 7, marks = new Map(); let lastPingT = -9;
+function doPing() {
+  if (!P.alive || P.knocked || state !== 'playing' || nowS() - lastPingT < 0.45) return;
+  lastPingT = nowS();
+  camera.updateMatrixWorld(true); _nd.set(0, 0, -1).applyQuaternion(camera.quaternion); camera.getWorldPosition(_o);
+  const d = { x: _nd.x, y: _nd.y, z: _nd.z }, list = []; for (const r of remotes.values()) if (r.alive) list.push(r);
+  const res = worldShot(list, { team: myTeam }, _o, d, 220);
+  if (res.t >= 219) { showMsg('NOTHING TO MARK', '#ddd', 600); return; }
+  if (res.ent) net({ type: 'mark', k: 'e', x: +res.ent.x.toFixed(2), y: +(res.ent.y + 0.9).toFixed(2), z: +res.ent.z.toFixed(2) });
+  else net({ type: 'mark', k: 'g', x: +(_o.x + d.x * res.t).toFixed(2), y: +(_o.y + d.y * res.t).toFixed(2), z: +(_o.z + d.z * res.t).toFixed(2) });
+}
+function addMark(m) {
+  const old = marks.get(m.id); if (old) old.el.remove();
+  const e = document.createElement('div'); e.className = 'mk' + (m.k === 'e' ? ' e' : '');
+  e.innerHTML = `<div class="ic"><i>${m.k === 'e' ? '!' : '▼'}</i></div><div class="nm"></div><div class="ds"></div>`;
+  e.children[1].textContent = ((m.k === 'e' ? 'ENEMY · ' : '') + ((info.get(m.id) || {}).name || '')).toUpperCase();
+  $('marks').appendChild(e); marks.set(m.id, { x: m.x, y: m.y, z: m.z, k: m.k, t0: nowS(), el: e }); sfxPing(m.k === 'e');
+}
+function clearMarks() { for (const mk of marks.values()) mk.el.remove(); marks.clear(); }
+function updateMarks(on) {
+  const now = nowS();
+  for (const [id, mk] of marks) {
+    const age = now - mk.t0; if (!on || age > MARK_LIFE) { mk.el.remove(); marks.delete(id); continue; }
+    _kv.set(mk.x, mk.y + (mk.k === 'e' ? 0.9 : 0.5), mk.z).project(camera);
+    let x = _kv.x, y = _kv.y; const behind = _kv.z > 1, M = 0.86;
+    if (behind) { x = -x; y = -y; }
+    const out = behind || Math.abs(x) > M || Math.abs(y) > M;
+    if (out) { const k = M / Math.max(Math.abs(x), Math.abs(y), 1e-4); if (behind || k < 1) { x *= k; y *= k; } }
+    mk.el.style.left = ((x * 0.5 + 0.5) * innerWidth).toFixed(1) + 'px'; mk.el.style.top = ((-y * 0.5 + 0.5) * innerHeight).toFixed(1) + 'px';
+    mk.el.classList.toggle('edge', out); mk.el.style.opacity = clamp((MARK_LIFE - age) / 1.2, 0, 1).toFixed(2);
+    setEl(mk.el.children[2], Math.round(Math.hypot(mk.x - P.x, mk.z - P.z)) + ' m');
+  }
+}
+/* ---- on fire: orange screen edges while the server says you burn, crackling next to fires ---- */
+let burnT = 0, burnLvl = 0;
+function updateBurn(dt, inGame) {
+  burnT = P.alive && inGame ? Math.max(0, burnT - dt) : 0;
+  burnLvl += ((burnT > 0 ? 1 : 0) - burnLvl) * Math.min(1, dt * 8);
+  const ov = $('burnOv'); ov.style.opacity = burnLvl < 0.01 ? 0 : (burnLvl * (0.6 + 0.2 * Math.sin(nowS() * 17))).toFixed(3);
+  if (!inGame) return;
+  if (burnT > 0 && Math.random() < dt * 14) sfxCrackle(0);
+  for (const f of FX.fireList()) { const dd = Math.hypot(f.x - P.x, f.z - P.z); if (dd < 26 && Math.random() < dt * 7) sfxCrackle({ x: f.x + rand(-2, 2), y: f.y + 0.4, z: f.z + rand(-2, 2) }); }
 }
 let zoneHurtT = 0;
 function updateClassic(dt, inGame) {                   // per frame: zone wall + HUD, pick-up prompt, progress bars, smoke screen
@@ -1816,7 +1892,13 @@ function drawMinimap() {
     const dz = Math.hypot(P.x - zc.x, P.z - zc.z);
     if (dz > zc.r && P.alive) { mmc.strokeStyle = 'rgba(255,255,255,.75)'; mmc.lineWidth = 1.5 / s; mmc.beginPath(); mmc.moveTo(P.x, P.z); mmc.lineTo(zc.x + (P.x - zc.x) / dz * zc.r, zc.z + (P.z - zc.z) / dz * zc.r); mmc.stroke(); }   // the way back in
   }
+  for (const f of FX.fireList()) { const r = FX.fireRad(f); if (r < 0.3) continue; mmc.fillStyle = `rgba(255,${100 + ((nowS() * 9) % 1) * 50 | 0},20,.6)`; mmc.beginPath(); mmc.arc(f.x, f.z, r, 0, TAU); mmc.fill(); }     // molotov fire
   const now = nowS();
+  for (const mk of marks.values()) {                   // pings: a diamond (yellow = go here, red = enemy) with a ring that spreads
+    const age = now - mk.t0, a = (mk.k === 'e' ? 7 : 6) / s, col = mk.k === 'e' ? '228,52,40' : '255,206,64';
+    mmc.strokeStyle = `rgba(${col},${(1 - (age * 1.3) % 1) * 0.9})`; mmc.lineWidth = 2 / s; mmc.beginPath(); mmc.arc(mk.x, mk.z, a * (1 + (age * 1.3) % 1 * 2.2), 0, TAU); mmc.stroke();
+    mmc.fillStyle = `rgb(${col})`; mmc.strokeStyle = '#fff'; mmc.lineWidth = 1.4 / s; mmc.beginPath(); mmc.moveTo(mk.x, mk.z - a); mmc.lineTo(mk.x + a, mk.z); mmc.lineTo(mk.x, mk.z + a); mmc.lineTo(mk.x - a, mk.z); mmc.closePath(); mmc.fill(); mmc.stroke();
+  }
   for (const r of remotes.values()) {
     if (!r.alive) continue;
     const ally = r.team === myTeam;
@@ -1858,6 +1940,8 @@ addEventListener('keydown', e => {
   if (e.code === kc.reload && state === 'playing' && locked) startReload();
   if (e.code === kc.nade && state === 'playing' && locked) startCook();
   if (e.code === kc.smoke && state === 'playing' && locked) startCook('smoke');
+  if (e.code === kc.molo && state === 'playing' && locked) startCook('molo');
+  if (e.code === kc.ping && state === 'playing' && locked) doPing();
   if (e.code === kc.use && state === 'playing' && locked) doUse(true);
   if (e.code === kc.heal && state === 'playing' && locked) useHeal('med');
   if (e.code === kc.band && state === 'playing' && locked) useHeal('band');
@@ -1867,11 +1951,11 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => {
   keys[e.code] = false; const kc = Binds.map;
-  if ((e.code === kc.nade && cookKind === 'frag') || (e.code === kc.smoke && cookKind === 'smoke')) cancelCook(true);       // releasing the key of the grenade you hold puts it back
+  if ((e.code === kc.nade && cookKind === 'frag') || (e.code === kc.smoke && cookKind === 'smoke') || (e.code === kc.molo && cookKind === 'molo')) cancelCook(true);       // releasing the key of the grenade you hold puts it back
   if (e.code === kc.use) doUse(false);
   if (e.code === Binds.map.board) { showBoard = false; el.board.style.display = 'none'; } });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseDown = false; ads = false; cancelCook(true); doUse(false); });
-canvas.addEventListener('mousedown', e => { if (!locked) return; if (e.button === 0 && !P.alive && mode === 'classic' && state === 'playing') { nextSpec(); return; } if (e.button === 0) { if (cooking) { throwNadeLocal(); return; } mouseDown = true; } if (e.button === 2) ads = gun.reloading <= 0 && !cur.melee && !cooking && !P.knocked && !healing && !reviving; });
+canvas.addEventListener('mousedown', e => { if (!locked) return; if (e.button === 1) { e.preventDefault(); if (state === 'playing') doPing(); return; } if (e.button === 0 && !P.alive && mode === 'classic' && state === 'playing') { nextSpec(); return; } if (e.button === 0) { if (cooking) { throwNadeLocal(); return; } mouseDown = true; } if (e.button === 2) ads = gun.reloading <= 0 && !cur.melee && !cooking && !P.knocked && !healing && !reviving; });
 addEventListener('wheel', e => { if (!locked || state !== 'playing' || loadoutIds.length < 2) return; const i = loadoutIds.indexOf(curId); selectWeapon(loadoutIds[(i + (e.deltaY > 0 ? 1 : -1) + loadoutIds.length) % loadoutIds.length]); }, { passive: true });
 addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; if (e.button === 2) ads = false; });
 addEventListener('contextmenu', e => e.preventDefault());
@@ -1897,12 +1981,13 @@ try { const n = localStorage.getItem('tdm_name'); if (n) $('name').value = n; co
 $('sens').addEventListener('change', e => { try { localStorage.setItem('tdm_sens', e.target.value); } catch (er) {} });
 /* on-screen key labels follow the chosen controls */
 Binds.refresh = () => {
-  for (const [c, a] of [['kb-nade', 'nade'], ['kb-smoke', 'smoke'], ['kb-heal', 'heal']]) for (const n of document.querySelectorAll('.' + c)) n.textContent = Binds.key(a);
+  for (const [c, a] of [['kb-nade', 'nade'], ['kb-smoke', 'smoke'], ['kb-molo', 'molo'], ['kb-heal', 'heal']]) for (const n of document.querySelectorAll('.' + c)) n.textContent = Binds.key(a);
   const K = a => Binds.key(a);
   const move = ['fwd', 'left', 'back', 'right'].map(K).join(' ');
   const rows = [[move, 'Move'], ['MOUSE', 'Aim'], ['LEFT CLICK', 'Fire'], ['RIGHT CLICK', 'Aim down sights'], [K('sprint'), 'Sprint'], [K('crouch'), 'Crouch'],
     [K('prone'), 'Prone (lie down, you can shoot)'], [K('jump'), 'Jump / climb over / out of a window / stand up'], [K('reload'), 'Reload'], [K('leanL') + ' / ' + K('leanR'), 'Lean (peek) left / right'],
-    ['HOLD ' + K('nade'), 'Cook grenade (release = put back)'], ['HOLD ' + K('smoke'), 'Smoke grenade'], ['CLICK', '(holding ' + K('nade') + ' / ' + K('smoke') + ') throw'],
+    ['HOLD ' + K('nade'), 'Cook grenade (release = put back)'], ['HOLD ' + K('smoke'), 'Smoke grenade'], ['HOLD ' + K('molo'), 'Molotov (bursts into flames where it lands)'], ['CLICK', '(holding a grenade) throw'],
+    [K('ping') + ' / MIDDLE CLICK', 'Ping: mark where you look for your team (aim at an enemy = enemy marker)'],
     [K('use'), 'Classic: pick up · hold next to a knocked teammate = revive'], [K('heal'), 'Classic: use a medkit (heals to 100)'], ['1 – 7 / WHEEL', 'Pick weapon'], [K('view'), 'Third-person view'],
     [K('board'), 'Scoreboard'], ['ESC', 'Pause'], [K('mute'), 'Mute / unmute microphone']];
   $('keysHelp').innerHTML = rows.map(([k, t]) => `<div><b>${esc(k)}</b>${esc(t)}</div>`).join('');
@@ -1970,11 +2055,13 @@ const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, le
     else if (on && a === 'reload') startReload();
     else if (a === 'nade') { if (on) startCook(); else if (cookKind === 'frag') cancelCook(true); }
     else if (a === 'smoke') { if (on) startCook('smoke'); else if (cookKind === 'smoke') cancelCook(true); }
+    else if (a === 'molo') { if (on) startCook('molo'); else if (cookKind === 'molo') cancelCook(true); }
+    else if (on && a === 'ping') doPing();
     else if (a === 'use') doUse(on);
     else if (on && a === 'heal') useHeal(inv.med && (P.hp > 74.5 || !inv.band) ? 'med' : 'band');           // one button: bandage while it can still help, else medkit
     else if (on && a === 'leave') { if (confirm('Leave the match and go back to the lobby?')) net({ type: 'leave_game' }); }          // hold the button like the G key
     else if (on && a === 'view') { toggleView(); b.classList.toggle('on', tp); }
-    if (a === 'fire' || a === 'jump' || a === 'leanL' || a === 'leanR' || a === 'nade' || a === 'smoke' || a === 'use') b.classList.toggle('down', on);
+    if (a === 'fire' || a === 'jump' || a === 'leanL' || a === 'leanR' || a === 'nade' || a === 'smoke' || a === 'molo' || a === 'use') b.classList.toggle('down', on);
   };
   root.addEventListener('touchstart', e => {
     e.preventDefault();
@@ -2029,7 +2116,7 @@ function frame(now) {
   }
   updateCamera(dt); updateSelf(dt); updateCook(dt); updateRays(dt, state === 'playing');
   updateLowHp(dt, state === 'playing');
-  updateClassic(dt, inGame);
+  updateClassic(dt, inGame); updateBurn(dt, inGame); updateMarks(inGame);
   if (P.prot > 0) P.prot = P.alive && inGame ? Math.max(0, P.prot - dt) : 0;
   { const on = P.prot > 0; if (on !== protOn) { protOn = on; document.body.classList.toggle('prot', on); $('prot').style.display = on ? 'block' : 'none'; } if (on) $('protT').textContent = P.prot.toFixed(1); }
   const hp =Math.max(0, Math.ceil(P.hp));
@@ -2041,6 +2128,7 @@ function frame(now) {
   if (el.nades.textContent !== String(gun.nades)) el.nades.textContent = gun.nades;
   $('nadeBox').classList.toggle('none', gun.nades <= 0);
   setTxt('smokes', String(gun.smokes | 0)); $('smokeBox').classList.toggle('none', (gun.smokes | 0) <= 0);
+  setTxt('molos', String(gun.molos | 0)); $('moloBox').classList.toggle('none', (gun.molos | 0) <= 0);
   el.sB.textContent = score[0]; el.sR.textContent = score[1];
   if (inGame) {
     el.timer.textContent = fmtTime(matchLeft);

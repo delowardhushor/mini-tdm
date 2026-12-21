@@ -338,7 +338,41 @@ void main(){ vec2 d=vUv-0.5; float r=length(d)*2.0; if(r>=1.0) discard;
     return best;
   }
 
+  /* ---------- molotov fire ----------
+     A patch of burning ground: flames (additive particles) over the whole disc, black smoke and embers rising off it, a flickering light and a scorch mark.
+     The disc shrinks over the last MOLO_FADE s, the same way the server shrinks the damage area, so what you see is where it burns. */
+  const { MOLO_R, MOLO_FADE } = Shared, fires = [], FL0 = [1, 0.82, 0.3], FL1 = [0.92, 0.22, 0.04], FB0 = [1, 0.58, 0.08], FB1 = [0.72, 0.1, 0.02], BLK0 = [0.16, 0.15, 0.14], BLK1 = [0.36, 0.34, 0.32];
+  let fireLight = null;
+  function moloFire(x, y, z, dur, age = 0) {
+    if (!scene) return;
+    const t0 = nowC() - age; fires.push({ x, y, z, t0, end: t0 + dur, acc: 0, acc2: 0, acc3: 0 });
+    if (age < 0.5) {                                  // the bottle breaks: a ball of flame and burning liquid thrown outwards
+      fire.emit({ x, y: y + 0.4, z, life: 0.16, s0: 3, s1: 5.5, c0: [1, 0.95, 0.7], c1: FL1, a: 1, fp: 1.6 });
+      for (let i = TOUCH ? 14 : 28; i--;) { const a = rnd(0, TAU), sp = rnd(2.5, 8); const o = { x, y: y + 0.2, z, vx: Math.cos(a) * sp, vy: rnd(0.6, 3.6), vz: Math.sin(a) * sp, life: rnd(0.45, 0.9), s0: rnd(0.6, 1.2), s1: 0.25, drag: 2.2, grav: 4, fp: 1.1 }; smoke.emit({ ...o, c0: FB0, c1: FB1, a: 0.92 }); fire.emit({ ...o, s0: o.s0 * 0.6, c0: FL0, c1: FL1, a: 0.7 }); }
+      scorches.add(x, y, z, 0, 1, 0, rnd(5.2, 6.2), scorchTex(), 40, 0.8);
+    }
+  }
+  const fireRad = (f, now) => MOLO_R * Math.min(1, (f.end - now) / MOLO_FADE) * Math.min(1, 0.35 + (now - f.t0) * 2.2);
+  function updateFires(dt) {
+    const now = nowC(); let nearest = null, nd = 1e9;
+    for (let i = fires.length - 1; i >= 0; i--) if (now >= fires[i].end) fires.splice(i, 1);
+    for (const f of fires) {
+      const r = fireRad(f, now); if (r < 0.2) continue;
+      const q = TOUCH ? 0.55 : 1, area = (r / MOLO_R) * (r / MOLO_R);
+      f.acc += dt * 70 * q * area; f.acc2 += dt * 6 * q * area; f.acc3 += dt * 7 * q * area;
+      while (f.acc >= 1) { f.acc--; const a = rnd(0, TAU), d = Math.sqrt(Math.random()) * r * 0.96, hx = f.x + Math.cos(a) * d, hz = f.z + Math.sin(a) * d, fy = Math.max(f.y, heightAt(hx, hz)); const o = { x: hx, y: fy + 0.05, z: hz, vx: rnd(-0.4, 0.4), vy: rnd(1.5, 3.6), vz: rnd(-0.4, 0.4), life: rnd(0.55, 1.1), s0: rnd(1.5, 2.2) * (0.55 + 0.45 * area), s1: 0.45, drag: 0.9, grav: -1.4, fp: 0.9 }; smoke.emit({ ...o, c0: FB0, c1: FB1, a: 0.9 }); if (Math.random() < 0.6) fire.emit({ ...o, s0: o.s0 * 0.55, life: o.life * 0.7, c0: FL0, c1: FL1, a: 0.7 }); }
+      while (f.acc2 >= 1) { f.acc2--; const a = rnd(0, TAU), d = Math.sqrt(Math.random()) * r * 0.7; smoke.emit({ x: f.x + Math.cos(a) * d, y: f.y + 0.9, z: f.z + Math.sin(a) * d, vx: rnd(-0.4, 0.4), vy: rnd(1.4, 3), vz: rnd(-0.4, 0.4), life: rnd(1.6, 2.8), s0: 0.7, s1: rnd(2.2, 3.4), c0: BLK0, c1: BLK1, a: 0.4, drag: 0.7, grav: -0.9, fp: 1 }); }
+      while (f.acc3 >= 1) { f.acc3--; const a = rnd(0, TAU), d = Math.sqrt(Math.random()) * r * 0.9; fire.emit({ x: f.x + Math.cos(a) * d, y: f.y + 0.3, z: f.z + Math.sin(a) * d, vx: rnd(-1, 1), vy: rnd(2.5, 6), vz: rnd(-1, 1), life: rnd(0.8, 1.5), s0: 0.07, s1: 0.025, c0: SP0, c1: SP1, a: 1, drag: 0.5, grav: 3, fp: 0.7 }); }
+      const d = Math.hypot(f.x - camera.position.x, f.z - camera.position.z); if (d < nd) { nd = d; nearest = f; }
+    }
+    if (fireLight) {
+      if (nearest && nd < 32) { fireLight.position.set(nearest.x, nearest.y + 1.3, nearest.z); fireLight.intensity = (14 + Math.sin(now * 23) * 3 + Math.sin(now * 37 + 1) * 3) * Math.min(1, (nearest.end - now) / MOLO_FADE) * Math.min(1, 1.4 - nd / 32); }
+      else { fireLight.intensity = 0; fireLight.position.y = -50; }
+    }
+  }
+
   const api = {
+    molo: moloFire, fireList: () => fires, fireRad: f => fireRad(f, nowC()),
     onTink: null, starTex, makeFlash, impact, blood, boom, casing,
     setSnow(on) { DUST = on ? rgb(0xe6edf6) : rgb(0xb4ac9c); DIRT = on ? rgb(0xd4dfec) : rgb(0x85755d); },      // dust and dirt turn into snow powder on the snow map
     smoke: smokeCloud, smokeAt, smokeBlocks: (ax, ay, az, bx, by, bz) => clouds.length > 0 && sBlocks(clouds, nowC(), ax, ay, az, bx, by, bz),
@@ -348,16 +382,17 @@ void main(){ vec2 d=vUv-0.5; float r=length(d)*2.0; if(r>=1.0) discard;
       scene.add(smoke.pts); scene.add(fire.pts);
       holes = Decals(TOUCH ? 40 : 90); scorches = Decals(6);
       initClouds();
+      fireLight = new THREE.PointLight(0xff8a30, 0, 20); fireLight.position.set(0, -50, 0); scene.add(fireLight);
     },
     update(dt) {
       if (!scene) return;
       renderer.getDrawingBufferSize(_sz); const u = _sz.y / (2 * Math.tan(camera.fov * Math.PI / 360));
       smoke.mat.uniforms.uScale.value = fire.mat.uniforms.uScale.value = u;
-      smoke.update(dt); fire.update(dt); holes.update(dt); scorches.update(dt); updateCasings(dt); updateRings(dt); updateClouds();
+      smoke.update(dt); fire.update(dt); holes.update(dt); scorches.update(dt); updateCasings(dt); updateRings(dt); updateClouds(); updateFires(dt);
     },
     clear() {
       if (!scene) return;
-      smoke.clear(); fire.clear(); holes.clear(); scorches.clear(); clouds.length = 0; updateClouds();
+      smoke.clear(); fire.clear(); holes.clear(); scorches.clear(); clouds.length = 0; updateClouds(); fires.length = 0; if (fireLight) fireLight.intensity = 0;
       for (const c of casings) scene.remove(c.m); casings.length = 0;
       for (const r of rings) { scene.remove(r.m); r.m.material.dispose(); } rings.length = 0;
     },

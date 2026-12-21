@@ -146,6 +146,15 @@ canvas#game.knocked{filter:grayscale(.75) brightness(.8) contrast(1.05)}
 #zoneHud.out{border-left-color:#ff5a4a;color:#ffb0a6}
 #zoneOv{inset:0;opacity:0;background:radial-gradient(ellipse at center,rgba(40,90,220,0) 35%,rgba(40,90,230,.55) 100%);transition:opacity .4s;z-index:1}
 #smokeOv{inset:0;opacity:0;background:#b9bcbe;z-index:1}
+#burnOv{inset:0;opacity:0;z-index:2;background:radial-gradient(ellipse at 50% 85%,rgba(255,170,40,.75) 0%,rgba(255,90,10,.55) 35%,rgba(150,20,0,.55) 100%);mix-blend-mode:screen}
+#marks{inset:0;z-index:3}
+.mk{position:absolute;transform:translate(-50%,-100%);text-align:center;white-space:nowrap;font-weight:900;letter-spacing:1px;text-shadow:0 1px 3px #000,0 0 8px rgba(0,0,0,.7);transition:opacity .25s}
+.mk .ic{width:26px;height:26px;margin:0 auto;transform:rotate(45deg);background:rgba(255,206,64,.92);border:2px solid #fff;box-shadow:0 0 0 0 rgba(255,206,64,.7);animation:mkpulse 1.1s ease-out infinite}
+.mk .ic i{display:block;transform:rotate(-45deg);font-style:normal;font-size:15px;line-height:22px;color:#222;text-shadow:none}
+.mk .nm{font-size:11px;color:#ffe9a8;margin-top:5px}.mk .ds{font-size:12px;color:#fff}
+.mk.e .ic{background:rgba(228,52,40,.95)}.mk.e .nm{color:#ffb0a6}
+.mk.edge{transform:translate(-50%,-50%)}
+@keyframes mkpulse{0%{box-shadow:0 0 0 0 rgba(255,220,100,.8)}100%{box-shadow:0 0 0 16px rgba(255,220,100,0)}}
 #banner{top:24%;left:50%;transform:translateX(-50%);text-align:center;opacity:0;transition:opacity .4s;white-space:nowrap}
 #banner b{display:block;font-size:52px;font-weight:900;letter-spacing:6px}#banner small{display:block;font-size:17px;font-weight:700;letter-spacing:3px;opacity:.85;margin-top:4px}
 .tl div.p.kn{color:#ff8a7a}
@@ -155,6 +164,7 @@ canvas#game.knocked{filter:grayscale(.75) brightness(.8) contrast(1.05)}
 #tbUse,#tbHeal{display:none}body.classic #tbUse,body.classic #tbHeal{display:block}
 #tbUse{right:262px;bottom:100px;width:52px;height:52px;font-size:11px}#tbHeal{right:262px;bottom:162px;width:44px;height:44px;font-size:18px}
 #tbSmoke{right:150px;bottom:162px;width:44px;height:44px;font-size:18px}
+#tbMolo{right:100px;bottom:214px;width:44px;height:44px;font-size:18px}#tbPing{right:152px;bottom:214px;width:44px;height:44px;font-size:18px}
 #netstat{bottom:3px;left:50%;transform:translateX(-50%);font-size:11px;font-weight:600;letter-spacing:.5px;opacity:.75;white-space:nowrap;font-variant-numeric:tabular-nums}
 #prot{bottom:34%;left:50%;transform:translateX(-50%);font-size:15px;font-weight:800;letter-spacing:2px;color:#9fd2ff;display:none;padding:4px 14px;background:rgba(20,60,110,.55);border:1px solid rgba(150,210,255,.6)}
 #prot b{font-variant-numeric:tabular-nums;margin-left:6px}
@@ -267,14 +277,14 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <div id="msg" class="hud"></div>
 <div id="mmwrap" class="hud"><canvas id="mm" width="340" height="340"></canvas></div>
 <div id="vitals" class="hud"><div class="num"><span id="hp">100</span></div><div class="bar"><i id="hpbar"></i></div></div>
-<div id="ammo" class="hud"><div class="n"><span id="mag">30</span> <small id="ammoSub">/ ∞</small></div><div class="w" id="wname">ASSAULT RIFLE</div><div id="gren"><span id="nadeBox">💣 <span id="nades">2</span> <small>[<span class="kb-nade">G</span>]</small></span> &nbsp; <span id="smokeBox">💨 <span id="smokes">1</span> <small>[<span class="kb-smoke">T</span>]</small></span></div><div id="items"><span id="medBox">✚ <span id="medN">0</span> <small>[<span class="kb-heal">H</span>]</small></span> &nbsp; <span id="bandBox">🩹 <span id="bandN">0</span> <small>[<span class="kb-band">B</span>]</small></span></div></div>
+<div id="ammo" class="hud"><div class="n"><span id="mag">30</span> <small id="ammoSub">/ ∞</small></div><div class="w" id="wname">ASSAULT RIFLE</div><div id="gren"><span id="nadeBox">💣 <span id="nades">2</span> <small>[<span class="kb-nade">G</span>]</small></span> &nbsp; <span id="smokeBox">💨 <span id="smokes">1</span> <small>[<span class="kb-smoke">T</span>]</small></span> &nbsp; <span id="moloBox">🔥 <span id="molos">2</span> <small>[<span class="kb-molo">B</span>]</small></span></div><div id="items"><span id="medBox">✚ <span id="medN">0</span> <small>[<span class="kb-heal">H</span>]</small></span> &nbsp; <span id="bandBox">🩹 <span id="bandN">0</span> <small>[<span class="kb-band">B</span>]</small></span></div></div>
 <div id="armor" class="hud"></div>
 <div id="use" class="hud"></div>
 <div id="prog" class="hud"><span id="progT"></span><div class="bar"><i id="progBar"></i></div></div>
 <div id="kmarks" class="hud"></div>
 <div id="knockHud" class="hud">KNOCKED DOWN<small id="knockSub">Crawl to cover — a teammate can revive you</small><div class="bar"><i id="knockBar"></i></div></div>
 <div id="zoneHud" class="hud"></div>
-<div id="zoneOv" class="hud"></div><div id="smokeOv" class="hud"></div>
+<div id="zoneOv" class="hud"></div><div id="smokeOv" class="hud"></div><div id="burnOv" class="hud"></div><div id="marks" class="hud"></div>
 <div id="banner" class="hud"><b id="banT"></b><small id="banS"></small></div>
 <div id="respawn" class="hud"></div>
 <div id="netstat" class="hud"></div>
@@ -309,6 +319,8 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
   <button class="tb" id="tbReload" data-act="reload">RELOAD</button>
   <button class="tb" id="tbNade" data-act="nade">💣</button>
   <button class="tb" id="tbSmoke" data-act="smoke">💨</button>
+  <button class="tb" id="tbMolo" data-act="molo">🔥</button>
+  <button class="tb" id="tbPing" data-act="ping">📍</button>
   <button class="tb" id="tbUse" data-act="use">PICK UP</button>
   <button class="tb" id="tbHeal" data-act="heal">✚</button>
   <button class="tb" id="tbView" data-act="view">VIEW</button>
