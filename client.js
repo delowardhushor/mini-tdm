@@ -1452,19 +1452,26 @@ function updatePlayer(dt, ctl) {
   const acc = P.onGround ? (moving ? 14 : 10) : 2.5;
   P.vx += (wx * speed - P.vx) * Math.min(1, acc * dt); P.vz += (wz * speed - P.vz) * Math.min(1, acc * dt);
   if ((K[kc.jump] || (ctl && touch.jump)) && P.onGround && !stoodUp && !jumpBlock && !P.knocked) {
-    const mt = findMantle(moving ? wx : 0, moving ? wz : 0);                  // an obstacle right in front: jump = climb / vault it, not hop on the spot
-    if (mt) { P.vy = mt.vy; mantleT = 0.7; mantleX = mt.dx; mantleZ = mt.dz; sfxStep(0.35); } else P.vy = 7.3;
+    const wv = findWindow(moving ? wx : 0, moving ? wz : 0);                  // a window right in front of you: jump = climb out of it (or in)
+    const mt = wv ? null : findMantle(moving ? wx : 0, moving ? wz : 0);      // an obstacle right in front: jump = climb / vault it, not hop on the spot
+    if (wv) { vault = wv; sfxStep(0.3); P.vx = P.vz = 0; }
+    else if (mt) { P.vy = mt.vy; mantleT = 0.7; mantleX = mt.dx; mantleZ = mt.dz; sfxStep(0.35); } else P.vy = 7.3;
     P.onGround = false;
   }
   if (mantleT > 0) { mantleT -= dt; if (P.onGround) { mantleT = 0; P.vx *= 0.25; P.vz *= 0.25; } else { P.vx = mantleX * 3.2; P.vz = mantleZ * 3.2; } }      // while climbing you are pushed over the edge
+  if (vault && (P.knocked || !P.alive)) vault = null;
+  if (vault) P.crouch = true;                                                // you go through a window crouched
   P.h = POSE_H[P.prone ? 2 : P.crouch ? 1 : 0];
   const eyeT = P.knocked ? 0.6 : P.prone ? 0.5 : P.crouch ? 1.12 : 1.65; P.eye += (eyeT - P.eye) * Math.min(1, dt * 12);   // knocked: on hands and knees, head a bit higher than lying flat
-  P.x += P.vx * dt; P.z += P.vz * dt; resolve(P);
-  P.x = clamp(P.x, -S.HALF + 0.4, S.HALF - 0.4); P.z = clamp(P.z, -S.HALF + 0.4, S.HALF - 0.4);
-  P.vy -= 21 * dt; P.y += P.vy * dt;
-  if (P.vy > 0) { const ce = S.ceilingAt(P); if (P.y + P.h > ce - 0.01) { P.y = ce - P.h - 0.01; P.vy = 0; } }          // head against a ceiling: the jump stops there
-  const g = groundAt(P);
-  if (P.y <= g + (P.onGround && P.vy <= 0 ? 0.36 : 0)) { if (!P.onGround && P.vy < -6) { camShake = 0.012; sfxStep(0.4); } P.y = g; P.vy = 0; P.onGround = true; } else P.onGround = false;
+  if (vault) vaultStep(dt);
+  else {
+    P.x += P.vx * dt; P.z += P.vz * dt; resolve(P);
+    P.x = clamp(P.x, -S.HALF + 0.4, S.HALF - 0.4); P.z = clamp(P.z, -S.HALF + 0.4, S.HALF - 0.4);
+    P.vy -= 21 * dt; P.y += P.vy * dt;
+    if (P.vy > 0) { const ce = S.ceilingAt(P); if (P.y + P.h > ce - 0.01) { P.y = ce - P.h - 0.01; P.vy = 0; } }          // head against a ceiling: the jump stops there
+    const g = groundAt(P);
+    if (P.y <= g + (P.onGround && P.vy <= 0 ? 0.36 : 0)) { if (!P.onGround && P.vy < -6) { camShake = 0.012; sfxStep(0.4); } P.y = g; P.vy = 0; P.onGround = true; } else P.onGround = false;
+  }
   const sp = Math.hypot(P.vx, P.vz);
   if (P.onGround && sp > 1.5 && !P.crouch) { stepT -= dt * (sp / 5); if (stepT <= 0) { stepT = 0.42; sfxStep(sprinting ? 0.28 : 0.15, 0, sprinting); } }
   walkT += dt * sp * (P.onGround ? 1.9 : 0);
@@ -1501,6 +1508,34 @@ function findMantle(mx, mz) {
     if (best) return { dx, dz, vy: Math.max(7.3, Math.sqrt(2 * 21 * (best.top - P.y + 0.25))) };
   }
   return null;
+}
+/* Windows (the log houses): jump while facing a window, close to it, on the same floor = you climb crouched over the sill and out (or in from outside); out of an upper window you drop to the ground.
+   A scripted move (no collision for 0.7 s): to the middle of the opening, then 1 m past the wall, then physics takes over again. */
+let vault = null;
+function findWindow(mx, mz) {
+  const ml = Math.hypot(mx, mz), look = [-Math.sin(P.yaw), -Math.cos(P.yaw)], dirs = ml > 0.1 ? [[mx / ml, mz / ml], look] : [look];
+  let best = null, bd = 1e9;
+  for (const b of S.buildings) {
+    if (b.kind !== 'tall' || Math.abs(P.x - b.cx) > b.w / 2 + 3 || Math.abs(P.z - b.cz) > b.d / 2 + 3) continue;
+    for (const o of b.ops) {
+      if (o.y0 < 0.5) continue;                                              // doors are open anyway
+      const base = o.y0 - 0.95; if (Math.abs(P.y - base) > 0.5) continue;
+      const nx = o.alongX ? 0 : 1, nz = o.alongX ? 1 : 0, d = (P.x - o.x) * nx + (P.z - o.z) * nz, side = d >= 0 ? 1 : -1, lat = o.alongX ? P.x - o.x : P.z - o.z;
+      if (Math.abs(d) > b.t / 2 + P.r + 0.8 || Math.abs(lat) > o.w / 2 + 0.15) continue;
+      const wx = -side * nx, wz = -side * nz;
+      if (!dirs.some(([dx, dz]) => dx * wx + dz * wz > 0.6)) continue;
+      if (Math.abs(d) < bd) { bd = Math.abs(d); best = { t: 0, dur: 0.7, x0: P.x, y0: P.y, z0: P.z, dx: wx, dz: wz, ys: base + 1.0,
+        kx: o.alongX ? o.x + clamp(lat, -(o.w / 2 - 0.45), o.w / 2 - 0.45) : o.x, kz: o.alongX ? o.z : o.z + clamp(lat, -(o.w / 2 - 0.45), o.w / 2 - 0.45), ex: 0, ez: 0 }; best.ex = best.kx + wx * 1.0; best.ez = best.kz + wz * 1.0; }
+    }
+  }
+  return best;
+}
+function vaultStep(dt) {
+  const v = vault, ease = x => x * x * (3 - 2 * x); v.t += dt;
+  const u = Math.min(1, v.t / v.dur), a = ease(Math.min(1, u / 0.5)), b = ease(Math.max(0, (u - 0.5) / 0.5));
+  P.x = u < 0.5 ? v.x0 + (v.kx - v.x0) * a : v.kx + (v.ex - v.kx) * b; P.z = u < 0.5 ? v.z0 + (v.kz - v.z0) * a : v.kz + (v.ez - v.kz) * b;
+  P.y = v.y0 + (v.ys - v.y0) * ease(Math.min(1, u / 0.4)); P.vx = P.vz = P.vy = 0; P.onGround = false;
+  if (u >= 1) { P.vx = v.dx * 2.2; P.vz = v.dz * 2.2; sfxStep(0.3); vault = null; }
 }
 function spectate(dt) {                               // Classic, dead: after a moment the camera follows a teammate who is still in the round
   if (mode !== 'classic' || P.alive || state !== 'playing') return null;
@@ -1866,7 +1901,7 @@ Binds.refresh = () => {
   const K = a => Binds.key(a);
   const move = ['fwd', 'left', 'back', 'right'].map(K).join(' ');
   const rows = [[move, 'Move'], ['MOUSE', 'Aim'], ['LEFT CLICK', 'Fire'], ['RIGHT CLICK', 'Aim down sights'], [K('sprint'), 'Sprint'], [K('crouch'), 'Crouch'],
-    [K('prone'), 'Prone (lie down, you can shoot)'], [K('jump'), 'Jump / climb over / stand up'], [K('reload'), 'Reload'], [K('leanL') + ' / ' + K('leanR'), 'Lean (peek) left / right'],
+    [K('prone'), 'Prone (lie down, you can shoot)'], [K('jump'), 'Jump / climb over / out of a window / stand up'], [K('reload'), 'Reload'], [K('leanL') + ' / ' + K('leanR'), 'Lean (peek) left / right'],
     ['HOLD ' + K('nade'), 'Cook grenade (release = put back)'], ['HOLD ' + K('smoke'), 'Smoke grenade'], ['CLICK', '(holding ' + K('nade') + ' / ' + K('smoke') + ') throw'],
     [K('use'), 'Classic: pick up · hold next to a knocked teammate = revive'], [K('heal'), 'Classic: use a medkit (heals to 100)'], ['1 – 7 / WHEEL', 'Pick weapon'], [K('view'), 'Third-person view'],
     [K('board'), 'Scoreboard'], ['ESC', 'Pause'], [K('mute'), 'Mute / unmute microphone']];
