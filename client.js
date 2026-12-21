@@ -1451,12 +1451,18 @@ function updatePlayer(dt, ctl) {
   if (moving) { const l = Math.hypot(fwd, str), mg = Math.min(1, l), f = fwd / l * mg, s = str / l * mg; wx = -Math.sin(P.yaw) * f + Math.cos(P.yaw) * s; wz = -Math.cos(P.yaw) * f + -Math.sin(P.yaw) * s; }
   const acc = P.onGround ? (moving ? 14 : 10) : 2.5;
   P.vx += (wx * speed - P.vx) * Math.min(1, acc * dt); P.vz += (wz * speed - P.vz) * Math.min(1, acc * dt);
-  if ((K[kc.jump] || (ctl && touch.jump)) && P.onGround && !stoodUp && !jumpBlock && !P.knocked) { P.vy = 7.3; P.onGround = false; }
+  if ((K[kc.jump] || (ctl && touch.jump)) && P.onGround && !stoodUp && !jumpBlock && !P.knocked) {
+    const mt = findMantle(moving ? wx : 0, moving ? wz : 0);                  // an obstacle right in front: jump = climb / vault it, not hop on the spot
+    if (mt) { P.vy = mt.vy; mantleT = 0.7; mantleX = mt.dx; mantleZ = mt.dz; sfxStep(0.35); } else P.vy = 7.3;
+    P.onGround = false;
+  }
+  if (mantleT > 0) { mantleT -= dt; if (P.onGround) { mantleT = 0; P.vx *= 0.25; P.vz *= 0.25; } else { P.vx = mantleX * 3.2; P.vz = mantleZ * 3.2; } }      // while climbing you are pushed over the edge
   P.h = POSE_H[P.prone ? 2 : P.crouch ? 1 : 0];
   const eyeT = P.knocked ? 0.6 : P.prone ? 0.5 : P.crouch ? 1.12 : 1.65; P.eye += (eyeT - P.eye) * Math.min(1, dt * 12);   // knocked: on hands and knees, head a bit higher than lying flat
   P.x += P.vx * dt; P.z += P.vz * dt; resolve(P);
   P.x = clamp(P.x, -S.HALF + 0.4, S.HALF - 0.4); P.z = clamp(P.z, -S.HALF + 0.4, S.HALF - 0.4);
   P.vy -= 21 * dt; P.y += P.vy * dt;
+  if (P.vy > 0) { const ce = S.ceilingAt(P); if (P.y + P.h > ce - 0.01) { P.y = ce - P.h - 0.01; P.vy = 0; } }          // head against a ceiling: the jump stops there
   const g = groundAt(P);
   if (P.y <= g + (P.onGround && P.vy <= 0 ? 0.36 : 0)) { if (!P.onGround && P.vy < -6) { camShake = 0.012; sfxStep(0.4); } P.y = g; P.vy = 0; P.onGround = true; } else P.onGround = false;
   const sp = Math.hypot(P.vx, P.vz);
@@ -1469,6 +1475,33 @@ function updatePlayer(dt, ctl) {
   if (ctl && mouseDown && gun.cd <= 0 && swapT <= 0 && gun.reloading <= 0 && !sprinting && !cooking && !P.knocked && !healing && !reviving && !(firedHeld && !cur.auto && !cur.melee)) { if (cur.melee || gun.ammo > 0) playerFire(); else { startReload(); if (gun.cd <= 0) { sfxEmpty(); gun.cd = 0.3; firedHeld = true; } } }
 }
 let specT = 0, healF = 0;
+/* Mantle: pressing jump with a ledge in front of you (a crate, a low wall, a window sill, a stair side, a 1 m watchtower step ...) boosts the jump just high enough to get over it and pushes you
+   forward, so you climb onto it (or vault it, if it is thin). Ledges must be between a step and ~2 m above your feet, with room for your head on top. Railings are not climbable. */
+let mantleT = 0, mantleX = 0, mantleZ = 0;
+const MANTLE_MAX = 2.0, MANTLE_REACH = 0.3;
+function findMantle(mx, mz) {
+  const ml = Math.hypot(mx, mz), look = [-Math.sin(P.yaw), -Math.cos(P.yaw)];
+  const dirs = ml > 0.1 ? [[mx / ml, mz / ml], look] : [look];
+  const boxes = S.boxes, minDy = S.STEP + 0.06;
+  for (const [dx, dz] of dirs) {
+    const px = P.x + dx * (P.r + MANTLE_REACH), pz = P.z + dz * (P.r + MANTLE_REACH), qx = px + dx * 0.25, qz = pz + dz * 0.25;
+    let best = null;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i], dy = b.top - P.y;
+      if (b.rail || dy < minDy || dy > MANTLE_MAX || b.minY > P.y + 0.6 || (best && b.top <= best.top)) continue;
+      if (px < b.minX - 0.03 || px > b.maxX + 0.03 || pz < b.minZ - 0.03 || pz > b.maxZ + 0.03) continue;
+      let free = true;                                                        // head room on top of it
+      for (let j = 0; j < boxes.length && free; j++) {
+        const c = boxes[j];
+        if (c === b || c.top <= b.top + 0.1 || c.minY >= b.top + 1.5) continue;
+        if (qx > c.minX - 0.3 && qx < c.maxX + 0.3 && qz > c.minZ - 0.3 && qz < c.maxZ + 0.3) free = false;
+      }
+      if (free) best = b;
+    }
+    if (best) return { dx, dz, vy: Math.max(7.3, Math.sqrt(2 * 21 * (best.top - P.y + 0.25))) };
+  }
+  return null;
+}
 function spectate(dt) {                               // Classic, dead: after a moment the camera follows a teammate who is still in the round
   if (mode !== 'classic' || P.alive || state !== 'playing') return null;
   specT -= dt; if (specT > 0) return null;
@@ -1833,7 +1866,7 @@ Binds.refresh = () => {
   const K = a => Binds.key(a);
   const move = ['fwd', 'left', 'back', 'right'].map(K).join(' ');
   const rows = [[move, 'Move'], ['MOUSE', 'Aim'], ['LEFT CLICK', 'Fire'], ['RIGHT CLICK', 'Aim down sights'], [K('sprint'), 'Sprint'], [K('crouch'), 'Crouch'],
-    [K('prone'), 'Prone (lie down, you can shoot)'], [K('jump'), 'Jump / stand up'], [K('reload'), 'Reload'], [K('leanL') + ' / ' + K('leanR'), 'Lean (peek) left / right'],
+    [K('prone'), 'Prone (lie down, you can shoot)'], [K('jump'), 'Jump / climb over / stand up'], [K('reload'), 'Reload'], [K('leanL') + ' / ' + K('leanR'), 'Lean (peek) left / right'],
     ['HOLD ' + K('nade'), 'Cook grenade (release = put back)'], ['HOLD ' + K('smoke'), 'Smoke grenade'], ['CLICK', '(holding ' + K('nade') + ' / ' + K('smoke') + ') throw'],
     [K('use'), 'Classic: pick up · hold next to a knocked teammate = revive'], [K('heal'), 'Classic: use a medkit (heals to 100)'], ['1 – 7 / WHEEL', 'Pick weapon'], [K('view'), 'Third-person view'],
     [K('board'), 'Scoreboard'], ['ESC', 'Pause'], [K('mute'), 'Mute / unmute microphone']];

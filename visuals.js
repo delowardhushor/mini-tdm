@@ -982,10 +982,36 @@ V.addCliffs = function (group) {
 };
 
 /* ---------- building details: windows + perimeter coping ---------- */
+/* a railing, drawn from the two ends of its handrail r = { x1, z1, y1, x2, z2, y2 }: a wooden handrail on wooden posts with a cap, a bottom and a middle rail and thin round-ish dark iron bars between them.
+   The handrail is parallel to the steps (it slopes along a flight); the bars stand on the steps (their foot is hidden in them). */
+function railing(trim, iron, bx, r) {
+  const RH = 1.0, dx = r.x2 - r.x1, dy = r.y2 - r.y1, dz = r.z2 - r.z1, len = Math.hypot(dx, dy, dz), hl = Math.hypot(dx, dz), sloped = Math.abs(dy) > 0.05, bury = sloped ? 0.34 : 0.12;
+  if (len < 0.3) return;
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), new THREE.Vector3(dx / len, dy / len, dz / len));
+  const at = (u, off) => [r.x1 + dx * u, r.y1 + dy * u + off, r.z1 + dz * u];
+  const bar = (arr, u0, u1, off, th, wd) => {                                   // a bar along the line from u0 to u1 (0..1), off = height relative to the handrail top
+    const a = at(u0, off), b = at(u1, off), l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), g = new THREE.BoxGeometry(l, th, wd);
+    V.scaleUV(g, l, th, wd, 1);
+    arr.push({ geo: g, matrix: new THREE.Matrix4().compose(new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), q, new THREE.Vector3(1, 1, 1)) });
+  };
+  bar(trim, 0, 1, -0.04, 0.07, 0.11);                                           // handrail
+  bar(iron, 0, 1, -0.5, 0.035, 0.035);                                          // middle rail
+  bar(iron, 0, 1, -RH + 0.16, 0.04, 0.05);                                      // bottom rail
+  const nb = Math.max(2, Math.round(hl / 0.2));
+  for (let k = 0; k <= nb; k++) {                                               // bars
+    const u = k / nb, p = at(u, 0), top = p[1] - 0.06, bot = p[1] - RH - bury;
+    bx(iron, p[0], (top + bot) / 2, p[2], 0.028, top - bot, 0.028, 1);
+  }
+  const np = Math.max(1, Math.round(hl / 1.4));
+  for (let k = 0; k <= np; k++) {                                               // posts with a cap
+    const u = k / np, p = at(u, 0), top = p[1] + 0.03, bot = p[1] - RH - bury;
+    bx(trim, p[0], (top + bot) / 2, p[2], 0.1, top - bot, 0.1, 1); bx(trim, p[0], top + 0.025, p[2], 0.15, 0.05, 0.15, 1);
+  }
+}
 /* trims of the log houses: frames around every window / door (both faces), a plank band at every floor line and a cornice under the roof, a stone plinth at the bottom */
 function houseDecor(group, list) {
   logMats();
-  const trim = [], stone = [], floor = [];
+  const trim = [], stone = [], floor = [], iron = [];
   const bx = (arr, cx, cy, cz, sx, sy, sz, tile) => { const g = new THREE.BoxGeometry(sx, sy, sz); scaleUV(g, sx, sy, sz, tile); g.translate(cx, cy, cz); arr.push({ geo: g }); };
   const sideBox = (arr, alongX, line, a, e, out, y, h, dep, tile) => { const c = (a + e) / 2, l = e - a; if (l < 0.05) return; if (alongX) bx(arr, c, y, line + out, l, h, dep, tile); else bx(arr, line + out, y, c, dep, h, l, tile); };
   for (const b of list) {
@@ -993,6 +1019,7 @@ function houseDecor(group, list) {
     const sides = [[true, z0, -1, x0, x1], [true, z1, 1, x0, x1], [false, x0, -1, z0, z1], [false, x1, 1, z0, z1]];
     const doors = [];
     bx(floor, b.cx, 0.012, b.cz, b.w - t, 0.03, b.d - t, 1.5);                  // wooden floor inside
+    for (const r of b.rails || []) railing(trim, iron, bx, r);                   // stair / stair-well railings (the collision boxes of them are invisible)
     if (tall) {
       for (const o of b.ops) {
         const door = o.y0 < 0.5; if (door) doors.push(o);
@@ -1015,7 +1042,7 @@ function houseDecor(group, list) {
       sideBox(stone, ax, line, cur, end, sg * (t / 2 + 0.05), 0.1, 0.7, 0.2, 1.2);
     }
   }
-  for (const [arr, m] of [[trim, V.M.trim], [stone, V.M.stone], [floor, V.M.wood]]) if (arr.length) { const me = new THREE.Mesh(merge(arr), m); me.castShadow = me.receiveShadow = true; group.add(me); }
+  for (const [arr, m] of [[trim, V.M.trim], [stone, V.M.stone], [floor, V.M.wood], [iron, V.M.dark]]) if (arr.length) { const me = new THREE.Mesh(merge(arr), m); me.castShadow = me.receiveShadow = true; group.add(me); }
 }
 V.decorBuildings = function (group, list) {
   if (V.theme.snow) houseDecor(group, list);

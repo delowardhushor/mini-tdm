@@ -190,11 +190,14 @@ function buildSnow() {
     };
     const wins = (a, b, ds) => { const r = []; for (let c = a + 2.2; c <= b - 2.2; c += 4.0) if (!ds.some(q => Math.abs(q - c) < 2.6)) r.push(c); return r; };
     const ops = [], op = (alongX, fixed, c, ow, y0, y1) => ops.push({ alongX, x: alongX ? X(c) : X(fixed), z: alongX ? Z(fixed) : Z(c), w: ow, y0, y1 });   // window / door openings (for the frames drawn by visuals.js)
-    buildings.push({ kind: 'tall', cx, cz, w, d, F, fh, t, ops });
+    const rails = [];                                                   // railings to draw: { x1, z1, y1, x2, z2, y2 } = both ends of the handrail (world), see visuals.js
+    buildings.push({ kind: 'tall', cx, cz, w, d, F, fh, t, ops, rails });
+    const land = w >= 12 ? 1.9 : 1.0;                                // free floor in front of the bottom step (so you can walk up to the stairs), also the landing at the top of the 2nd flight
+    const xi0 = x0 + t / 2, xi1 = x1 - t / 2, zi0 = z0 + t / 2, zi1 = z1 - t / 2, L = Math.min(w - t - land - 1.2, 6.4), n = 10, rise = fh / n, run = L / n, xa = xi0 + land, xb = xa + L;
     for (let f = 0; f < F; f++) {
       const base = f * fh, top = base + fh;
       for (const [side, ax1, az1, ax2, az2, a, b] of [['N', x0 - t / 2, z0, x1 + t / 2, z0, x0, x1], ['S', x0 - t / 2, z1, x1 + t / 2, z1, x0, x1], ['W', x0, z0, x0, z1, z0, z1], ['E', x1, z0, x1, z1, z0, z1]]) {
-        const alongX = side === 'N' || side === 'S', fixed = alongX ? az1 : ax1, ds = f === 0 ? (doors[side] || []) : [], ws = wins(a, b, doors[side] || []);
+        const alongX = side === 'N' || side === 'S', fixed = alongX ? az1 : ax1, ds = f === 0 ? (doors[side] || []) : [], ws = wins(a, b, doors[side] || []).filter(c => side === 'N' ? c - 0.9 > xb + 0.3 : side === 'W' || side === 'E' ? c - 0.9 > z0 + 4.4 + 0.5 : true);
         lWall(ax1, az1, ax2, az2, t, top, mat, ds.map(c => gap(c, 3)).concat(ws.map(c => gap(c, 1.8))), 2, base);
         const piece = (c, len, yt, yb) => alongX ? lB(c, fixed, len, t, yt, mat, 2, yb) : lB(fixed, c, t, len, yt, mat, 2, yb);
         for (const c of ws) { piece(c, 1.8, base + 0.95, base); piece(c, 1.8, top, base + 2.3); }    // window: sill below, lintel above
@@ -202,17 +205,40 @@ function buildSnow() {
         for (const c of ws) op(alongX, fixed, c, 1.8, base + 0.95, base + 2.3); for (const c of ds) op(alongX, fixed, c, 3, base, base + 2.4);
       }
     }
-    const xi0 = x0 + t / 2, xi1 = x1 - t / 2, zi0 = z0 + t / 2, zi1 = z1 - t / 2, L = Math.min(w - 1.8, 6.4), n = 10, rise = fh / n, run = L / n, xa = x0 + 0.55, xb = xa + L;
+    const hd = 3 * run - 0.5;                                         // the slab above a flight ends here: low enough that your head clears it (the underside is 2.9 m up) while you are still under it, going up and going down
     const lane = k => (k % 2 === 0 ? [z0 + 0.4, z0 + 2.4] : [z0 + 2.4, z0 + 4.4]);
     const rect = (ax, bx, az, bz, top, minY, m) => { if (bx - ax > 0.01 && bz - az > 0.01) lB((ax + bx) / 2, (az + bz) / 2, bx - ax, bz - az, top, m, 1.6, minY); };
     for (let k = 1; k <= F; k++) {                                   // slab at level k*fh with the hole above flight k-1
-      const k0 = k - 1, dir = k0 % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k0), hx0 = dir > 0 ? xa + 3 * run : xa, hx1 = dir > 0 ? xb : xb - 3 * run, lvl = k * fh;
+      const k0 = k - 1, dir = k0 % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k0), hx0 = dir > 0 ? xa + hd : xa, hx1 = dir > 0 ? xb : xb - hd, lvl = k * fh;
       const roof = k === F, m = roof ? (o.roof || 'snowroof') : 'wood', ax0 = roof ? x0 - t / 2 : xi0, ax1 = roof ? x1 + t / 2 : xi1, az0 = roof ? z0 - t / 2 : zi0, az1 = roof ? z1 + t / 2 : zi1;
       rect(ax0, hx0, az0, az1, lvl, lvl - 0.3, m); rect(hx1, ax1, az0, az1, lvl, lvl - 0.3, m); rect(hx0, hx1, az0, lz0, lvl, lvl - 0.3, m); rect(hx0, hx1, lz1, az1, lvl, lvl - 0.3, m);
     }
     for (let k = 0; k < F; k++) {                                    // stairs
       const dir = k % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k), base = k * fh;
       for (let i = 1; i <= n; i++) { const sx0 = dir > 0 ? xa + (i - 1) * run : xb - i * run; lB(sx0 + run / 2, (lz0 + lz1) / 2, run, lz1 - lz0, base + i * rise, 'wood', 2, base); }
+    }
+    /* railings: a 1 m guard along every open side of a flight (not on the wall side) and around the stair well in the floor above, so you can't walk or fall off the stairs.
+       They are solid for movement (b.rail: you can't vault them) and a thin wooden panel to look at. */
+    const RH = 1.0, RT = 0.1;
+    const rail = (ax, bx, az, bz, top, minY) => { if (bx - ax < 0.01 || bz - az < 0.01) return; B(X((ax + bx) / 2), Z((az + bz) / 2), bx - ax, bz - az, top, null, 1, minY, false); boxes[boxes.length - 1].rail = true; };
+    const drawRail = (xa1, za1, ya, xb1, zb1, yb) => rails.push({ x1: X(xa1), z1: Z(za1), y1: ya, x2: X(xb1), z2: Z(zb1), y2: yb });
+    for (let k = 0; k < F; k++) {
+      const dir = k % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k), base = k * fh, wallN = lz0 - zi0 < 0.2;
+      for (let i = 2; i <= n; i++) {                                 // along the flight (the first step is the way on, from the 2nd on the drop gets real)
+        const sx0 = dir > 0 ? xa + (i - 1) * run : xb - i * run, st = base + i * rise, mn = base + (i - 1) * rise;
+        if (!wallN) rail(sx0, sx0 + run, lz0, lz0 + RT, st + RH, mn);
+        rail(sx0, sx0 + run, lz1 - RT, lz1, st + RH, mn);
+      }
+      const hy = x => base + rise + (dir > 0 ? x - xa : xb - x) / run * rise + RH, xs = dir > 0 ? xa + run : xb - run, xe = dir > 0 ? xb : xa;       // handrail: parallel to the nosings of the steps
+      if (!wallN) drawRail(xs, lz0 + RT / 2, hy(xs), xe, lz0 + RT / 2, hy(xe));
+      drawRail(xs, lz1 - RT / 2, hy(xs), xe, lz1 - RT / 2, hy(xe));
+      /* the stair well in the slab above this flight: a guard on the end where you could walk into it (the other end is where you step off) and on the long sides that don't
+         have a wall or the next flight next to them */
+      const lvl = (k + 1) * fh, hx0 = dir > 0 ? xa + hd : xa, hx1 = dir > 0 ? xb : xb - hd, last = k + 1 >= F;
+      const hz = lvl + RH;
+      if (dir > 0) { rail(hx0 - RT, hx0, lz0, lz1, hz, lvl); drawRail(hx0 - RT / 2, lz0, hz, hx0 - RT / 2, lz1 + RT / 2, hz); } else { rail(hx1, hx1 + RT, lz0, lz1, hz, lvl); drawRail(hx1 + RT / 2, lz0, hz, hx1 + RT / 2, lz1 + RT / 2, hz); }
+      if (dir > 0 && last) { rail(hx0, hx1, lz1, lz1 + RT, hz, lvl); drawRail(hx0, lz1 + RT / 2, hz, hx1, lz1 + RT / 2, hz); }
+      if (dir < 0) { rail(hx0, hx1, lz1, lz1 + RT, hz, lvl); drawRail(hx0, lz1 + RT / 2, hz, hx1, lz1 + RT / 2, hz); if (last) { rail(hx0, hx1, lz0 - RT, lz0, hz, lvl); drawRail(hx0, lz0 - RT / 2, hz, hx1, lz0 - RT / 2, hz); } }
     }
     if (o.parapet !== false) { const ph = F * fh + 1.0, pm = F * fh, e = x1 + t / 2 - 0.15, wx = x0 - t / 2 + 0.15, nn = z0 - t / 2 + 0.15, s = z1 + t / 2 - 0.15;
       lWall(wx, nn, e, nn, 0.3, ph, mat, [], 2, pm); lWall(wx, s, e, s, 0.3, ph, mat, [], 2, pm); lWall(wx, nn, wx, s, 0.3, ph, mat, [], 2, pm); lWall(e, nn, e, s, 0.3, ph, mat, [], 2, pm); }
@@ -329,6 +355,7 @@ setMap('depot');
 
 /* ================= QUERIES / PHYSICS ================= */
 function rayBox(ox, oy, oz, dx, dy, dz, b, tmax) {
+  if (b.rail) return -1;                                              // railings: you can see and shoot through them (they only stop walking)
   let t0 = 0, t1 = tmax, a, c, t;
   if (Math.abs(dx) < 1e-9) { if (ox < b.minX || ox > b.maxX) return -1; } else { a = (b.minX - ox) / dx; c = (b.maxX - ox) / dx; if (a > c) { t = a; a = c; c = t; } if (a > t0) t0 = a; if (c < t1) t1 = c; if (t0 > t1) return -1; }
   if (Math.abs(dy) < 1e-9) { if (oy < b.minY || oy > b.top) return -1; } else { a = (b.minY - oy) / dy; c = (b.top - oy) / dy; if (a > c) { t = a; a = c; c = t; } if (a > t0) t0 = a; if (c < t1) t1 = c; if (t0 > t1) return -1; }
@@ -349,10 +376,11 @@ function hasLOS(ax, ay, az, bx, by, bz) {
   if (hf && rayTerrain(ax, ay, az, ix, iy, iz, len - 0.05) >= 0) return false;
   return true;
 }
+const RAIL_EXTRA = 1.8;
 function resolve(e) {
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
-    if (e.y + STEP >= b.top || e.y + e.h <= b.minY) continue;
+    if (e.y + STEP >= (b.rail ? b.top + RAIL_EXTRA : b.top) || e.y + e.h <= b.minY) continue;      // a railing stops you even in a jump (it only looks 1 m high)
     if (e.x < b.minX - e.r || e.x > b.maxX + e.r || e.z < b.minZ - e.r || e.z > b.maxZ + e.r) continue;
     const cx = clamp(e.x, b.minX, b.maxX), cz = clamp(e.z, b.minZ, b.maxZ);
     const dx = e.x - cx, dz = e.z - cz, d2 = dx * dx + dz * dz;
@@ -361,6 +389,17 @@ function resolve(e) {
     else { const l = e.x - b.minX, r = b.maxX - e.x, u = e.z - b.minZ, n = b.maxZ - e.z, m = Math.min(l, r, u, n);
       if (m === l) e.x = b.minX - e.r; else if (m === r) e.x = b.maxX + e.r; else if (m === u) e.z = b.minZ - e.r; else e.z = b.maxZ + e.r; }
   }
+}
+/* the lowest underside of anything above your head that you are standing / jumping under (a floor slab, a lintel, a roof): a jump must stop there, otherwise the slab pushes you sideways like a wall and you pop out of the building */
+function ceilingAt(e) {
+  let c = 1e9; const head = e.y + e.h;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    if (b.minY < head - 0.3 || b.minY >= c) continue;                    // (a little below the head too: the head may have just gone through during this frame's step)
+    const dx = e.x - clamp(e.x, b.minX, b.maxX), dz = e.z - clamp(e.z, b.minZ, b.maxZ);
+    if (dx * dx + dz * dz < e.r * e.r) c = b.minY;
+  }
+  return c;
 }
 function groundAt(e) {
   let g = hAt(e.x, e.z);
@@ -583,6 +622,6 @@ function unpackSt(d) {
   return { type: 'st', ep: d.getUint16(1, true), x: d.getFloat32(3, true), y: d.getFloat32(7, true), z: d.getFloat32(11, true), yaw: d.getFloat32(15, true),
     pitch: d.getInt16(19, true) / 10000, vx: d.getInt16(21, true) / 100, vz: d.getInt16(23, true) / 100, c: d.getUint8(25), l: d.getInt8(26) / 100 };
 }
-return { get HALF() { return HALF; }, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
+return { get HALF() { return HALF; }, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
   packSnap, unpackSnap, packSt, unpackSt, AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks };
 });
