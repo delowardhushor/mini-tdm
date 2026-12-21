@@ -1023,6 +1023,8 @@ function houseDecor(group, list) {
     if (tall) {
       for (const o of b.ops) {
         const door = o.y0 < 0.5; if (door) doors.push(o);
+        if (!door) { const ym = (o.y0 + o.y1) / 2, h = o.y1 - o.y0;                 // window bars (the opening is closed to walking / jumping, see shared.js)
+          if (o.alongX) { bx(trim, o.x, ym, o.z, o.w, 0.06, 0.1, 1); bx(trim, o.x, ym, o.z, 0.06, h, 0.1, 1); } else { bx(trim, o.x, ym, o.z, 0.1, 0.06, o.w, 1); bx(trim, o.x, ym, o.z, 0.1, h, 0.06, 1); } }
         for (const sd of [-1, 1]) {
           const P = (al, y, sa, sy, dep, out) => o.alongX ? bx(trim, o.x + al, y, o.z + sd * (t / 2 + out), sa, sy, dep, 1) : bx(trim, o.x + sd * (t / 2 + out), y, o.z + al, dep, sy, sa, 1);
           P(-(o.w / 2 + 0.08), (o.y0 + o.y1) / 2 + 0.05, 0.16, o.y1 - o.y0 + 0.1, 0.1, 0.04); P(o.w / 2 + 0.08, (o.y0 + o.y1) / 2 + 0.05, 0.16, o.y1 - o.y0 + 0.1, 0.1, 0.04);

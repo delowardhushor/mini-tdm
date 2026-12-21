@@ -201,6 +201,10 @@ function buildSnow() {
         lWall(ax1, az1, ax2, az2, t, top, mat, ds.map(c => gap(c, 3)).concat(ws.map(c => gap(c, 1.8))), 2, base);
         const piece = (c, len, yt, yb) => alongX ? lB(c, fixed, len, t, yt, mat, 2, yb) : lB(fixed, c, t, len, yt, mat, 2, yb);
         for (const c of ws) { piece(c, 1.8, base + 0.95, base); piece(c, 1.8, top, base + 2.3); }    // window: sill below, lintel above
+        for (const c of ws) {                                                                        // ... and nothing to walk or jump through: an invisible pane (shots, sight and grenades pass, you don't)
+          if (alongX) B(X(c), Z(fixed), 1.8, t, base + 2.3, null, 1, base + 0.95, false); else B(X(fixed), Z(c), t, 1.8, base + 2.3, null, 1, base + 0.95, false);
+          boxes[boxes.length - 1].rail = true;
+        }
         for (const c of ds) piece(c, 3, top, base + 2.4);                                            // door lintel
         for (const c of ws) op(alongX, fixed, c, 1.8, base + 0.95, base + 2.3); for (const c of ds) op(alongX, fixed, c, 3, base, base + 2.4);
       }
@@ -395,7 +399,7 @@ function ceilingAt(e) {
   let c = 1e9; const head = e.y + e.h;
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
-    if (b.minY < head - 0.3 || b.minY >= c) continue;                    // (a little below the head too: the head may have just gone through during this frame's step)
+    if (b.rail || b.minY < head - 0.3 || b.minY >= c) continue;                    // (a little below the head too: the head may have just gone through during this frame's step)
     const dx = e.x - clamp(e.x, b.minX, b.maxX), dz = e.z - clamp(e.z, b.minZ, b.maxZ);
     if (dx * dx + dz * dz < e.r * e.r) c = b.minY;
   }
@@ -515,7 +519,7 @@ function grenadeStep(g, dt) {
       if (ax === 1 && g.y < GR + (gy = hAt(g.x, g.z))) { g.y = GR + gy; hit = ground = true; }
       else if (ax !== 1 && Math.abs(g[k]) > HALF - 0.3) { g[k] = old; hit = true; }
       else for (let i = 0; i < boxes.length; i++) {
-        const b = boxes[i];
+        const b = boxes[i]; if (b.rail) continue;                                   // railings and window panes: a grenade flies through
         if (g.x > b.minX - GR && g.x < b.maxX + GR && g.z > b.minZ - GR && g.z < b.maxZ + GR && g.y > b.minY - GR && g.y < b.top + GR) { g[k] = old; hit = true; break; }
       }
       if (!hit) continue;
