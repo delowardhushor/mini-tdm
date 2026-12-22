@@ -191,7 +191,7 @@ function buildSnow() {
     const wins = (a, b, ds) => { const r = []; for (let c = a + 2.2; c <= b - 2.2; c += 4.0) if (!ds.some(q => Math.abs(q - c) < 2.6)) r.push(c); return r; };
     const ops = [], op = (alongX, fixed, c, ow, y0, y1) => ops.push({ alongX, x: alongX ? X(c) : X(fixed), z: alongX ? Z(fixed) : Z(c), w: ow, y0, y1 });   // window / door openings (for the frames drawn by visuals.js)
     const rails = [];                                                   // railings to draw: { x1, z1, y1, x2, z2, y2 } = both ends of the handrail (world), see visuals.js
-    buildings.push({ kind: 'tall', cx, cz, w, d, F, fh, t, ops, rails });
+    const bld = { kind: 'tall', cx, cz, w, d, F, fh, t, ops, rails, rot }; buildings.push(bld);      // (bld.entry / route / roofHole are filled in below: they are only for the bots)
     const land = w >= 12 ? 1.9 : 1.0;                                // free floor in front of the bottom step (so you can walk up to the stairs), also the landing at the top of the 2nd flight
     const xi0 = x0 + t / 2, xi1 = x1 - t / 2, zi0 = z0 + t / 2, zi1 = z1 - t / 2, L = Math.min(w - t - land - 1.2, 6.4), n = 10, rise = fh / n, run = L / n, xa = xi0 + land, xb = xa + L;
     for (let f = 0; f < F; f++) {
@@ -212,6 +212,20 @@ function buildSnow() {
       const k0 = k - 1, dir = k0 % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k0), hx0 = dir > 0 ? xa + hd : xa, hx1 = dir > 0 ? xb : xb - hd, lvl = k * fh;
       const roof = k === F, m = roof ? (o.roof || 'snowroof') : 'wood', ax0 = roof ? x0 - t / 2 : xi0, ax1 = roof ? x1 + t / 2 : xi1, az0 = roof ? z0 - t / 2 : zi0, az1 = roof ? z1 + t / 2 : zi1;
       rect(ax0, hx0, az0, az1, lvl, lvl - 0.3, m); rect(hx1, ax1, az0, az1, lvl, lvl - 0.3, m); rect(hx0, hx1, az0, lz0, lvl, lvl - 0.3, m); rect(hx0, hx1, lz1, az1, lvl, lvl - 0.3, m);
+    }
+    {                                                               // where the bots walk: the foot of the stairs, then up every flight, off the last one onto the roof (world coordinates; y = floor level there)
+      const zc = k => (lane(k)[0] + lane(k)[1]) / 2, route = [];
+      for (let k = 0; k < F; k++) {
+        const dir = k % 2 === 0 ? 1 : -1, xs = dir > 0 ? xa : xb, xe = dir > 0 ? xb : xa;
+        route.push({ x: X(xs + dir * 0.15), z: Z(zc(k)), y: k * fh }, { x: X(xe - dir * 0.25), z: Z(zc(k)), y: (k + 1) * fh });
+        if (k < F - 1) route.push({ x: X(xe + dir * 0.7), z: Z(zc(k)), y: (k + 1) * fh }, { x: X(xe + dir * 0.7), z: Z(zc(k + 1)), y: (k + 1) * fh });          // walk past the end of the flight, turn into the next lane, back onto the next flight
+      }
+      const kl = F - 1, dl = kl % 2 === 0 ? 1 : -1, xl = dl > 0 ? xb : xa, [lz0l, lz1l] = lane(kl);
+      route.push({ x: X(xl + dl * 0.9), z: Z(zc(kl)), y: F * fh }, { x: X(xl + dl * 0.9), z: Z(0), y: F * fh });          // off the stairs, then to the middle of the roof (away from the stair well)
+      bld.route = route; bld.entry = { x: X(xa - land / 2), z: Z(z0 + 1.4) };
+      bld.doorIn = []; for (const [side, c] of Object.entries(doors).flatMap(([sd, l]) => l.map(c => [sd, c]))) bld.doorIn.push(side === 'N' ? { x: X(c), z: Z(z0 + 1.7) } : side === 'S' ? { x: X(c), z: Z(z1 - 1.7) } : side === 'W' ? { x: X(x0 + 1.7), z: Z(c) } : { x: X(x1 - 1.7), z: Z(c) });    // just inside every ground-floor door
+      const hx0l = dl > 0 ? xa + hd : xa, hx1l = dl > 0 ? xb : xb - hd, qa = X(hx0l - 0.6), qb = X(hx1l + 0.6), qc = Z(lz0l - 0.6), qd = Z(lz1l + 0.6);
+      bld.roofHole = { minX: Math.min(qa, qb), maxX: Math.max(qa, qb), minZ: Math.min(qc, qd), maxZ: Math.max(qc, qd) };     // the stair well in the roof (+ a margin)
     }
     for (let k = 0; k < F; k++) {                                    // stairs
       const dir = k % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k), base = k * fh;
@@ -625,6 +639,6 @@ function unpackSt(d) {
   return { type: 'st', ep: d.getUint16(1, true), x: d.getFloat32(3, true), y: d.getFloat32(7, true), z: d.getFloat32(11, true), yaw: d.getFloat32(15, true),
     pitch: d.getInt16(19, true) / 10000, vx: d.getInt16(21, true) / 100, vz: d.getInt16(23, true) / 100, c: d.getUint8(25), l: d.getInt8(26) / 100 };
 }
-return { get HALF() { return HALF; }, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
+return { get HALF() { return HALF; }, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, cellOf, blockedAt: (x, z) => grid[cellOf(x, z)] === 1, lineClear, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
   packSnap, unpackSnap, packSt, unpackSt, AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks, MOLO_R, MOLO_TIME, MOLO_FUSE, MOLO_FADE };
 });

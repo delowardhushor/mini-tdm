@@ -104,7 +104,7 @@ let ents = [], T = 0, state = 'lobby', matchLeft = MATCH_TIME, endT = 0, score =
 let nextId = 1, joinCounter = 0, nextGid = 1;
 function mkRoom(name) {
   return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: PICKABLE.slice(), leaderId: -1, bots: true, marks: true, map: MAP_IDS[0], res: new Map(), matchNo: 0,   // loadout = weapons the leader enabled; map = which map the match is played on
-    mode: 'quick', round: 0, phase: 'live', phaseT: 0, roundEnd: 0, loot: [], smokes: [], fires: [], zone: null };       // mode: 'quick' (TDM, respawns) | 'classic' (rounds, loot, knock, zone)
+    mode: 'quick', round: 0, phase: 'live', phaseT: 0, roundEnd: 0, loot: [], smokes: [], fires: [], zone: null, intel: [new Map(), new Map()], claim: new Map(), sq: [null, null], radarT: 0, nadeT: [-99, -99] };       // intel / claim / sq = what the bots know, their camping spots, their squad plans · mode: 'quick' (TDM, respawns) | 'classic' (rounds, loot, knock, zone)
 }
 const classic = () => !!R && R.mode === 'classic';
 function enter(room) { R = room; S.setMap(room.map); ents = room.ents; T = room.T; state = room.state; matchLeft = room.matchLeft; endT = room.endT; score = room.score; grenades = room.grenades; loadout = room.loadout; }
@@ -116,7 +116,7 @@ const BOT_NAMES = [['Alpha', 'Bravo', 'Charlie', 'Delta'], ['Raider', 'Viper', '
 
 function mkEnt(name, team, bot) {
   return { id: nextId++, join: joinCounter++, name, team, bot, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, h: 1.8, r: 0.4, hp: 100, alive: false, kills: 0, deaths: 0,
-    crouch: false, prone: false, speed: 0, lean: 0, nades: 0, smokes: 0, molos: 0, lastMark: -99, burnUntil: 0, burnBy: null, burnT: 0, lastNade: -99, cook: null, ep: 0, respawnT: 0, lastDamageT: -99, protT: 0, lastFire: -99, weapon: 'rifle', wpnReady: 0, hist: [], ws: null,
+    crouch: false, prone: false, speed: 0, lean: 0, nades: 0, smokes: 0, molos: 0, lastMark: -99, smokeT: -99, burnUntil: 0, burnBy: null, burnT: 0, lastNade: -99, cook: null, ep: 0, respawnT: 0, lastDamageT: -99, protT: 0, lastFire: -99, weapon: 'rifle', wpnReady: 0, hist: [], ws: null,
     inv: null, knocked: false, khp: 0, knockN: 0, knockedBy: null, reviver: null, revive: null, heal: null, rl: null };   // Classic: inventory, knocked state, revive / heal / reload in progress
 }
 const newInv = () => ({ guns: [], melee: null, mag: {}, ammo: {}, med: 0, band: 0, vest: 0, helm: 0 });
@@ -151,7 +151,7 @@ function respawn(e, at) {
   e.yaw = e.team === 0 ? 0 : Math.PI; e.pitch = 0; e.lastDamageT = -99; e.ep++; e.protT = T + SPAWN_PROT; e.hist.length = 0; e.nades = NADE_COUNT; e.smokes = 1; e.molos = 2; e.lean = 0; e.cook = null; e.burnUntil = 0;
   e.knocked = false; e.khp = 0; e.knockN = 0; e.knockedBy = null; e.reviver = null; e.revive = null; e.heal = null; e.rl = null;
   if (classic()) { e.inv = newInv(); if (CLASSIC_GUN_LOOT) { e.nades = 0; e.smokes = 0; e.molos = 0; e.weapon = 'fists'; } } else e.inv = null;      // Classic with gun loot: empty hands, everything is on the ground
-  if (e.bot) { if (!gunLoot(e)) e.weapon = loadout[(Math.random() * loadout.length) | 0]; Object.assign(e, { target: null, visible: false, path: [], burstLeft: 0, idleT: rand(0.2, 1.5), reactT: 0, stuckT: 0, lootGoal: null, lootT: 0, goKey: '' }); }
+  if (e.bot) { botReset(e); if (!e.wpns) botRole(e); if (!gunLoot(e)) e.weapon = e.wpns[0]; }
   else {
     if (!gunLoot(e) && !loadout.includes(e.weapon)) e.weapon = loadout[0];
     send(e, { type: 'spawn', x: rnd2(e.x), y: rnd2(e.y), z: rnd2(e.z), yaw: e.yaw, ep: e.ep, n: e.nades, s: e.smokes, mo: e.molos, w: e.weapon, prot: SPAWN_PROT });   // you respawn with the weapon you died with
@@ -170,8 +170,8 @@ function addBot(team) {
   const b = mkEnt(name, team, true);
   Object.assign(b, { target: null, visible: false, reactT: 0, scanT: rand(0, 0.2), lastKnown: { x: 0, z: 0 }, lastSeen: -99, path: [], pathT: 0, idleT: 0,
     strafe: 1, strafeT: 0, burstLeft: 0, pauseT: 0, fireCD: 0, nadeCD: rand(8, 20), moloCD: rand(6, 20), stuckT: 0, sx: 0, sz: 0, sT: 0, diff: rand(0.85, 1.15), lootGoal: null, lootT: 0, goKey: '' });
-  ents.push(b);
-  if (classic() && state === 'playing') { b.alive = false; b.inv = newInv(); }       // a bot that fills a seat in the middle of a Classic round waits for the next round
+  botRole(b); ents.push(b);
+  if (classic() && state === 'playing') { b.alive = false; b.inv = newInv(); botReset(b); }       // a bot that fills a seat in the middle of a Classic round waits for the next round
   else respawn(b);
   return b;
 }
@@ -190,6 +190,7 @@ function balanceBots() {
 function botMuzzle(b) { const s = -Math.sin(b.yaw), c = -Math.cos(b.yaw); return [b.x + s * 0.95 + Math.cos(b.yaw) * 0.05, b.y + 1.2, b.z + c * 0.95 - Math.sin(b.yaw) * 0.05]; }
 /* bots use the same weapons as the match loadout. [near, far, maxFire]: back off under `near`, walk closer beyond `far`, shoot up to `maxFire` metres.
    BOT_HIT: [base, per-metre loss, min, max] hit chance. Bot damage is scaled down so they stay beatable. */
+const SHOT_HEARD = { rifle: 72, ak47: 75, uzi: 52, shotgun: 60, sniper: 100 };                  // how far a shot is heard (metres)
 const BOT_RANGE = { rifle: [10, 30, 62], ak47: [10, 30, 60], uzi: [5, 20, 38], shotgun: [2.5, 11, 22], sniper: [30, 60, 80], knife: [0, 1.3, 2.5], pan: [0, 1.3, 2.7], fists: [0, 1.1, 2.2] };
 const BOT_HIT = { rifle: [0.62, 0.0085, 0.1, 0.6], ak47: [0.58, 0.0085, 0.1, 0.55], uzi: [0.5, 0.01, 0.08, 0.5], shotgun: [0.85, 0.05, 0.04, 0.8], sniper: [0.85, 0.003, 0.45, 0.85] };
 function botShoot(b, t, d) {
@@ -202,9 +203,10 @@ function botShoot(b, t, d) {
   }
   if (gunLoot(b)) { if ((b.inv.mag[W.id] | 0) <= 0) return; b.inv.mag[W.id]--; }     // Classic with gun loot: bots count their bullets too
   const [mx, my, mz] = botMuzzle(b);
+  hearSound(mx, my, mz, b.team, SHOT_HEARD[W.id] || 70, 'shot', b.id, 2);
   const tx = t.x, ty = t.y + midH(t), tz = t.z;
   const moving = Math.hypot(t.vx, t.vz) > 1.5, H = BOT_HIT[W.id] || BOT_HIT.rifle;
-  let p = clamp(H[0] - d * H[1], H[2], H[3]) * b.diff; if (moving) p *= 0.72; if (t.crouch) p *= 0.85; if (t.prone) p *= 0.8;
+  let p = clamp(H[0] - d * H[1], H[2], H[3]) * b.diff; if (moving) p *= 0.72; if (t.crouch) p *= 0.85; if (t.prone) p *= 0.8; p *= b.speed < 0.6 ? 1.12 : b.speed > 3 ? 0.82 : 1;     // standing still shoots better than running
   const los = hasLOS(mx, my, mz, tx, ty, tz) && !smokeBlocks(R.smokes, T, mx, my, mz, tx, ty, tz), n = W.pellets || 1, dmgMul = W.id === 'sniper' ? 0.5 : 0.33;
   let total = 0, anyHead = false;
   for (let i = 0; i < n; i++) {
@@ -224,76 +226,361 @@ function botShoot(b, t, d) {
   }
   if (total > 0) hurt(t, b, total, anyHead);
 }
-function pickWaypoint(b) {
-  const r = Math.random(); let wx, wz;
-  if (r < 0.55) { const p = POIS[(Math.random() * POIS.length) | 0]; wx = p[0] + rand(-4, 4); wz = p[1] + rand(-4, 4); }
-  else if (r < 0.85) { wx = rand(-0.83, 0.83) * S.HALF; wz = (b.team === 0 ? -1 : 1) * rand(0.13, 0.77) * S.HALF; }
-  else { wx = rand(-0.92, 0.92) * S.HALF; wz = rand(-0.92, 0.92) * S.HALF; }
-  b.path = findPath(b.x, b.z, wx, wz);
-}
 function followPath(b, speed) {
   while (b.path.length) { const n = b.path[0]; if (Math.hypot(n.x - b.x, n.z - b.z) < 0.7) b.path.shift(); else break; }
   if (!b.path.length) return null;
   const n = b.path[0], dx = n.x - b.x, dz = n.z - b.z, d = Math.hypot(dx, dz) || 1;
   return [dx / d * speed, dz / d * speed];
 }
+
+/* ================= BOT BRAIN =================
+   Bots try to play like people:
+   · roles by weapon: ONE sniper per team (camps far away, switches to a sidearm up close), everybody else an assault / SMG / shotgun player. No pans, no knives.
+   · they stay together: a squad anchor (the team's centre, humans count more) and a leash; they camp in buildings / on roofs (up the stairs) / behind cover near it.
+   · Classic: while their team has fewer players than the enemy they HOLD (wait in cover, let the enemy come); once they are ahead (or the round is old) they PUSH.
+   · they only know what a person would know: what they see (field of view, walls, smoke) and what they hear (footsteps, shots, blasts through walls). Heard / seen enemies
+     become "intel" the whole squad shares (a spot + how unsure it is); with ENEMY MARKERS on they also get the markers' information (enemies within 55 m).
+   · fights: peek-and-hide from cover instead of strafing in the open; low health = more hiding. A teammate goes down: the closest bot throws a smoke on them, then revives. */
+const BOT_RUN = 5.2, BOT_SPRINT = 7.4, BOT_WALK = 3.0, BOT_SNEAK = 2.4;           // metres a second (people: 5.3 run, 8.2 sprint, 2.6 crouch-walk)
+const BOT_FOV = 1.25, INTEL_LIFE = 14, HOLD_FIRST = 70, PUSH_AFTER = 130, ASSAULT_W = { rifle: 4, ak47: 3, uzi: 2.2, shotgun: 1.4 }, SIDEARM = ['uzi', 'rifle', 'ak47', 'shotgun'];
+function botRole(b) {                                                   // what this bot plays: sets b.role and b.wpns (primary first, sidearm second)
+  const guns = loadout.filter(id => WBY[id] && !WBY[id].melee), autos = guns.filter(g => g !== 'sniper');
+  if (!guns.length) { b.role = 'assault'; b.wpns = [loadout[0] || 'fists']; return; }
+  const sniperOnTeam = ents.some(e => e !== b && e.bot && e.team === b.team && e.role === 'sniper');
+  if (guns.includes('sniper') && (!autos.length || (!sniperOnTeam && Math.random() < 0.85))) { const side = SIDEARM.find(g => autos.includes(g)); b.role = 'sniper'; b.wpns = side ? ['sniper', side] : ['sniper']; return; }
+  const w = {}; for (const g of autos) w[g] = ASSAULT_W[g] || 2;
+  const g = pickW(w); b.role = g === 'uzi' || g === 'shotgun' ? 'rusher' : 'assault'; b.wpns = [g];
+}
+function botStance(b, p) { if (b.crouch === (p > 0) && b.prone === (p === 2)) return; b.crouch = p > 0; b.prone = p === 2; b.h = POSE_H[p]; }
+function botRelease(b) { if (b.spotI >= 0 && R.claim.get(b.spotI) === b.id) R.claim.delete(b.spotI); b.spotI = -1; b.spot = null; }
+function botReset(b) {                                                  // (re)spawn: forget everything
+  botRelease(b);
+  Object.assign(b, { target: null, visible: false, path: [], burstLeft: 0, idleT: rand(0.2, 1.5), reactT: 0, stuckT: 0, lootGoal: null, lootT: 0, goKey: '',
+    spot: null, spotI: -1, spotT: 0, spotKey: '', legs: null, legI: 0, legKey: '', legT: 0, regroup: false, cs: 'hide', csT: rand(0.3, 1), cover: null, coverT: -9, coverG: [0, 0], alertT: -9, alertYaw: 0,
+    wphase: rand(0, 6), settleT: 0, wsT: -9, navFail: 0, skipSpots: new Set(), hurtAcc: 0, lastHurtT: -9, fightClose: false, smokeWait: -9, lastSeen: -99 });
+  botStance(b, 0);
+}
+
+/* ---- what the team knows ---- */
+function addIntel(team, x, z, u, k, key) {                              // the team learned that an enemy is around (x, z), give or take u metres
+  const m = R.intel[team], o = m.get(key);
+  if (o && o.k === 'seen' && k !== 'seen' && T - o.t < 1.2) return;     // an exact sighting a moment ago beats a noise
+  if (u > 0.01) { x += rand(-u, u) * 0.7; z += rand(-u, u) * 0.7; }
+  m.set(key, { x, z, t: T, u, k, clr: false });
+}
+function hearSound(x, y, z, team, r, k, key, u0 = 2) {                  // something loud happened at (x,y,z) (made by `team`): the enemy bots in earshot learn about it (walls halve the range)
+  const other = 1 - team; let best = 1e9;
+  for (const b of ents) {
+    if (!b.bot || b.team !== other || !b.alive || b.knocked || b.away) continue;
+    const d = Math.hypot(b.x - x, b.z - z); if (d > r || d >= best) continue;
+    if (d > 5 && d > r * 0.5 && !hasLOS(x, y + 1.2, z, b.x, b.y + 1.2, b.z)) continue;
+    best = d;
+  }
+  if (best < 1e8) addIntel(other, x, z, u0 + best * 0.12, k, key);
+}
+function stepSound(e, dt) {                                             // footsteps: running is heard far, creeping hardly at all
+  const sp = e.speed, r = e.prone ? (sp > 0.6 ? 2 : 0) : e.crouch ? (sp > 1.2 ? 6 : 0) : sp > 6 ? 34 : sp > 3.4 ? 22 : sp > 1.2 ? 10 : 0;
+  if (!r) { e.stepAcc = 0; return; }
+  e.stepAcc = (e.stepAcc || 0) - dt; if (e.stepAcc > 0) return; e.stepAcc = 0.42;
+  hearSound(e.x, e.y, e.z, e.team, r, 'step', e.id, 2.5);
+}
+function radar(dt) {                                                    // ENEMY MARKERS on: bots get what the markers show (enemies within 55 m, not through smoke)
+  if (T < (R.radarT || 0)) return; R.radarT = T + 1.2;
+  for (const e of ents) {
+    if (e.away || !e.alive) continue; const team = 1 - e.team;
+    for (const b of ents) {
+      if (!b.bot || b.team !== team || !b.alive || b.knocked || b.away || Math.hypot(b.x - e.x, b.z - e.z) > 55) continue;
+      if (!smokeBlocks(R.smokes, T, b.x, b.y + 1.6, b.z, e.x, e.y + 1.3, e.z)) addIntel(team, e.x, e.z, 2.5, 'radar', e.id);
+      break;
+    }
+  }
+}
+function bestIntel(b) {                                                 // the most interesting fresh lead for this bot (or null)
+  let best = null, bs = -1e9;
+  for (const o of R.intel[b.team].values()) {
+    const age = T - o.t; if (age > INTEL_LIFE || o.clr) continue;
+    const d = Math.hypot(o.x - b.x, o.z - b.z), s = -age * 1.5 - d * 0.12 + (o.k === 'seen' ? 8 : 0);
+    if (s > bs) { bs = s; best = o; }
+  }
+  return best;
+}
+function threatNear(team, x, z, rad) { for (const o of R.intel[team].values()) if (T - o.t < 10 && !o.clr && Math.hypot(o.x - x, o.z - z) < rad) return true; return false; }
+function smokeAt(x, z) { for (const s of R.smokes) { const r = S.smokeRadius(s, T) * 0.85; if (r > 2 && Math.hypot(s.x - x, s.z - z) < r) return true; } return false; }
+
+/* ---- the squad: anchor, plan (hold / push), where to push ---- */
+function squadInfo(team) {
+  let q = R.sq[team]; if (q && T - q.t < 0.4) return q;
+  if (!q) q = R.sq[team] = { t: -9, goal: null, ax: 0, az: team === 0 ? S.spawnZ : -S.spawnZ, up: 0, en: 0, push: false };
+  let up = 0, en = 0, ax = 0, az = 0, aw = 0;
+  for (const e of ents) {
+    if (e.away || !e.alive) continue;
+    if (e.team !== team) { en += e.knocked ? 0.4 : 1; continue; }
+    if (e.knocked) continue;
+    const w = e.bot ? 1 : 2; up++; ax += e.x * w; az += e.z * w; aw += w;                  // the anchor leans towards the humans: bots stay around them
+  }
+  q.t = T; q.up = up; q.en = en; if (aw) { q.ax = ax / aw; q.az = az / aw; }
+  const el = classic() ? ROUND_TIME - (R.roundEnd - T) : 999;
+  q.push = !classic() || en < 1.5 || up > en + 0.1 || el > PUSH_AFTER || (up >= en && el > HOLD_FIRST);   // behind: wait for them · level: wait a while · ahead (or time is running out): go
+  if (!q.push) q.goal = null;
+  else if (!q.goal || T > q.goal.until || Math.hypot(q.ax - q.goal.x, q.az - q.goal.z) < 9) q.goal = pickGoal(team, q);
+  return q;
+}
+function pickGoal(team, q) {                                            // the next place the squad pushes to: a point of interest further towards the enemy
+  const ep = p => (team === 0 ? -p[1] : p[1]) / S.HALF, cur = q.goal ? q.goal.p : -0.25;
+  let c = POIS.filter(p => { const d = Math.hypot(p[0] - q.ax, p[1] - q.az); return d > 9 && d < 75 && ep(p) > cur - 0.15 && ep(p) < cur + 0.7; });
+  if (!c.length) c = POIS.slice();
+  const p = c[(Math.random() * c.length) | 0];
+  return { x: p[0], z: p[1], p: ep(p), until: T + 28 };
+}
+
+/* ---- camping places (worked out once per map): roofs you can climb to, rooms inside buildings that look outside, ground next to cover ---- */
+const campCache = {};
+function campSpots() {
+  const id = S.map; if (campCache[id]) return campCache[id];
+  const out = [], look = (x, y, z, h) => {                              // how far you can see from here (16 directions, eye h above y)
+    let sum = 0, far = 0, open = 0;
+    for (let k = 0; k < 16; k++) { const a = k * Math.PI / 8, t = S.rayWorld({ x, y: y + h, z }, { x: Math.cos(a), y: 0, z: Math.sin(a) }, 90); sum += t; if (t > far) far = t; if (t > 28) open++; }
+    return { sight: sum / 16, far, open };
+  };
+  const add = (k, x, y, z, bi, h) => { const v = look(x, y, z, h); out.push({ k, x, y, z, bi, sight: v.sight, far: v.far, open: v.open }); return v; };
+  S.buildings.forEach((bd, bi) => {
+    const x0 = bd.cx - bd.w / 2, x1 = bd.cx + bd.w / 2, z0 = bd.cz - bd.d / 2, z1 = bd.cz + bd.d / 2;
+    for (let x = x0 + 1.4; x <= x1 - 1.4; x += 2.4) for (let z = z0 + 1.4; z <= z1 - 1.4; z += 2.4) {              // inside (ground floor): only where you can see out
+      const y = S.heightAt(x, z); if (!spotFree(x, z, y) || S.blockedAt(x, z)) continue;
+      const v = look(x, y, z, 1.2); if (v.open >= 2) out.push({ k: 'in', x, y, z, bi, sight: v.sight, far: v.far, open: v.open });
+    }
+    if (bd.kind !== 'tall') return;
+    const ry = bd.F * bd.fh, hole = bd.roofHole, hub = bd.route[bd.route.length - 1], ex = bd.w / 2 - 0.6, ez = bd.d / 2 - 0.6;
+    const inHole = (x, z, m) => x > hole.minX - m && x < hole.maxX + m && z > hole.minZ - m && z < hole.maxZ + m;
+    const pts = []; for (let t = -ex; t <= ex + 0.01; t += 3) pts.push([bd.cx + t, bd.cz - ez], [bd.cx + t, bd.cz + ez]); for (let t = -ez + 3; t < ez - 0.5; t += 3) pts.push([bd.cx - ex, bd.cz + t], [bd.cx + ex, bd.cz + t]);
+    for (const [x, z] of pts) {                                         // on the roof (along the low wall): reachable only if the way from the middle of the roof does not cross the stair well
+      if (!spotFree(x, z, ry) || inHole(x, z, 0.6)) continue;
+      let ok = true; for (let s = 0; s <= 1.001 && ok; s += 0.05) if (inHole(hub.x + (x - hub.x) * s, hub.z + (z - hub.z) * s, 0.45)) ok = false;
+      if (ok) add('roof', x, ry, z, bi, 1.3);
+    }
+  });
+  const cover = (x, z, y) => { let d = 99; for (const b of S.boxes) { if (b.rail || b.top < y + 0.9 || b.minY > y + 1) continue; d = Math.min(d, Math.hypot(Math.max(b.minX - x, 0, x - b.maxX), Math.max(b.minZ - z, 0, z - b.maxZ))); } return d; };
+  const H = S.HALF - 3;
+  for (let x = -H; x <= H; x += 4.5) for (let z = -H; z <= H; z += 4.5) {            // outdoors, right next to something you can duck behind
+    const y = S.heightAt(x, z); if (S.blockedAt(x, z) || !spotFree(x, z, y)) continue;
+    if (S.boxes.some(b => b.minY > y + 1.7 && b.minY < y + 6 && x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ)) continue;
+    const c = cover(x, z, y); if (c > 1.9 || c < 0.5) continue;
+    const v = look(x, y, z, 1.1); if (v.far >= 32) out.push({ k: 'cover', x, y, z, bi: -1, sight: v.sight, far: v.far, open: v.open });
+  }
+  return (campCache[id] = out);
+}
+function botSpot(b, cx, cz, maxD) {                                     // a camping place near (cx, cz) that suits the role and that nobody else has taken (keeps the current one if it is still good)
+  const SP = campSpots(), snip = b.role === 'sniper'; let best = -1, bs = -1e9;
+  for (let i = 0; i < SP.length; i++) {
+    const p = SP[i]; if (b.skipSpots.has(i)) continue;
+    const d = Math.hypot(p.x - cx, p.z - cz); if (d > maxD) continue;
+    const owner = R.claim.get(i); if (owner && owner !== b.id && ents.some(e => e.id === owner && e.alive && !e.knocked && !e.away)) continue;
+    let s;
+    if (snip) s = p.far * 0.8 + (p.k === 'roof' ? 38 : p.k === 'in' ? 8 : 0) - d * 0.3;
+    else if (b.role === 'rusher') s = (p.k === 'in' ? 26 + p.open * 1.5 : p.k === 'cover' ? 16 : 5) - d * 0.7;
+    else s = (p.k === 'in' ? 20 + p.open * 2 : p.k === 'cover' ? 15 + p.sight * 0.08 : 6) - d * 0.6;
+    s += rand(0, 9) + (i === b.spotI ? 10 : 0);
+    if (s > bs) { bs = s; best = i; }
+  }
+  return best;
+}
+
+/* ---- walking: a goal is a list of legs (A* over the ground, or straight lines for stairs / roofs) ---- */
+const tallOf = b => S.buildings.find(bd => bd.kind === 'tall' && Math.abs(b.x - bd.cx) < bd.w / 2 + 0.5 && Math.abs(b.z - bd.cz) < bd.d / 2 + 0.5);
+function botGoTo(b, key, x, z, sp) {                                    // plan a walk to (x, z) (sp: a roof spot, climb the stairs first). Nothing changes while the key stays the same.
+  if (b.legKey === key) return; b.legKey = key; b.legI = 0; b.legT = T; b.path = []; b.pathT = 0; b.navFail = 0;
+  const legs = [], upstairs = b.y - S.heightAt(b.x, b.z) > 1.2, here = upstairs ? tallOf(b) : null;
+  if (here && !(sp && sp.k === 'roof' && S.buildings[sp.bi] === here)) for (let i = here.route.length - 1; i >= 0; i--) legs.push({ x: here.route[i].x, z: here.route[i].z, d: 1 });    // come down the way you went up
+  if (sp && sp.k === 'roof') {
+    const bd = S.buildings[sp.bi];
+    if (here !== bd) { legs.push({ x: bd.entry.x, z: bd.entry.z, near: bd }); for (const w of bd.route) legs.push({ x: w.x, z: w.z, d: 1 }); }
+    else legs.push({ x: bd.route[bd.route.length - 1].x, z: bd.route[bd.route.length - 1].z, d: 1 });
+    legs.push({ x, z, d: 1 });
+  } else legs.push({ x, z });
+  b.legs = legs;
+}
+function botStep(b, spd) {                                              // the velocity that follows the current plan, or null when it is done
+  for (let n = 0; n < 4; n++) {
+    const L = b.legs && b.legs[b.legI]; if (!L) return null;
+    const dx = L.x - b.x, dz = L.z - b.z, d = Math.hypot(dx, dz);
+    if (L.d) { if (d < 0.55) { b.legI++; b.legT = T; continue; } return [dx / d * spd, dz / d * spd]; }
+    if (!L.on) {
+      L.on = true; b.path = findPath(b.x, b.z, L.x, L.z); b.pathT = 2;
+      if (L.near) { const end = b.path[b.path.length - 1];
+        if (!end || Math.hypot(end.x - L.x, end.z - L.z) > 2) { const di = L.near.doorIn.slice().sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))[0];      // the way to the stairs is blocked on the grid: through a door, then straight
+          if (di) { b.legs.splice(b.legI, 1, { x: di.x, z: di.z, on: true }, { x: L.x, z: L.z, d: 1 }); b.path = findPath(b.x, b.z, di.x, di.z); continue; } } }
+    }
+    while (b.path.length && Math.hypot(b.path[0].x - b.x, b.path[0].z - b.z) < 0.7) b.path.shift();
+    if (!b.path.length) {
+      if (d < 1.6) { b.legI++; b.legT = T; continue; }
+      if (b.pathT <= 0) { b.path = findPath(b.x, b.z, L.x, L.z); b.pathT = 1.5; }
+      if (!b.path.length) { const s = Math.min(spd, 3); return [dx / d * s, dz / d * s]; }
+    }
+    const n2 = b.path[0], ddx = n2.x - b.x, ddz = n2.z - b.z, dd = Math.hypot(ddx, ddz) || 1; return [ddx / dd * spd, ddz / dd * spd];
+  }
+  return null;
+}
+const botArrived = b => !b.legs || b.legI >= b.legs.length;
+
+/* ---- fighting from cover ---- */
+function botFindCover(b, gx, gz, near, maxFire) {                       // { hx, hz: a hiding place, px, pz: where you step out to shoot }
+  const gy = S.heightAt(gx, gz) + 1.4; let best = null, bs = 1e9;
+  for (let i = 0; i < 14; i++) {
+    const a = Math.random() * Math.PI * 2, r = rand(2.5, 11), hx = b.x + Math.cos(a) * r, hz = b.z + Math.sin(a) * r;
+    if (Math.abs(hx) > S.HALF - 3 || Math.abs(hz) > S.HALF - 3 || S.blockedAt(hx, hz)) continue;
+    const dT = Math.hypot(hx - gx, hz - gz); if (dT < near + 2 || dT > maxFire - 4) continue;
+    const hy = S.heightAt(hx, hz); if (hasLOS(hx, hy + 1.1, hz, gx, gy, gz) || !S.lineClear(b.x, b.z, hx, hz)) continue;           // you must not be seen there
+    const ux = (gx - hx) / dT, uz = (gz - hz) / dT;
+    for (const sg of [1, -1]) {
+      const k = rand(1.4, 2.6) * sg, px = hx - uz * k, pz = hz + ux * k;
+      if (S.blockedAt(px, pz) || !S.lineClear(hx, hz, px, pz) || !hasLOS(px, S.heightAt(px, pz) + 1.6, pz, gx, gy, gz)) continue;   // ...but one step sideways you see them
+      const cost = Math.hypot(hx - b.x, hz - b.z) + Math.abs(dT - 24) * 0.25 + Math.random() * 3; if (cost < bs) { bs = cost; best = { hx, hz, px, pz }; } break;
+    }
+  }
+  return best;
+}
+function botPeek(b, gx, gz, dt, m, near, maxFire) {                    // hide behind cover, step out, shoot a burst, hide again. false = no cover around
+  if (b.y - S.heightAt(b.x, b.z) > 1.2) return false;
+  if (!b.cover || (b.cs === 'hide' && T - b.coverT > 4) || Math.hypot(gx - b.coverG[0], gz - b.coverG[1]) > 10) { b.cover = botFindCover(b, gx, gz, near, maxFire); b.coverT = T; b.coverG = [gx, gz]; }
+  const c = b.cover; if (!c) return false;
+  const low = b.hp < 38; b.csT -= dt; let tx, tz;
+  if (b.cs === 'peek') {
+    tx = c.px; tz = c.pz; m.stance = 0;
+    if (b.csT <= 0 || (b.hurtAcc >= 2 && T - b.lastHurtT < 0.3)) { b.cs = 'hide'; b.csT = low ? rand(2.5, 4.5) : rand(0.8, 2.2); }
+  } else {
+    tx = c.hx; tz = c.hz; m.stance = 1;
+    if (b.csT <= 0 && Math.hypot(c.hx - b.x, c.hz - b.z) < 1.0) { b.cs = 'peek'; b.csT = low ? rand(0.6, 1.2) : rand(1.6, 3.2); b.coverT = T; }
+  }
+  const dx = tx - b.x, dz = tz - b.z, d = Math.hypot(dx, dz);
+  if (d > 0.35) { const s = Math.min(m.stance ? BOT_WALK : BOT_RUN, d * 4 + 1); m.vx = dx / d * s; m.vz = dz / d * s; }
+  return true;
+}
+
+function botCombat(b, t, vis, d, dt, m, sq) {
+  if (b.heal) cancelHeal(b); if (b.revive) cancelRevive(b);
+  const gx = vis ? t.x : b.lastKnown.x, gz = vis ? t.z : b.lastKnown.z, dx = gx - b.x, dz = gz - b.z, wantYaw = Math.atan2(-dx, -dz);
+  m.yaw = wantYaw;
+  if (b.wpns.length > 1 && T >= b.wpnReady && T - b.wsT > 1.5) {          // sniper: sidearm when it gets close, sniper again when it is far
+    const w = d < 17 ? b.wpns[1] : d > 30 ? b.wpns[0] : b.weapon;
+    if (w !== b.weapon) { b.weapon = w; b.wpnReady = T + 0.55; b.wsT = T; b.reactT = Math.max(b.reactT, 0.35); }
+  }
+  const W = WBY[b.weapon] || WBY.rifle, [near, far, maxFire] = BOT_RANGE[W.id] || BOT_RANGE.rifle, spd = W.melee ? 5.2 * W.speed : BOT_RUN, C = !!b.inv;
+  if (b.strafeT <= 0) { b.strafe = Math.random() < 0.5 ? -1 : 1; b.strafeT = rand(0.7, 2); }
+  const fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw), rx = Math.cos(b.yaw), rz = -Math.sin(b.yaw);
+  if (vis) { b.nadeCD -= dt; b.moloCD -= dt; }                          // (the grenade timers only run while the bot is fighting)
+  if (vis && state === 'playing' && b.reactT <= 0 && Math.abs(angDiff(b.yaw, wantYaw)) < 0.4 && T - R.nadeT[b.team] > 3) {       // (a squad does not throw everything at once)
+    if (b.moloCD <= 0 && b.molos > 0 && d > 9 && d < 26 && !t.knocked) { botNade(b, t, d, 'molo'); b.moloCD = rand(25, 50); R.nadeT[b.team] = T; }
+    else if (b.nadeCD <= 0 && d > 12 && d < 28 && (!C || b.nades > 0)) { botNade(b, t, d); b.nadeCD = rand(18, 35); R.nadeT[b.team] = T; }
+  }
+  const low = b.hp < 38, push = sq.push || b.role === 'rusher' || W.melee, camper = W.id === 'sniper' && d > 16 && b.hurtAcc < 2;
+  m.stance = 0;
+  if (camper) { m.stance = 1; }                                          // sniper on its spot: stay put, crouch, take the shot
+  else if (d > far && push && !low && T - b.lastHurtT > 1.5) {            // out of range and the squad is pushing: close in
+    if (d > 7) { botGoTo(b, 'c' + Math.round(gx / 6) + ',' + Math.round(gz / 6), gx, gz); const v = botStep(b, spd); if (v) { m.vx = v[0]; m.vz = v[1]; } }
+    else { m.vx = dx / d * spd; m.vz = dz / d * spd; }
+  } else if (d < near && !W.melee) { m.vx = -fx * 3 + rx * b.strafe * 1.5; m.vz = -fz * 3 + rz * b.strafe * 1.5; }       // too close for this gun: back off while shooting
+  else if (W.melee) { if (d > 2) { botGoTo(b, 'c' + Math.round(gx / 6) + ',' + Math.round(gz / 6), gx, gz); const v = botStep(b, spd); if (v) { m.vx = v[0]; m.vz = v[1]; } } else { m.vx = dx / (d || 1) * 1.4; m.vz = dz / (d || 1) * 1.4; } }
+  else if (!botPeek(b, gx, gz, dt, m, near, maxFire)) { const sm = W.id === 'sniper' ? 0.8 : 2.7; m.vx = rx * b.strafe * sm + fx * 0.4; m.vz = rz * b.strafe * sm + fz * 0.4 }   // no cover near: strafe
+  if (vis && b.reactT <= 0 && Math.abs(angDiff(b.yaw, wantYaw)) < (W.melee ? 0.5 : 0.2) && d < maxFire && state === 'playing' && !b.rl && T >= b.wpnReady && !(W.id === 'sniper' && T < b.settleT)) {
+    if (b.burstLeft <= 0) { b.pauseT -= dt; if (b.pauseT <= 0) b.burstLeft = W.melee ? 2 + ((Math.random() * 2) | 0) : W.auto ? (W.id === 'uzi' ? 5 : 3) + ((Math.random() * 4) | 0) : 1; }
+    else if (b.fireCD <= 0) { botShoot(b, t, d); b.fireCD = W.rate * (W.auto ? 1.25 : 1); b.burstLeft--; if (b.burstLeft <= 0) b.pauseT = W.auto ? rand(0.35, 0.9) : rand(0.15, 0.5); }
+  }
+  if (W.id === 'sniper' && Math.hypot(b.vx, b.vz) > 1.2) b.settleT = T + 0.55;      // a sniper needs a moment to settle after moving
+}
+
+/* ---- Classic: a teammate is down. The closest free bot smokes them, then revives. ---- */
+function botCare(b, m) {
+  let kn = null, kd = 45;
+  for (const e of ents) if (e !== b && e.team === b.team && e.alive && e.knocked && !e.away && (!e.reviver || e.reviver === b)) { const d = Math.hypot(e.x - b.x, e.z - b.z); if (d < kd) { kd = d; kn = e; } }
+  if (!kn) return false;
+  for (const e of ents) if (e !== b && e.bot && e.team === b.team && e.alive && !e.knocked && !e.away && !e.fightClose && !e.revive && Math.hypot(e.x - kn.x, e.z - kn.z) < kd - 2) return false;   // somebody else is closer: they go
+  const smoked = smokeAt(kn.x, kn.z);
+  if (!smoked && threatNear(b.team, kn.x, kn.z, 45)) {
+    if (T - kn.smokeT < 3.2) { if (kd > 7) { botGoTo(b, 'k' + kn.id, kn.x, kn.z); const v = botStep(b, BOT_RUN); if (v) { m.vx = v[0]; m.vz = v[1]; } } return true; }     // the smoke is on its way: get ready
+    if (b.smokes > 0 && T - b.lastNade > 0.8) {
+      if (kd > 20) { botGoTo(b, 'k' + kn.id, kn.x, kn.z); const v = botStep(b, BOT_RUN); if (v) { m.vx = v[0]; m.vz = v[1]; } return true; }
+      m.yaw = Math.atan2(-(kn.x - b.x), -(kn.z - b.z));
+      if (Math.abs(angDiff(b.yaw, m.yaw)) < 0.3) { botNade(b, kn, Math.max(kd, 4), 'smoke'); kn.smokeT = T; b.lastNade = T; }
+      return true;
+    }
+    return false;                                                       // no smoke: deal with whoever is out there first
+  }
+  if (kd < REVIVE_DIST - 0.7 && startRevive(b, kn)) { m.yaw = Math.atan2(-(kn.x - b.x), -(kn.z - b.z)); return true; }
+  botGoTo(b, 'k' + kn.id, kn.x, kn.z); const v = botStep(b, BOT_RUN); if (v) { m.vx = v[0]; m.vz = v[1]; m.yaw = Math.atan2(-v[0], -v[1]); }
+  return true;
+}
+
+/* ---- not fighting: regroup, investigate, push or camp ---- */
+function botPlan(b, dt, m, sq) {
+  const snip = b.role === 'sniper', low = b.hp < 38, it = bestIntel(b), leash = snip ? 60 : 26;
+  const dA = Math.hypot(b.x - sq.ax, b.z - sq.az), push = sq.push && !snip && !low;
+  let goKey = null, gx = 0, gz = 0, spd = BOT_RUN, spot = null;
+  if (b.regroup ? dA < leash * 0.5 || sq.up <= 1 : dA > leash && sq.up > 1) b.regroup = !b.regroup;                                      // (once it turns back it goes all the way: no dithering at the edge)
+  if (b.regroup) { goKey = 'a'; gx = sq.ax; gz = sq.az; spd = dA > leash * 1.8 ? BOT_SPRINT : BOT_RUN; }                                 // too far from the others: go back to them
+  else if (push && it) {
+    const d = Math.hypot(it.x - b.x, it.z - b.z);
+    if (d < Math.max(4.5, it.u + 2)) { it.clr = true; }                  // got there, nobody: that lead is dead
+    else { goKey = 'i' + Math.round(it.x / 4) + ',' + Math.round(it.z / 4); gx = it.x; gz = it.z; spd = d > 40 ? BOT_RUN : BOT_WALK; if (d < 24) m.stance = 1; }
+  } else if (push && sq.goal) {
+    const g = sq.goal, dx = g.x - sq.ax, dz = g.z - sq.az, l = Math.hypot(dx, dz) || 1, slot = (b.id % 4) - 1.5, lead = b.role === 'rusher' ? 5 : 0;      // everybody a bit to the side, the rushers a bit ahead
+    gx = g.x - dz / l * slot * 3.2 + dx / l * lead; gz = g.z + dx / l * slot * 3.2 + dz / l * lead; goKey = 'g' + Math.round(gx / 5) + ',' + Math.round(gz / 5);
+    const dd = Math.hypot(gx - b.x, gz - b.z); spd = dd > 30 ? BOT_RUN : BOT_WALK; if (dd < 30) m.stance = 0;
+  } else {                                                               // hold (or a sniper): a camp near the squad
+    const cx = snip && sq.push && sq.goal ? sq.goal.x : sq.ax, cz = snip && sq.push && sq.goal ? sq.goal.z : sq.az, maxD = snip ? 52 : 22;
+    if (T > b.spotT || b.skipSpots.has(b.spotI) || (b.spot && Math.hypot(b.spot.x - cx, b.spot.z - cz) > maxD + 8)) {
+      const old = b.spotI, i = botSpot(b, cx, cz, maxD);
+      if (i !== old) { botRelease(b); if (i >= 0) { b.spotI = i; b.spot = campSpots()[i]; R.claim.set(i, b.id); b.spotKey = 's' + i; } }
+      b.spotT = T + (i >= 0 ? rand(20, 34) : 1.5);
+    }
+    spot = b.spot;
+  }
+  if (spot) {
+    goKey = b.spotKey; gx = spot.x; gz = spot.z; spd = Math.hypot(spot.x - b.x, spot.z - b.z) > 14 ? BOT_RUN : BOT_WALK;
+    botGoTo(b, goKey, gx, gz, spot);
+    const v = botStep(b, spd);
+    if (v) { m.vx = v[0]; m.vz = v[1]; m.yaw = Math.atan2(-v[0], -v[1]); if (spd < BOT_RUN) m.stance = 1; b.navFail = 0; }
+    else {                                                              // there: crouch and watch (towards the last noise, else towards the middle of the map)
+      m.stance = 1; const base = it && T - it.t < 10 ? Math.atan2(-(it.x - b.x), -(it.z - b.z)) : Math.atan2(b.x, b.z);
+      m.yaw = base + Math.sin(T * 0.55 + b.wphase) * 0.85;
+    }
+    if (T - b.legT > 40 && !botArrived(b)) { b.skipSpots.add(b.spotI); botRelease(b); b.legKey = ''; b.spotT = 0; }          // cannot get there: forget this one
+    if (b.hurtAcc >= 3 && T - b.lastHurtT < 6) { b.skipSpots.add(b.spotI); botRelease(b); b.legKey = ''; b.hurtAcc = 0; b.spotT = 0; }   // somebody keeps shooting at us here: move
+    return;
+  }
+  if (goKey) {
+    botGoTo(b, goKey, gx, gz);
+    const v = botStep(b, spd);
+    if (v) { m.vx = v[0]; m.vz = v[1]; m.yaw = Math.atan2(-v[0], -v[1]); if (spd < BOT_RUN) m.stance = m.stance || 0; }
+    return;
+  }
+  m.stance = 1; const base = it && T - it.t < 10 ? Math.atan2(-(it.x - b.x), -(it.z - b.z)) : Math.atan2(b.x, b.z);      // nothing to do: stand and look around
+  m.yaw = base + Math.sin(T * 0.55 + b.wphase) * 0.85;
+}
+
 function updateBot(b, dt) {
   const C = !!b.inv;                                         // Classic: loot, ammo, zone, knock, revive
   if (b.knocked) { botCrawl(b, dt); return; }
-  b.scanT -= dt;
-  if (b.scanT <= 0) {
-    b.scanT = 0.16 + Math.random() * 0.08;
-    let best = null, bd = 1e9, kn = null, kd = 1e9;
-    for (const e of ents) {
-      if (!e.alive || e.team === b.team) continue;
-      const d = Math.hypot(e.x - b.x, e.z - b.z); if (d > 78 || d >= (e.knocked ? kd : bd)) continue;
-      const ey = e.y + (e.prone ? 0.4 : e.crouch ? 0.9 : 1.3);
-      if (hasLOS(b.x, b.y + 1.6, b.z, e.x, ey, e.z) && !smokeBlocks(R.smokes, T, b.x, b.y + 1.6, b.z, e.x, ey, e.z)) { if (e.knocked) { kn = e; kd = d; } else { best = e; bd = d; } }   // smoke hides you
-    }
-    if (!best && kn && kd < 30) best = kn;                   // a knocked enemy is finished off only when nobody else is in sight
-    if (best) { if (b.target !== best || !b.visible) { if (b.target !== best || T - b.lastSeen > 1) b.reactT = (best.knocked ? rand(1.2, 2.4) : rand(0.35, 0.75)) / b.diff; } b.target = best; b.visible = true; b.lastKnown.x = best.x; b.lastKnown.z = best.z; b.lastSeen = T; }
-    else { b.visible = false; if (b.target && (!b.target.alive || T - b.lastSeen > 6)) b.target = null; }
-  }
+  const sq = squadInfo(b.team), m = b.m || (b.m = { vx: 0, vz: 0, yaw: null, stance: 0 });
+  m.vx = m.vz = 0; m.yaw = null; m.stance = 0;
+  b.scanT -= dt; if (b.scanT <= 0) { b.scanT = 0.16 + Math.random() * 0.08; botScan(b); }
   if (b.target && !b.target.alive) { b.target = null; b.visible = false; }
   b.reactT -= dt; b.fireCD -= dt; b.strafeT -= dt; b.pathT -= dt; if (C) { b.lootT -= dt; if (CLASSIC_GUN_LOOT) botGear(b); }
-  let mvx = 0, mvz = 0, wantYaw = null;
-  const seen = b.target && b.visible ? b.target : null;
-  if (seen && (!C || botCanFight(b, Math.hypot(seen.x - b.x, seen.z - b.z)))) {
-    if (b.heal) cancelHeal(b); if (b.revive) cancelRevive(b);
-    const t = b.target, dx = t.x - b.x, dz = t.z - b.z, d = Math.hypot(dx, dz);
-    wantYaw = Math.atan2(-dx, -dz);
-    b.nadeCD -= dt; b.moloCD -= dt;
-    if (b.moloCD <= 0 && b.reactT <= 0 && b.molos > 0 && d > 9 && d < 26 && state === 'playing' && !seen.knocked && Math.abs(angDiff(b.yaw, wantYaw)) < 0.4) { botNade(b, t, d, 'molo'); b.moloCD = rand(25, 50); }
-    if (b.nadeCD <= 0 && b.reactT <= 0 && d > 12 && d < 28 && state === 'playing' && (!C || b.nades > 0) && Math.abs(angDiff(b.yaw, wantYaw)) < 0.4) { botNade(b, t, d); b.nadeCD = rand(18, 35); }
-    const fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw), rx = Math.cos(b.yaw), rz = -Math.sin(b.yaw);
-    if (b.strafeT <= 0) { b.strafe = Math.random() < 0.5 ? -1 : 1; b.strafeT = rand(0.7, 2); }
-    const W = WBY[b.weapon] || WBY.rifle, [near, far, maxFire] = BOT_RANGE[W.id] || BOT_RANGE.rifle, spd = W.melee ? 5.2 * W.speed : 4.4;
-    if (d > far) {                                           // too far for this weapon: close the distance
-      if (d > 7) {
-        if (b.pathT <= 0 || !b.path.length) { b.path = findPath(b.x, b.z, t.x, t.z); b.pathT = W.melee ? 0.6 : 1.2; }
-        const v = followPath(b, spd); if (v) { mvx = v[0]; mvz = v[1]; }
-      } else { mvx = dx / d * spd; mvz = dz / d * spd; }
-    } else if (d < near) { mvx = -fx * 3 + rx * b.strafe * 1.5; mvz = -fz * 3 + rz * b.strafe * 1.5; }
-    else if (W.melee) { mvx = dx / (d || 1) * 1.4; mvz = dz / (d || 1) * 1.4; }      // in reach: stay on the target while swinging
-    else { const sm = W.id === 'sniper' ? 0.8 : 2.7; mvx = rx * b.strafe * sm + fx * 0.4; mvz = rz * b.strafe * sm + fz * 0.4; }
-    if (b.reactT <= 0 && Math.abs(angDiff(b.yaw, wantYaw)) < (W.melee ? 0.5 : 0.2) && d < maxFire && state === 'playing' && !b.rl && T >= b.wpnReady) {
-      if (b.burstLeft <= 0) { b.pauseT -= dt; if (b.pauseT <= 0) b.burstLeft = W.melee ? 2 + ((Math.random() * 2) | 0) : W.auto ? (W.id === 'uzi' ? 5 : 3) + ((Math.random() * 4) | 0) : 1; }
-      else if (b.fireCD <= 0) { botShoot(b, t, d); b.fireCD = W.rate * (W.auto ? 1.25 : 1); b.burstLeft--; if (b.burstLeft <= 0) b.pauseT = W.auto ? rand(0.35, 0.9) : rand(0.15, 0.5); }
-    }
-  } else if (C && (() => { const g = botGoal(b); if (!g) return false; mvx = g[0]; mvz = g[1]; if (mvx || mvz) wantYaw = Math.atan2(-mvx, -mvz); return true; })()) {
-    // Classic chores (heal, revive, get into the zone, loot) took this tick
-  } else {
-    if (b.target && T - b.lastSeen < 6 && !b.path.length && b.pathT <= 0) { b.path = findPath(b.x, b.z, b.lastKnown.x, b.lastKnown.z); b.pathT = 1.5; }
-    if (!b.path.length) {
-      b.idleT -= dt;
-      if (b.idleT <= 0) { pickWaypoint(b); b.idleT = rand(0.3, 1.8); if (!b.path.length) b.idleT = 0.2; }
-    }
-    const v = followPath(b, 5.1);
-    if (v) { mvx = v[0]; mvz = v[1]; wantYaw = Math.atan2(-mvx, -mvz); }
-  }
+  const t = b.target, vis = !!(t && b.visible), engaged = !!t && (vis || T - b.lastSeen < 2.5);
+  const d = engaged ? Math.hypot((vis ? t.x : b.lastKnown.x) - b.x, (vis ? t.z : b.lastKnown.z) - b.z) : 1e9;
+  b.fightClose = vis && d < 14;
+  let did = false, mode = 'plan';
+  if (b.revive) { if (T - b.lastDamageT < 1 && !smokeAt(b.x, b.z)) cancelRevive(b); else did = true; }     // reviving: stand still (unless shot at outside the smoke)
+  if (!did && C && !b.fightClose && botCare(b, m)) { did = true; mode = 'care'; }
+  if (!did && engaged && (!C || !CLASSIC_GUN_LOOT || botCanFight(b, d))) { botCombat(b, t, vis, d, dt, m, sq); did = true; mode = 'fight'; }
+  if (!did && C) { const g = botGoal(b); if (g) { m.vx = g[0]; m.vz = g[1]; if (m.vx || m.vz) m.yaw = Math.atan2(-m.vx, -m.vz); did = true; } }       // Classic chores (heal, zone, loot)
+  if (b.mode !== mode) { b.mode = mode; if (mode !== 'care') b.legKey = ''; }        // a new activity: the old walking plan is stale
+  if (!did) botPlan(b, dt, m, sq);
+  let mvx = m.vx, mvz = m.vz;
   { const bf = R.fires.length ? fireAt(b) : null;                // standing in a molotov fire: get out of it, whatever else the bot was doing
-    if (bf) { const dx = b.x - bf.x, dz = b.z - bf.z, dd = Math.hypot(dx, dz) || 1; mvx = dx / dd * 5.6; mvz = dz / dd * 5.6; wantYaw = Math.atan2(-mvx, -mvz); b.path = []; b.pathT = 0.6; } }
-  if (wantYaw !== null) b.yaw += clamp(angDiff(b.yaw, wantYaw), -7 * dt, 7 * dt);
+    if (bf) { const dx = b.x - bf.x, dz = b.z - bf.z, dd = Math.hypot(dx, dz) || 1; mvx = dx / dd * 5.6; mvz = dz / dd * 5.6; m.yaw = Math.atan2(-mvx, -mvz); m.stance = 0; b.path = []; b.pathT = 0.6; b.legKey = ''; } }
+  if (m.stance && Math.hypot(mvx, mvz) > BOT_SNEAK) { const k = BOT_SNEAK / Math.hypot(mvx, mvz); mvx *= k; mvz *= k; }       // crouched: you creep
+  botStance(b, m.stance);
+  if (m.yaw !== null) b.yaw += clamp(angDiff(b.yaw, m.yaw), -7 * dt, 7 * dt);
   b.pitch = b.target && b.visible ? clamp(Math.atan2(b.target.y + midH(b.target) - (b.y + 1.2), Math.hypot(b.target.x - b.x, b.target.z - b.z) || 1), -0.6, 0.6) : 0;   // for the gun pose only
   b.vx += (mvx - b.vx) * Math.min(1, dt * 9); b.vz += (mvz - b.vz) * Math.min(1, dt * 9);
   b.x += b.vx * dt; b.z += b.vz * dt; resolve(b); b.y = groundAt(b);
@@ -301,9 +588,25 @@ function updateBot(b, dt) {
   b.sT += dt;
   if (b.sT > 0.6) {
     const mv = Math.hypot(b.x - b.sx, b.z - b.sz);
-    if ((mvx || mvz) && mv < 0.25) { b.stuckT += b.sT; if (b.stuckT > 1.2) { b.path = []; b.pathT = 0; b.idleT = 0; b.strafe = -b.strafe; b.stuckT = 0; } } else b.stuckT = 0;
+    if ((mvx || mvz) && mv < 0.25) { b.stuckT += b.sT; if (b.stuckT > 1.2) { b.path = []; b.pathT = 0; b.idleT = 0; b.strafe = -b.strafe; b.stuckT = 0; b.navFail++; if (b.navFail >= 4 && b.legs && !botArrived(b)) { b.skipSpots.add(b.spotI); b.legKey = ''; b.navFail = 0; b.spotT = 0; if (b.spotI >= 0) botRelease(b); } } } else b.stuckT = 0;
     b.sx = b.x; b.sz = b.z; b.sT = 0;
   }
+}
+function botScan(b) {                                        // look around: who can I see? (field of view, walls and smoke apply)
+  let best = null, bd = 1e9, kn = null, kd = 1e9; const vr = b.role === 'sniper' ? 95 : 78;
+  for (const e of ents) {
+    if (!e.alive || e.team === b.team || e.away) continue;
+    const dx = e.x - b.x, dz = e.z - b.z, d = Math.hypot(dx, dz); if (d > vr || d >= (e.knocked ? kd : bd)) continue;
+    if (d > 8 && Math.abs(angDiff(b.yaw, Math.atan2(-dx, -dz))) > BOT_FOV) continue;           // outside the field of view
+    const ey = e.y + (e.prone ? 0.4 : e.crouch ? 0.9 : 1.3);
+    if (hasLOS(b.x, b.y + 1.6, b.z, e.x, ey, e.z) && !smokeBlocks(R.smokes, T, b.x, b.y + 1.6, b.z, e.x, ey, e.z)) { if (e.knocked) { kn = e; kd = d; } else { best = e; bd = d; } }   // smoke hides you
+  }
+  if (!best && kn && kd < 30) best = kn;                     // a knocked enemy is finished off only when nobody else is in sight
+  if (best) {
+    if (b.target !== best || !b.visible) { if (b.target !== best || T - b.lastSeen > 1) b.reactT = (best.knocked ? rand(1.2, 2.4) : rand(0.35, 0.75)) / b.diff; }
+    b.target = best; b.visible = true; b.lastKnown.x = best.x; b.lastKnown.z = best.z; b.lastSeen = T;
+    if (!best.knocked) addIntel(b.team, best.x, best.z, 0, 'seen', best.id);
+  } else { b.visible = false; if (b.target && (!b.target.alive || T - b.lastSeen > 6)) b.target = null; }
 }
 /* ---- Classic bots ---- */
 function botCanFight(b, d) {                                  // fists: only when the enemy is right there (otherwise go and find a weapon)
@@ -332,7 +635,7 @@ function botLootGoal(b) {
   let best = null, bs = 0;
   for (const it of R.loot) {
     if (it.y - S.heightAt(it.x, it.z) > 0.5 || (b.skip && b.skip.has(it.id))) continue;          // (nothing up on floors / roofs: bots only walk the ground)
-    const d = Math.hypot(it.x - b.x, it.z - b.z); if (d > 42) continue;
+    const d = Math.hypot(it.x - b.x, it.z - b.z); if (d > 30) continue;
     const s = lootValue(b, it) - d * 1.1; if (s > bs) { bs = s; best = it; }
   }
   return best;
@@ -350,9 +653,6 @@ function botGoal(b) {                                         // what a Classic 
   if (R.phase !== 'live') return null;
   const safe = T - b.lastSeen > 3 && T - b.lastDamageT > 2.5;
   if (safe && b.hp < 65) { const k = v.med && b.hp < 80 ? 'med' : v.band && b.hp < 75 ? 'band' : null; if (k && startHeal(b, k)) return [0, 0]; }
-  let kn = null, kd = 32;                                     // a knocked teammate nearby: go and pick them up
-  for (const e of ents) if (e !== b && e.team === b.team && e.alive && e.knocked && (!e.reviver || e.reviver === b)) { const d = Math.hypot(e.x - b.x, e.z - b.z); if (d < kd) { kd = d; kn = e; } }
-  if (kn && safe) { if (kd < REVIVE_DIST - 0.7 && startRevive(b, kn)) return [0, 0]; return botGo(b, kn.x, kn.z, 5.1, 'k' + kn.id); }
   const z = R.zone;
   if (z) {                                                    // outside the zone, or outside the next one when it is about to close: run in
     const c = zoneCircle(T), nb = z.b, dc = Math.hypot(b.x - c.x, b.z - c.z), dn = Math.hypot(b.x - nb.x, b.z - nb.z);
@@ -389,7 +689,13 @@ function hurt(v, att, dmg, head, gren) {
   if (v.inv && !v.knocked) { if (head && v.inv.helm) dmg *= 0.6; else if (!head && v.inv.vest) dmg *= gren ? 0.8 : 0.7; }   // Classic armour
   v.lastDamageT = T;
   if (!v.bot) send(v, { type: 'dmg', ax: rnd2(att.x), az: rnd2(att.z) });
-  else if (att.alive && att !== v && !v.knocked && (!v.target || !v.visible)) { v.target = att; v.lastKnown.x = att.x; v.lastKnown.z = att.z; v.lastSeen = T; v.reactT = Math.min(v.reactT, 0.3); }
+  else if (att.alive && att !== v && att.team !== v.team && !v.knocked) {          // a bot that is shot: it learns roughly where from (not exactly: it must see the shooter itself)
+    if (T - v.lastHurtT > 6) v.hurtAcc = 0; v.hurtAcc++; v.lastHurtT = T;
+    if (!gren) {
+      addIntel(v.team, att.x, att.z, 3.5, 'hit', att.id);
+      if (!v.target || !v.visible) { v.target = att; v.lastKnown.x = att.x + rand(-3.5, 3.5); v.lastKnown.z = att.z + rand(-3.5, 3.5); v.lastSeen = T; v.reactT = Math.min(v.reactT, 0.3); }
+    }
+  }
   if (v.knocked) {                                                 // shooting someone who is down finishes them
     v.khp -= dmg; const dead = v.khp <= 0;
     if (!att.bot && v !== att) send(att, { type: 'hit', h: head ? 1 : 0, k: dead ? 1 : 0 });
@@ -422,7 +728,7 @@ function knock(v, att, head, gren) {
 function die(v, att, head, gren) {
   if (!v.alive) return;
   if (v.cook !== null) dropCooking(v);
-  const wasKn = v.knocked;
+  const wasKn = v.knocked; R.intel[1 - v.team].delete(v.id);
   v.alive = false; v.lean = 0; v.hp = 0; v.deaths++; v.respawnT = v.bot ? 3.5 : 4; v.vx = v.vz = 0;
   v.knocked = false; v.heal = null; v.rl = null; cancelRevive(v); if (v.reviver) cancelRevive(v.reviver);
   const credit = att && att !== v && att.team !== v.team ? att : null;   // blowing yourself up / the zone gives nobody a point
@@ -458,6 +764,7 @@ function onFire(e, m) {
   if (e.lean) { const lx = e.x + Math.cos(e.yaw) * e.lean * LEAN_EYE, lz = e.z - Math.sin(e.yaw) * e.lean * LEAN_EYE; if (hasLOS(e.x, o.y, e.z, lx, o.y, lz)) { o.x = lx; o.z = lz; } }   // shots come from the leaned eye
   const rwMax = e.ws && e.ws.rtt != null ? Math.min(REWIND_MAX, e.ws.rtt + REWIND_SLACK) : REWIND_MAX;
   const rt = clamp(Number.isFinite(m.rt) ? m.rt : T, T - rwMax, T);
+  hearSound(o.x, o.y, o.z, e.team, W.melee ? 8 : SHOT_HEARD[W.id] || 70, 'shot', e.id, 2);
   const maxT = W.melee ? W.range : 300, pellets = W.melee ? 1 : (W.pellets || 1), wi = WIDX[W.id] | 0, hits = new Map();
   // lag compensation: rewind other entities to where this shooter saw them
   const saved = [];
@@ -531,6 +838,7 @@ function onMark(e, m) {
   const foe = m.k === 'e' && ents.some(v => v.alive && !v.away && v.team !== e.team && Math.hypot(v.x - mx, v.z - mz) < 2.6 && Math.abs(v.y + 1 - my) < 3);
   const msg = { type: 'mark', id: e.id, x: rnd2(mx), y: rnd2(my), z: rnd2(mz), k: foe ? 'e' : 'g' };
   for (const v of ents) if (!v.bot && !v.away && v.team === e.team) send(v, msg);
+  if (foe) addIntel(e.team, mx, mz, 1, 'ping', 'p' + e.id);                // the bots of your team read the ping too
 }
 function dropCooking(e) {                                          // pin was pulled and the grenade was never thrown: it drops at your feet and keeps counting
   const left = Math.max(0.05, NADE_TOTAL - (T - e.cook)); e.cook = null; e.nades = Math.max(0, e.nades - 1);
@@ -539,7 +847,7 @@ function dropCooking(e) {                                          // pin was pu
 }
 function popSmoke(g) {                                             // the cloud: blocks bots' sight (players see the cloud itself)
   const s = { x: g.x, y: Math.max(0, g.y - 0.12), z: g.z, t0: T, end: T + SMOKE_TIME };
-  R.smokes.push(s); bcast({ type: 'smoke', x: rnd2(s.x), y: rnd2(s.y), z: rnd2(s.z), d: SMOKE_TIME });
+  R.smokes.push(s); if (g.owner) hearSound(s.x, s.y, s.z, g.owner.team, 40, 'smoke', 's' + g.id, 6); bcast({ type: 'smoke', x: rnd2(s.x), y: rnd2(s.y), z: rnd2(s.z), d: SMOKE_TIME });
 }
 /* molotov: the bottle breaks where it lands and the fire burns on that spot. Whoever stands in it (or next to it: it shrinks as it dies down) takes damage every
    FIRE_TICK s and keeps burning for BURN_AFTER s after stepping out. Walls shield you, your own team is spared (you are not), bots run out of it. */
@@ -573,6 +881,7 @@ function updateFires(dt) {
 function explode(g) {
   const o = g.owner;
   bcast({ type: 'boom', x: rnd2(g.x), y: rnd2(g.y), z: rnd2(g.z) });
+  hearSound(g.x, g.y, g.z, o.team, 65, 'boom', 'b' + g.id, 7);
   for (const v of ents.slice()) {
     if (!v.alive || (v.team === o.team && v !== o)) continue;       // no team damage, but you can hurt yourself
     const cy = v.y + (v.prone ? 0.3 : v.crouch ? 0.6 : 0.95), d = Math.hypot(v.x - g.x, cy - g.y, v.z - g.z);
@@ -590,12 +899,16 @@ function updateGrenades(dt) {
   }
 }
 function botNade(b, t, d, kind = 'frag') {
-  if (kind === 'molo') b.molos--; else if (b.inv) b.nades--;
-  const dx = t.x - b.x, dz = t.z - b.z, l = Math.hypot(dx, dz) || 1, sp = Math.min(25, Math.sqrt(GRAV_BOT * d) * rand(0.92, 1.06)), a = 0.7;   // ~40° lob
+  if (kind === 'molo') b.molos--; else if (kind === 'smoke') b.smokes--; else if (b.inv) b.nades--;
+  const dx = t.x - b.x, dz = t.z - b.z, l = Math.hypot(dx, dz) || 1, a = 0.7, sp = kind === 'smoke' ? Math.min(25, throwSpeed(Math.max(2, d - 3.4)) * rand(0.98, 1.02)) : Math.min(25, Math.sqrt(GRAV_BOT * d) * rand(0.92, 1.06));   // ~40° lob (a smoke has to land right on the spot)
   const hx = dx / l + rand(-0.04, 0.04), hz = dz / l + rand(-0.04, 0.04), hl = Math.hypot(hx, hz);
-  throwNade(b, { x: hx / hl * Math.cos(a), y: Math.sin(a), z: hz / hl * Math.cos(a) }, sp, kind === 'molo' ? MOLO_FUSE : NADE_FUSE, kind);
+  throwNade(b, { x: hx / hl * Math.cos(a), y: Math.sin(a), z: hz / hl * Math.cos(a) }, sp, kind === 'molo' ? MOLO_FUSE : kind === 'smoke' ? SMOKE_FUSE : NADE_FUSE, kind);
 }
 const GRAV_BOT = 18;
+function throwSpeed(d) {                                           // launch speed (at the bots' 40° lob, from about shoulder height) that lands the grenade d metres away
+  let lo = 4, hi = 25; for (let i = 0; i < 18; i++) { const v = (lo + hi) / 2, vy = v * Math.sin(0.7) + 2.5, tt = (vy + Math.sqrt(vy * vy + 2 * GRAV_BOT * 1.3)) / GRAV_BOT; if (v * Math.cos(0.7) * tt < d) lo = v; else hi = v; }
+  return (lo + hi) / 2;
+}
 
 /* ================= CLASSIC: INVENTORY ================= */
 const owns = (e, id) => !CLASSIC_GUN_LOOT ? loadout.includes(id) : id === 'fists' || e.inv.guns.includes(id) || e.inv.melee === id;
@@ -788,8 +1101,9 @@ function formation() {                                              // each team
     mem.forEach((e, i) => respawn(e, { x: (i - (mem.length - 1) / 2) * 3.5, z: (team === 0 ? S.spawnZ : -S.spawnZ) + rand(-0.4, 0.4) }));
   }
 }
+function resetBrain() { R.intel = [new Map(), new Map()]; R.claim = new Map(); R.sq = [null, null]; R.radarT = 0; R.nadeT = [-99, -99]; }      // bots start a round / match knowing nothing
 function startRound() {
-  R.round++; R.phase = 'live'; R.roundEnd = T + ROUND_TIME; grenades.length = 0; R.smokes = []; R.fires = []; matchLeft = ROUND_TIME;
+  resetBrain(); R.round++; R.phase = 'live'; R.roundEnd = T + ROUND_TIME; grenades.length = 0; R.smokes = []; R.fires = []; matchLeft = ROUND_TIME;
   for (const e of ents) { e.alive = false; e.knocked = false; e.reviver = null; e.revive = null; e.heal = null; e.rl = null; e.cook = null; }
   spawnLoot();
   if (CLASSIC_ZONE) { R.zone = { a: { x: 0, z: 0, r: Math.ceil(S.HALF * 1.5) }, b: null, ph: -1, s: 0, e: 0, dps: 0 }; zoneNext(); } else R.zone = null;
@@ -832,7 +1146,7 @@ function sendWorld(me) {
 
 /* ================= MATCH ================= */
 function startMatch() {
-  grenades.length = 0; state = 'playing'; matchLeft = MATCH_TIME; score[0] = score[1] = 0; R.matchNo++; R.res.clear(); R.smokes = []; R.fires = []; R.loot = []; R.zone = null; R.round = 0; R.phase = 'live';
+  resetBrain(); grenades.length = 0; state = 'playing'; matchLeft = MATCH_TIME; score[0] = score[1] = 0; R.matchNo++; R.res.clear(); R.smokes = []; R.fires = []; R.loot = []; R.zone = null; R.round = 0; R.phase = 'live';
   for (const e of ents) e.away = false;
   balanceBots();
   for (const e of ents) { e.kills = e.deaths = 0; e.alive = false; if (!e.bot) e.weapon = loadout[0]; }
@@ -873,10 +1187,13 @@ function tick(dt) {
       if (e.heal && T >= e.heal.end) finishHeal(e);
       if (e.revive) updateRevive(e);
       if (e.knocked && !e.reviver) { e.khp -= KNOCK_HP / BLEED_T * (1 + 0.5 * (e.knockN - 1)) * dt; if (e.khp <= 0) { die(e, e.knockedBy, false, false); continue; } }   // bleeding out (faster every time you go down)
+      if (!e.knocked && (!C || R.phase === 'live')) stepSound(e, dt);
       if (e.bot) updateBot(e, dt);
       else if (!C && T - e.lastDamageT > 6 && e.hp < 100) e.hp = Math.min(100, e.hp + 10 * dt);       // Quick Fight: health comes back by itself
     }
     if (C && R.phase === 'live') updateZone(dt);
+    if (R.marks !== false && (!C || R.phase === 'live')) radar(dt);
+    if (T >= (R.pruneT || 0)) { R.pruneT = T + 1; for (const team of [0, 1]) for (const [k, o] of R.intel[team]) if (T - o.t > INTEL_LIFE) R.intel[team].delete(k); }
     updateGrenades(dt); updateFires(dt);
     if (R.smokes.length && R.smokes[0].end <= T) R.smokes = R.smokes.filter(s => s.end > T);
     if (!C && matchLeft <= 0) endMatch();
@@ -1115,7 +1432,7 @@ function roomMsg(conn, m) {
 }
 
 server.listen(PORT, '0.0.0.0', () => {
-  for (const id of MAP_IDS) { S.setMap(id); lootSpots(); } S.setMap(MAP_IDS[0]);      // work out where Classic loot can lie on every map now (~1 s), not when the first round starts
+  for (const id of MAP_IDS) { S.setMap(id); lootSpots(); campSpots(); } S.setMap(MAP_IDS[0]);      // work out where Classic loot can lie on every map now (~1 s), not when the first round starts
   console.log('\n  MINI TDM server running\n');
   console.log(`  This computer :  http://localhost:${PORT}`);
   if (httpsServer) httpsServer.listen(HTTPS_PORT, '0.0.0.0');
