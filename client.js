@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const S = Shared;
-const { boxes, resolve, groundAt, worldShot, hasLOS, clamp, angDiff, TAU, LEAN_EYE, LEAN_BODY, LEAN_TILT, POSE_H, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL, AMMO, ITEMS, itemName, SMOKE_FUSE, MOLO_FUSE } = S;
+const { boxes, resolve, groundAt, worldShot, rayWorld, hasLOS, clamp, angDiff, TAU, LEAN_EYE, LEAN_BODY, LEAN_TILT, POSE_H, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL, AMMO, ITEMS, itemName, SMOKE_FUSE, MOLO_FUSE } = S;
 const WB = {}; for (const w of WEAPONS) WB[w.id] = w;
 const AUTO = /[?&]auto/.test(location.search);
 const $ = id => document.getElementById(id);
@@ -523,10 +523,13 @@ function makeSoldier(team) {
       else { model.rotation.x = 0; model.position.set(0, 0, 0); model.scale.y = p === 1 ? 0.74 : 1; pivot.position.set(0.17, p === 1 ? 1.02 : 1.38, 0); }
     },
     setCrouch(c) { ch.setPose(c ? 1 : 0); },
-    aim(pitch, swing = 0, freeHand = false) {                     // freeHand: the left hand is left to the animation (reloading)                        // call after the root has its final position/rotation for this frame; swing 0..1 = melee animation
+    aim(pitch, swing = 0, freeHand = false, room = Infinity) {          // room: free space ahead (m); a barrel longer than that is raised so it doesn't poke through the wall                     // freeHand: the left hand is left to the animation (reloading)                        // call after the root has its final position/rotation for this frame; swing 0..1 = melee animation
       if (downed) return;
       if (rich && spine) { root.updateMatrixWorld(true); spine.getWorldPosition(_v1); root.worldToLocal(_v1); pivot.position.set(0.17, _v1.y + pOff.y, _v1.z + pOff.z); }
-      pivot.rotation.set(-pitch + (swing > 0 ? swingAng(swing) : 0), 0, 0); root.updateMatrixWorld(true);
+      let rx = -pitch + (swing > 0 ? swingAng(swing) : 0);
+      const reach = wg ? wg.userData.muzzle - wg.position.z : 0;
+      if (room < reach) rx = Math.max(rx, Math.acos(clamp(room / reach, 0, 1)));
+      pivot.rotation.set(rx, 0, 0); root.updateMatrixWorld(true);
       root.getWorldQuaternion(_rq);
       for (const arm of arms) {
         if (!arm.local || (freeHand && arm.side < 0 && curName.endsWith('reload'))) continue;
@@ -1220,7 +1223,9 @@ function updateRemotes(dt) {
       if (r.rlLeft > 0) r.rlLeft -= dt;
       ch.setWeapon((WEAPONS[c.wi | 0] || WEAPONS[0]).id);
       if (r.speed > 1.5 && !r.crouch) { r.stepT = (r.stepT || 0) - dt * (r.speed / 5); if (r.stepT <= 0) { r.stepT = 0.42; sfxStep((r.speed > 6 ? 2.6 : 1.7) * (r.team === myTeam ? 0.3 : 1), { x: r.x, y: r.y + 0.1, z: r.z }, r.speed > 6); if (r.team !== myTeam) soundPing(r.id + 's', r.x, r.z, 'step', r.speed > 6 ? 34 : 24); } }   // other players' footsteps, in 3D
-      m.rotation.set(0, r.yaw, -r.lean * LEAN_TILT); m.position.set(r.x + Math.cos(r.yaw) * r.lean * LEAN_BODY, r.y, r.z - Math.sin(r.yaw) * r.lean * LEAN_BODY); { const sw = r.swing0 ? (nowS() - r.swing0) / 0.45 : 1; ch.aim(r.pitch || 0, sw > 0 && sw < 1 ? sw : 0, true); }
+      m.rotation.set(0, r.yaw, -r.lean * LEAN_TILT); m.position.set(r.x + Math.cos(r.yaw) * r.lean * LEAN_BODY, r.y, r.z - Math.sin(r.yaw) * r.lean * LEAN_BODY); { const sw = r.swing0 ? (nowS() - r.swing0) / 0.45 : 1; 
+        const o = { x: m.position.x, y: r.y + (r.prone ? 0.3 : r.crouch ? 0.95 : 1.35), z: m.position.z }, room = rayWorld(o, { x: -Math.sin(r.yaw), y: 0, z: -Math.cos(r.yaw) }, 2) - 0.08;
+        ch.aim(r.pitch || 0, sw > 0 && sw < 1 ? sw : 0, true, room); }
       if (r.flashT > 0) { r.flashT -= dt; ch.flash.visible = r.flashT > 0; ch.flash.rotation.z = Math.random() * TAU; } else ch.flash.visible = false;
     }
     m.visible = true;

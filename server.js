@@ -1250,7 +1250,8 @@ function joinRoom(conn, room, asLeader, rec) {
   if (!rec && humans().length + R.res.size >= MAX_HUMANS) { conn.ws.send(JSON.stringify({ type: 'err', text: 'That lobby is full' })); return false; }
   let name = rec ? rec.name : conn.name; const taken = new Set(ents.map(e => e.name)), base = name; let k = 2; while (taken.has(name)) name = base.slice(0, 11) + k++;
   const t0 = humans().filter(h => h.team === 0).length + [...R.res.values()].filter(r => r.team === 0).length;
-  const me = mkEnt(name, rec ? rec.team : t0 < TEAM_SIZE ? 0 : 1, false); me.ws = conn.ws; me.away = state === 'ended'; ents.push(me);   // players fill Blue first, then Red; the leader can move them in the lobby
+  const t1 = humans().filter(h => h.team === 1).length + [...R.res.values()].filter(r => r.team === 1).length;
+  const me = mkEnt(name, rec ? rec.team : t1 < t0 ? 1 : 0, false); me.ws = conn.ws; me.away = state === 'ended'; ents.push(me);   // join the team with fewer people (Blue when equal); the leader can move them in the lobby
   if (rec) {
     me.join = rec.join;
     if (rec.matchNo === R.matchNo) { me.kills = rec.kills; me.deaths = rec.deaths; if (loadout.includes(rec.weapon)) me.weapon = rec.weapon; }

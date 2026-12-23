@@ -391,7 +391,31 @@ function hasLOS(ax, ay, az, bx, by, bz) {
   return true;
 }
 const RAIL_EXTRA = 1.8;
+/* Lying down (or knocked) the body reaches far past the collision circle: keep the head and feet on this side of walls too, or they show on the other side.
+   Lengths [head, feet] measured from the animations. A probe only ever pulls the centre AWAY from what it hits, so it can never push you through a wall. */
+const REACH = { prone: [1.15, 1.25], knocked: [0.95, 1.0] };
+function keepBodyOut(e) {
+  const L = downed(e) ? REACH.knocked : REACH.prone, y = e.y + 0.45;
+  for (const [sign, len] of [[1, L[0]], [-1, L[1]]]) {
+    const dx = -Math.sin(e.yaw) * sign, dz = -Math.cos(e.yaw) * sign;
+    let over = 0;
+    for (const side of [0, 0.25, -0.25]) {                          // middle and both shoulders / feet
+      const ox = e.x - dz * side, oz = e.z + dx * side;
+      for (let i = 0; i < boxes.length; i++) { const t = rayBox(ox, y, oz, dx, 0, dz, boxes[i], len); if (t >= 0 && len - t > over) over = len - t; }
+    }
+    if (over <= 0) continue;
+    for (const side of [0, 0.3, -0.3]) {                            // never back into (or through) something behind you
+      const ox = e.x - dz * side, oz = e.z + dx * side;
+      for (let i = 0; i < boxes.length; i++) { const t = rayBox(ox, y, oz, -dx, 0, -dz, boxes[i], over + e.r); if (t >= 0) over = Math.max(0, t - e.r); }
+    }
+    e.x -= dx * over; e.z -= dz * over; resolveCircle(e);
+  }
+}
 function resolve(e) {
+  resolveCircle(e);
+  if (e.prone || downed(e)) keepBodyOut(e);
+}
+function resolveCircle(e) {
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
     if (e.y + STEP >= (b.rail ? b.top + RAIL_EXTRA : b.top) || e.y + e.h <= b.minY) continue;      // a railing stops you even in a jump (it only looks 1 m high)
