@@ -277,7 +277,7 @@ function nameSprite(txt, color, depth = false) {
   s.scale.set(1.6, 0.4, 1); s.position.y = 2.3; s.renderOrder = 10; return s;
 }
 // Realistic animated soldier (glTF, skinned + Idle/Walk/Run clips). Falls back to a simple blocky model if it can't load.
-let soldier = null;
+let soldier = null; const teamModel = [null, null];       // Blue wears Swat.glb, Red Medea.glb (both on Soldier's skeleton, so the same animations); `soldier` if one doesn't load
 /* extra animations (crouch, prone, strafe, backwards, jump, death, knocked crawl) made from Mixamo FBX files and retargeted onto this skeleton: vendor/anims.json.
    clip.userData = { loop, speed (m/s the legs cover per loop, to match the playback rate to how fast someone really moves) } */
 let extraClips = [];
@@ -291,7 +291,9 @@ const modelReady = new Promise(res => {
   try {
     new THREE.GLTFLoader().load('vendor/Soldier.glb', g => {
       soldier = g;
-      fetch('vendor/anims.json').then(r => r.json()).then(A => { extraClips = buildClips(A); }).catch(() => {}).then(() => res(true));     // without the file the soldier still works (old Idle/Walk/Run)
+      const chars = ['Swat', 'Medea'].map((n, t) => new Promise(ok => new THREE.GLTFLoader().load(`vendor/${n}.glb`, m => { teamModel[t] = m; ok(); }, undefined, () => ok())));
+      const an = fetch('vendor/anims.json').then(r => r.json()).then(A => { extraClips = buildClips(A); }).catch(() => {});      // without the file the soldier still works (old Idle/Walk/Run)
+      Promise.all([...chars, an]).then(() => res(true));
     }, undefined, () => res(false));
   } catch (e) { res(false); }
 });
@@ -439,15 +441,24 @@ function makeWeapon(id, shadow = true) {
 /* melee swing animation: raise, chop down, recover. p = 0..1 -> pitch offset (positive = pointing down) */
 function swingAng(p) { return p < 0.3 ? -0.9 * (p / 0.3) : p < 0.55 ? -0.9 + 1.5 * ((p - 0.3) / 0.25) : 0.6 * (1 - (p - 0.55) / 0.45); }
 const HIT_C = new THREE.Color(1, 0.92, 0.85);
+/* A clip for another character: Soldier's own clips also carry its bone positions, so only the rotations and the hips' movement may apply (or the body is stretched to
+   Soldier's proportions), and the hips' movement is scaled to this character's leg length (`hips`, set by tools/convert-char.mjs) */
+function ownClip(c, own) {
+  const made = own.clips || (own.clips = new Map()), k = own.scene.userData.hips || 1; let o = made.get(c); if (o) return o;
+  const tracks = c.tracks.filter(t => t.name.endsWith('.quaternion') || t.name.endsWith('Hips.position')).map(t => { if (!t.name.endsWith('.position')) return t; const s = t.clone(); s.values = s.values.map(v => v * k); return s; });
+  o = new THREE.AnimationClip(c.name, c.duration, tracks); o.userData = c.userData; made.set(c, o); return o;
+}
 function makeSoldier(team) {
   const root = new THREE.Group(); root.rotation.order = 'YXZ';
-  const model = THREE.SkeletonUtils.clone(soldier.scene);
+  const own = teamModel[team];
+  const model = THREE.SkeletonUtils.clone((own || soldier).scene);
   // the glTF soldier already faces -Z, which is the game's forward direction
   const bodyMats = [];
   model.traverse(o => {
     if (!o.isMesh) return;
     o.castShadow = true; o.frustumCulled = false;
     if (o.material && o.material.name === 'VanguardBodyMat') { o.material = o.material.clone(); o.material.color.setHex(team === 0 ? 0x3f6fe8 : 0xe8442f); o.material.emissive = new THREE.Color(team === 0 ? 0x030d24 : 0x2a0803); o.material.userData.base = o.material.emissive.clone(); bodyMats.push(o.material); }
+    if (o.material && /^Char/.test(o.material.name)) { o.material = o.material.clone(); o.material.emissive = new THREE.Color(0x000000); o.material.userData.base = o.material.emissive.clone(); bodyMats.push(o.material); }     // (keeps its own colours)
   });
   root.add(model);
   // rifle is held at the right shoulder and follows the aim pitch; both arms are solved with two-bone IK onto its grips (see ch.aim)
@@ -457,11 +468,12 @@ function makeSoldier(team) {
   const tcol = team === 0 ? 0x2f7bff : 0xff3322, bandM = new THREE.MeshBasicMaterial({ color: tcol, fog: false });
   for (const bn of ['mixamorigLeftArm', 'mixamorigRightArm']) {       // bright team armbands (geometry in cm: bone space)
     const arm = model.getObjectByName(bn); if (!arm) continue;
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(10, 10, 6.5, 14), bandM); band.position.y = 13; arm.add(band);
+    const r = (own && own.scene.userData.band) || 10;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 6.5, 14), bandM); band.position.y = 13; arm.add(band);
   }
   const mixer = new THREE.AnimationMixer(model), act = {};
-  for (const c of soldier.animations) if (c.name === 'Idle' || c.name === 'Walk' || c.name === 'Run') act[c.name] = mixer.clipAction(c);
-  for (const c of extraClips) { const a = mixer.clipAction(c); if (!c.userData.loop) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } act[c.name] = a; }
+  for (const c of soldier.animations) if (c.name === 'Idle' || c.name === 'Walk' || c.name === 'Run') act[c.name] = mixer.clipAction(own ? ownClip(c, own) : c);
+  for (const c of extraClips) { const a = mixer.clipAction(own ? ownClip(c, own) : c); if (!c.userData.loop) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } act[c.name] = a; }
   const RUN = act.run ? 'run' : 'Run';                                                   // the Mixamo rifle run if it is there, else the glTF one
   const rich = !!(act.death && act.prone_idle && act.crouch_idle && act.idle);        // the full set of Mixamo animations is there
   let cur = null, curName = '', clock = 0, runStartAt = -9, gunDown = false, gunV = 0;
