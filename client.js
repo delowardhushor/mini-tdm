@@ -277,7 +277,22 @@ function nameSprite(txt, color, depth = false) {
   s.scale.set(1.6, 0.4, 1); s.position.y = 2.3; s.renderOrder = 10; return s;
 }
 // Realistic animated soldier (glTF, skinned + Idle/Walk/Run clips). Falls back to a simple blocky model if it can't load.
-let soldier = null; const teamModel = [null, null];       // Blue wears Swat.glb, Red Medea.glb (both on Soldier's skeleton, so the same animations); `soldier` if one doesn't load
+let soldier = null; const teamModel = [null, null];       // both teams wear Swat.glb (on Soldier's skeleton, so the same animations), Red with its blue parts repainted (redMap); `soldier` if it doesn't load
+const redMaps = new Map();
+function redMap(tex) {                                     // a copy of a colour texture with only the blue cloth turned red (the dark gear and the skin stay)
+  let t = redMaps.get(tex); if (t) return t;
+  const c = document.createElement('canvas'); c.width = tex.image.width; c.height = tex.image.height;
+  const g = c.getContext('2d'); g.drawImage(tex.image, 0, 0);
+  const img = g.getImageData(0, 0, c.width, c.height), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], gr = d[i + 1], b = d[i + 2], k = Math.min(1, Math.max(0, (b - r - 12) / 18));      // how blue this pixel is, 0..1
+    if (!k) continue;
+    const l = 0.299 * r + 0.587 * gr + 0.114 * b;                                                     // keeps the folds and shading
+    d[i] = r + (l * 1.2 - r) * k; d[i + 1] = gr + (l * 0.34 - gr) * k; d[i + 2] = b + (l * 0.34 - b) * k;
+  }
+  g.putImageData(img, 0, 0);
+  t = tex.clone(); t.image = c; t.needsUpdate = true; redMaps.set(tex, t); return t;
+}
 /* extra animations (crouch, prone, strafe, backwards, jump, death, knocked crawl) made from Mixamo FBX files and retargeted onto this skeleton: vendor/anims.json.
    clip.userData = { loop, speed (m/s the legs cover per loop, to match the playback rate to how fast someone really moves) } */
 let extraClips = [];
@@ -291,9 +306,9 @@ const modelReady = new Promise(res => {
   try {
     new THREE.GLTFLoader().load('vendor/Soldier.glb', g => {
       soldier = g;
-      const chars = ['Swat', 'Medea'].map((n, t) => new Promise(ok => new THREE.GLTFLoader().load(`vendor/${n}.glb`, m => { teamModel[t] = m; ok(); }, undefined, () => ok())));
+      const swat = new Promise(ok => new THREE.GLTFLoader().load('vendor/Swat.glb', m => { teamModel[0] = teamModel[1] = m; ok(); }, undefined, () => ok()));
       const an = fetch('vendor/anims.json').then(r => r.json()).then(A => { extraClips = buildClips(A); }).catch(() => {});      // without the file the soldier still works (old Idle/Walk/Run)
-      Promise.all([...chars, an]).then(() => res(true));
+      Promise.all([swat, an]).then(() => res(true));
     }, undefined, () => res(false));
   } catch (e) { res(false); }
 });
@@ -458,7 +473,7 @@ function makeSoldier(team) {
     if (!o.isMesh) return;
     o.castShadow = true; o.frustumCulled = false;
     if (o.material && o.material.name === 'VanguardBodyMat') { o.material = o.material.clone(); o.material.color.setHex(team === 0 ? 0x3f6fe8 : 0xe8442f); o.material.emissive = new THREE.Color(team === 0 ? 0x030d24 : 0x2a0803); o.material.userData.base = o.material.emissive.clone(); bodyMats.push(o.material); }
-    if (o.material && /^Char/.test(o.material.name)) { o.material = o.material.clone(); o.material.emissive = new THREE.Color(0x000000); o.material.userData.base = o.material.emissive.clone(); bodyMats.push(o.material); }     // (keeps its own colours)
+    if (o.material && /^Char/.test(o.material.name)) { o.material = o.material.clone(); o.material.emissive = new THREE.Color(0x000000); o.material.userData.base = o.material.emissive.clone(); if (team === 1 && o.material.map) o.material.map = redMap(o.material.map); bodyMats.push(o.material); }     // (Blue keeps the model's colours)
   });
   root.add(model);
   // rifle is held at the right shoulder and follows the aim pitch; both arms are solved with two-bone IK onto its grips (see ch.aim)
