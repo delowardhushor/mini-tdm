@@ -60,7 +60,7 @@ function applyTheme(id) {
   Object.assign(sc, { left: -R, right: R, top: R, bottom: -R, near: 10, far: 260 }); sc.updateProjectionMatrix(); sun.castShadow = true; sun.shadow.normalBias = isl ? 0.05 : 0.03;
   if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
   camera.near = isl ? 0.08 : 0.05; camera.far = isl ? 14000 : 900; camera.updateProjectionMatrix();
-  Post.setLook(isl ? { bloom: [0.22, 0.55, 2.6], vig: 0.2, sat: 1.1, con: 0.12 } : {});
+  Post.setLook(isl ? { bloom: [0.22, 0.55, 2.6], vig: 0.2, sat: 1.1, con: 0.12, steady: true } : {});
   islandLook();
   renderer.toneMappingExposure = t.exposure; V.snowfall.pts.visible = t.snow; FX.setSnow(t.snow);
 }
@@ -354,7 +354,7 @@ function makeWeapon(id, shadow = true) {
   gren.add(new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), rm(0x3b4a2c, 0.2, 0.7)));
   { const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.035, 8), rm(0x777a80, 0.5, 0.4)); cap.position.y = 0.06; gren.add(cap); }
   gren.position.set(u.grip.r.x, u.grip.r.y + 0.03, u.grip.r.z + 0.02); gren.visible = false; g.add(gren); u.gren = gren;
-  return g;
+  return Post.fast(g);
 }
 /* melee swing animation: raise, chop down, recover. p = 0..1 -> pitch offset (positive = pointing down) */
 function swingAng(p) { return p < 0.3 ? -0.9 * (p / 0.3) : p < 0.55 ? -0.9 + 1.5 * ((p - 0.3) / 0.25) : 0.6 * (1 - (p - 0.55) / 0.45); }
@@ -522,7 +522,7 @@ function makeChar(team, name, showName, ally = true, marker = true) {
     m.scale.y = 1.4; m.position.y = 2.12; m.renderOrder = 9; ch.root.add(m); ch.marks.push(m);
   }
   if (showName) { const sp = nameSprite(name, ally ? '#7db4ff' : '#ff6a5a', !ally); sp.position.y = 2.42; ch.root.add(sp); ch.marks.push(sp); }
-  return ch;
+  Post.fast(ch.root); return ch;
 }
 
 /* ================= FX ================= */
@@ -658,7 +658,7 @@ function setViewWeapon(id) {
   const u = w.userData; SIGHT = u.sight; STOCK = u.stock || []; VMP = u.vmPos; VMR = u.vmRot;
   w.userData.flash.visible = false;
   muzzle.position.set(0, 0.004, -(u.muzzle - 0.02)); flashMesh.position.set(0, 0.004, -(u.muzzle + 0.02)); flashLight.position.set(0, 0.05, -(u.muzzle + 0.12));
-  if (vmHands) vm.remove(vmHands); vmHands = Arms.hands(id, sleeveMat); vmHands.traverse(o => { if (o.isMesh) o.renderOrder = 5; }); vm.add(vmHands);
+  if (vmHands) vm.remove(vmHands); vmHands = Arms.hands(id, sleeveMat); vmHands.traverse(o => { if (o.isMesh) o.renderOrder = 5; }); vm.add(vmHands); Post.fast(vm);
 }
 function renderWbar() {
   $('wbar').innerHTML = loadoutIds.map((id, i) => `<div class="wi${id === curId ? ' sel' : ''}" data-w="${id}"><b>${i + 1}</b>${WB[id].name}</div>`).join('');
@@ -1212,7 +1212,7 @@ function syncNades(list) {
   for (const [id, x, y, z, k] of list) {
     seen.add(id);
     let n = nadeMeshes.get(id);
-    if (!n) { let m; if (k === 1) m = smokeCan(); else if (k === 2) m = moloBottle(); else { m = new THREE.Group(); m.add(new THREE.Mesh(nGeo, nMat)); const cap = new THREE.Mesh(nCap, nMat2); cap.position.y = 0.12; m.add(cap); } m.traverse(o => { if (o.isMesh) o.castShadow = true; }); m.position.set(x, y, z); scene.add(m); n = { m, x, y, z }; nadeMeshes.set(id, n); }
+    if (!n) { let m; if (k === 1) m = smokeCan(); else if (k === 2) m = moloBottle(); else { m = new THREE.Group(); m.add(new THREE.Mesh(nGeo, nMat)); const cap = new THREE.Mesh(nCap, nMat2); cap.position.y = 0.12; m.add(cap); } m.traverse(o => { if (o.isMesh) o.castShadow = true; }); m.position.set(x, y, z); scene.add(Post.fast(m)); n = { m, x, y, z }; nadeMeshes.set(id, n); }
     n.x = x; n.y = y; n.z = z;
   }
   for (const [id, n] of nadeMeshes) if (!seen.has(id)) { scene.remove(n.m); nadeMeshes.delete(id); }
@@ -1278,7 +1278,7 @@ const vmNade = new THREE.Group();                      // grenade in your hand w
 vmNade.add(new THREE.Mesh(nGeo, nMat)); { const cap = new THREE.Mesh(nCap, nMat2); cap.position.y = 0.12; vmNade.add(cap); }
 vmNade.scale.setScalar(1.1); vmNade.visible = false; camera.add(vmNade); vmNade.traverse(o => { o.renderOrder = 6; });
 const vmSmoke = smokeCan(); vmSmoke.scale.setScalar(1.1); vmSmoke.visible = false; camera.add(vmSmoke); vmSmoke.traverse(o => { o.renderOrder = 6; });
-const vmMolo = moloBottle(); vmMolo.scale.setScalar(0.62); vmMolo.visible = false; camera.add(vmMolo); vmMolo.traverse(o => { o.renderOrder = 6; });
+const vmMolo = moloBottle(); vmMolo.scale.setScalar(0.62); vmMolo.visible = false; camera.add(vmMolo); vmMolo.traverse(o => { o.renderOrder = 6; }); for (const o of [vmNade, vmSmoke, vmMolo]) Post.fast(o);
 function updateCook(dt) {
   if (cooking && (!P.alive || P.knocked || state !== 'playing')) cooking = false;
   const smk = cookKind !== 'frag', molo = cookKind === 'molo', rem = molo ? MOLO_FUSE : smk ? SMOKE_FUSE : NADE_TOTAL - (nowS() - cook0);
@@ -1822,7 +1822,7 @@ function airRemote(r, dt) {                           // true = this player is c
   if (r.air === 1) { m.visible = false; if (r.chute) r.chute.visible = false; return true; }
   if (r.air > 1) {
     const ally = r.team === myTeam; for (const o of ch.marks) o.visible = ally; airPose(ch, m, r, dt, r.mvx, r.mvz); m.visible = true;
-    if (r.air === 3) { if (!r.chute) { r.chute = Island.makeChute(ally); scene.add(r.chute); } placeChute(r.chute, r, dt); } else if (r.chute) r.chute.visible = false;
+    if (r.air === 3) { if (!r.chute) { r.chute = Island.makeChute(ally); scene.add(Post.fast(r.chute)); } placeChute(r.chute, r, dt); } else if (r.chute) r.chute.visible = false;
     r.wasAir = true; return true;
   }
   if (r.chute) { scene.remove(r.chute); r.chute = null; }
@@ -1836,12 +1836,12 @@ function airRemote(r, dt) {                           // true = this player is c
 function airSelf(dt) {                                // every frame: the plane itself, your own parachute, engine and wind
   const t = plane ? serverNow() : 0, on = !!plane && t < plane.end + 14 && (state === 'playing' || state === 'ended') && br(); let eng = 0;
   if (on) {
-    if (!planeObj) { planeObj = Island.makePlane(); scene.add(planeObj); }
+    if (!planeObj) { planeObj = Island.makePlane(); scene.add(Post.fast(planeObj)); }
     const q = planePos(t); planeObj.position.set(q.x, plane.y + Math.sin(t * 0.7) * 0.4, q.z); planeObj.rotation.set(0, Math.atan2(-plane.dx, -plane.dz), Math.sin(t * 0.5) * 0.02); for (const p of planeObj.userData.props) p.rotation.z += dt * 38;
     eng = P.air === 1 && P.alive ? 0.32 : 0.3 * clamp(1 - Math.hypot(q.x - camera.position.x, plane.y - camera.position.y, q.z - camera.position.z) / 420, 0, 1);
   }
   if (planeObj) planeObj.visible = on;
-  if (P.alive && P.air === 3 && br()) { if (!selfChute) { selfChute = Island.makeChute(true); scene.add(selfChute); } placeChute(selfChute, P, dt); } else if (selfChute) { selfChute.visible = false; selfChute.userData.k = 0; }
+  if (P.alive && P.air === 3 && br()) { if (!selfChute) { selfChute = Island.makeChute(true); scene.add(Post.fast(selfChute)); } placeChute(selfChute, P, dt); } else if (selfChute) { selfChute.visible = false; selfChute.userData.k = 0; }
   const wind = P.alive && P.air > 1 && state === 'playing' ? (P.air === 2 ? 0.16 + clamp(-P.vy / 50, 0, 1) * 0.3 : 0.12) : 0;
   if (AC && noiseBuf && (eng > 0.01 || wind > 0.01) && !windN) {
     const mk = (f, q, type) => { const s = AC.createBufferSource(), b = AC.createBiquadFilter(), g = AC.createGain(); s.buffer = noiseBuf; s.loop = true; b.type = type; b.frequency.value = f; b.Q.value = q; g.gain.value = 0; s.connect(b); b.connect(g); g.connect(sOut(1, 0)); s.start(); return { s, b, g }; };
@@ -1871,11 +1871,12 @@ function islandImage(md, ppm) {
     g.putImageData(im, 0, 0);
   }
   const c = document.createElement('canvas'); c.width = c.height = W; const g = c.getContext('2d'); g.drawImage(islBase, 0, 0, W, W); g.setTransform(ppm, 0, 0, ppm, (HALF + 1) * ppm, (HALF + 1) * ppm);
-  g.fillStyle = 'rgba(84,112,52,.8)'; for (const f of I.FIELDS) g.fillRect(f[0] - f[2] / 2, f[1] - f[3] / 2, f[2], f[3]);
+  for (const f of I.FIELDS) { g.fillStyle = ['rgba(122,104,62,.85)', 'rgba(116,150,120,.95)', 'rgba(96,152,46,.95)', 'rgba(206,176,72,.95)'][f[4] || 0]; g.fillRect(f[0] - f[2] / 2, f[1] - f[3] / 2, f[2], f[3]); }
   g.lineWidth = 3; g.lineJoin = g.lineCap = 'round'; g.strokeStyle = 'rgba(232,212,164,.95)'; for (const p of I.PATHS) { const q = p.pts || p; if (!Array.isArray(q) || !Array.isArray(q[0])) continue; g.beginPath(); q.forEach((v, i) => i ? g.lineTo(v[0], v[1]) : g.moveTo(v[0], v[1])); g.stroke(); }
-  g.fillStyle = 'rgba(36,82,34,.75)'; for (const t of I.palms) { g.beginPath(); g.arc(t.x, t.z, 1.9, 0, TAU); g.fill(); } for (const t of I.trees) { g.beginPath(); g.arc(t.x, t.z, 2.4, 0, TAU); g.fill(); }
+  g.fillStyle = 'rgba(36,82,34,.75)'; for (const t of I.palms) { g.beginPath(); g.arc(t.x, t.z, 1.9, 0, TAU); g.fill(); } for (const t of I.trees) { g.fillStyle = t.k === 'krishna' ? 'rgba(170,60,30,.75)' : t.k === 'jhau' ? 'rgba(44,96,62,.75)' : 'rgba(30,74,30,.75)'; g.beginPath(); g.arc(t.x, t.z, ({ koroi: 6, mango: 3.2, badam: 3, krishna: 3.2, jhau: 1.6, bamboo: 2 }[t.k] || 1.2) * t.s, 0, TAU); g.fill(); }
   const J = I.jetty; g.fillStyle = '#d8d6cf'; g.fillRect(J.x0, J.zc - J.w / 2, J.x1 - J.x0, J.w); if (J.head) g.fillRect(J.head[0] - J.head[2] / 2, J.head[1] - J.head[3] / 2, J.head[2], J.head[3]);
-  for (const h of I.houses) { g.fillStyle = h.kind === 'shelter' || h.kind === 'resort' ? '#ece9e2' : h.kind === 'hut' || h.kind === 'cottage' ? '#8a6a44' : h.kind === 'shop' ? '#c9543c' : h.kind === 'tower' ? '#444' : '#b9c2c9'; g.fillRect(h.x - h.w / 2, h.z - h.d / 2, h.w, h.d); g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 0.6; g.strokeRect(h.x - h.w / 2, h.z - h.d / 2, h.w, h.d); }
+  if (I.ship) { const q = I.ship; g.fillStyle = '#fff'; g.beginPath(); g.moveTo(q.x - q.L / 2, q.z - q.W / 2); g.lineTo(q.x + q.L * 0.3, q.z - q.W / 2); g.lineTo(q.x + q.L / 2, q.z); g.lineTo(q.x + q.L * 0.3, q.z + q.W / 2); g.lineTo(q.x - q.L / 2, q.z + q.W / 2); g.fill(); }
+  for (const h of I.houses) { g.fillStyle = h.kind === 'shelter' || h.kind === 'resort' || h.kind === 'hotel' ? '#ece9e2' : h.kind === 'hut' || h.kind === 'cottage' ? '#8a6a44' : h.kind === 'shop' ? '#c9543c' : h.kind === 'tower' ? '#444' : '#b9c2c9'; g.fillRect(h.x - h.w / 2, h.z - h.d / 2, h.w, h.d); g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 0.6; g.strokeRect(h.x - h.w / 2, h.z - h.d / 2, h.w, h.d); }
   return { canvas: c, fill: null, hi: '#ddd', lo: '#bbb' };
 }
 const sqCol = id => { const l = [...info.entries()].filter(([, e]) => e.team === myTeam); return SQ_COL[Math.max(0, l.findIndex(q => q[0] === id)) % 4]; };

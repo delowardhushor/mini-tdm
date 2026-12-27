@@ -26,7 +26,7 @@ const TEX = {
   sand: ['sandy_gravel', 'cn', 1024], beach: ['coast_sand_01', 'cn', 1024], wet: ['damp_beach_sand', 'cn', 1024], coral: ['coral_ground_02', 'cn', 1024], grass: ['leafy_grass', 'cn', 1024], path: ['grass_path_2', 'cn', 1024],
   palmbark: ['palm_tree_bark', 'cn', 512], bamboo: ['bamboo_wall_02', 'cnr', 1024], tin: ['corrugated_iron', 'cnr', 1024], tinworn: ['worn_corrugated_iron', 'cnr', 1024], tinrust: ['rusty_corrugated_iron', 'cnr', 1024],
   plaster: ['painted_plaster_wall', 'cn', 1024], plasterblue: ['blue_plaster_weathered', 'cn', 1024], plasteryellow: ['yellow_plaster', 'cn', 1024], planksblue: ['blue_painted_planks', 'cn', 1024], planks: ['weathered_planks', 'cn', 1024],
-  thatch: ['thatch_roof_angled', 'cn', 1024], concrete: ['dirty_concrete', 'cn', 1024], stonewall: ['coral_stone_wall', 'cn', 1024],
+  thatch: ['thatch_roof_angled', 'cn', 1024], concrete: ['dirty_concrete', 'cn', 1024], stonewall: ['coral_stone_wall', 'cn', 1024], bark: ['bark_brown_02', 'cn', 512],
 };
 async function texture(name) {
   const [id, maps, size] = TEX[name], f = await files(id);
@@ -46,12 +46,21 @@ async function sky() {
   console.log('sky', kb(path.join(OUT, 'sky.jpg')), kb(path.join(OUT, 'sky.hdr')));
 }
 
+/* single photographed leaves, cut out of the leaf sheet of a tree model (black around them), side by side in one picture: island.js paints whole twigs with them */
+async function leaves() {
+  const id = 'island_tree_02', f = await files(id), u = f.gltf['1k'].gltf.include['textures/island_tree_02_leaves_diff_1k.jpg'].url, src = await grab(u, path.join(cache, id, 'textures', path.basename(u)));
+  const { data: d, info: { width: W, height: H, channels: C } } = await sharp(src).raw().toBuffer({ resolveWithObject: true }), lab = new Int32Array(W * H), list = [], on = i => d[i * C] + d[i * C + 1] + d[i * C + 2] > 60;
+  for (let i = 0; i < W * H; i++) if (!lab[i] && on(i)) { const q = [i], o = { px: [], x0: W, x1: 0, y0: H, y1: 0 }; lab[i] = list.length + 1; while (q.length) { const k = q.pop(), x = k % W, y = k / W | 0; o.px.push(k); o.x0 = Math.min(o.x0, x); o.x1 = Math.max(o.x1, x); o.y0 = Math.min(o.y0, y); o.y1 = Math.max(o.y1, y); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + a, Y = y + b, n = Y * W + X; if (X >= 0 && Y >= 0 && X < W && Y < H && !lab[n] && on(n)) { lab[n] = lab[i]; q.push(n); } } } list.push(o); }
+  const L = list.filter(o => o.px.length > 6000 && o.y1 - o.y0 > 1.2 * (o.x1 - o.x0)).sort((a, b) => b.px.length - a.px.length).slice(0, 8), cw = 128, ch = 256, parts = [];
+  for (const [i, o] of L.entries()) { const w = o.x1 - o.x0 + 1, h = o.y1 - o.y0 + 1, b = Buffer.alloc(w * h * 4); for (const k of o.px) { const q = ((k / W | 0) - o.y0) * w + k % W - o.x0; for (let c = 0; c < 3; c++) b[q * 4 + c] = d[k * C + c]; b[q * 4 + 3] = 255; } parts.push({ input: await sharp(b, { raw: { width: w, height: h, channels: 4 } }).resize(cw - 8, ch - 8, { fit: 'fill' }).png().toBuffer(), left: i * cw + 4, top: 4 }); }
+  const o = path.join(OUT, 'leaves.webp'); await sharp({ create: { width: cw * L.length, height: ch, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).composite(parts).webp({ quality: 88 }).toFile(o); console.log('leaves', L.length, kb(o));
+}
+
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
 /* triangles = budget per model; tex = texture size */
 const MODELS = {
   rockA: { id: 'coast_land_rocks_02', tris: 5000, tex: 1024 }, rockB: { id: 'coast_land_rocks_03', tris: 5000, tex: 1024 }, rockC: { id: 'coast_rocks_05', tris: 5000, tex: 1024 }, stones: { id: 'sand_rocks_small_01', tris: 4000, tex: 1024 },
-  shrubA: { id: 'searsia_lucida', leaves: [[15000, 1200]], tex: 512, split: true }, fern: { id: 'fern_02', tris: 6300, tex: 512, split: true }, plant: { id: 'anthurium_botany_01', tris: 4200, tex: 512, split: true },
-  treeA: { id: 'tree_small_02', leaves: [[15000, 2200], [4800, 700]], tex: 1024 }, treeB: { id: 'island_tree_02', leaves: [[15000, 2600], [4800, 800]], tex: 1024 },
+  fern: { id: 'fern_02', tris: 6300, tex: 512, split: true }, plant: { id: 'anthurium_botany_01', tris: 4200, tex: 512, split: true },
   crate: { id: 'wooden_crate_01', tris: 7000, tex: 512 }, chair: { id: 'plastic_monobloc_chair_01', tris: 1200, tex: 256 }, basket: { id: 'wicker_basket_01', tris: 7000, tex: 512 },
   barrel: { id: 'Barrel_01', tris: 1200, tex: 512 }, tyre: { id: 'old_tyre', tris: 900, tex: 256 }, buoy: { id: 'lifebuoy', tris: 1200, tex: 256 }, bench: { id: 'painted_wooden_bench', tris: 700, tex: 512 }, table: { id: 'painted_wooden_table', tris: 700, tex: 512 },
 };
@@ -109,7 +118,7 @@ async function model(name) {
     console.log('model', path.basename(o), kb(o), 'tris', all, '->', t, 'nodes', nodes.length);
   }
 }
-const names = only.length ? only : ['sky', ...Object.keys(TEX), ...Object.keys(MODELS)];
-let bad = 0; const one = async n => { try { await (n === 'sky' ? sky() : TEX[n] ? texture(n) : MODELS[n] ? model(n) : Promise.reject(new Error('unknown'))); } catch (e) { bad++; console.error('FAILED', n, e.stack.split('\n').slice(0, 3).join(' | ')); } };
+const names = only.length ? only : ['sky', 'leaves', ...Object.keys(TEX), ...Object.keys(MODELS)];
+let bad = 0; const one = async n => { try { await (n === 'sky' ? sky() : n === 'leaves' ? leaves() : TEX[n] ? texture(n) : MODELS[n] ? model(n) : Promise.reject(new Error('unknown'))); } catch (e) { bad++; console.error('FAILED', n, e.stack.split('\n').slice(0, 3).join(' | ')); } };
 const tx = names.filter(n => !MODELS[n]); await Promise.all(tx.map(one)); for (const n of names.filter(n => MODELS[n])) await one(n);
 process.exit(bad ? 1 : 0);
