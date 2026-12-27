@@ -7,7 +7,7 @@ const FX = (() => {
   const _sz = new THREE.Vector2(), _q = new THREE.Quaternion(), _n = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1);
   const rgb = h => [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255];
   const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-  const ctex = c => { const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t; };
+  const ctex = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
 
   /* ---------- procedural textures (lazy) ---------- */
   const T = {};
@@ -124,8 +124,9 @@ void main(){ vec2 d=gl_PointCoord-0.5; float r=length(d)*2.0; if(r>=1.0) discard
   const SN = { x: 0, y: 1, z: 0, ground: true };
   function surfNormal(x, y, z) {
     let best = 1e9, nx = 0, ny = 1, nz = 0; const e = 0.08;
-    for (let i = 0; i < boxes.length; i++) {
-      const b = boxes[i];
+    const near = Shared.near(x, z);
+    for (let i = 0; i < near.length; i++) {
+      const b = near[i];
       if (x < b.minX - e || x > b.maxX + e || z < b.minZ - e || z > b.maxZ + e || y < b.minY - e || y > b.top + e) continue;
       let d;
       if ((d = Math.abs(x - b.minX)) < best) { best = d; nx = -1; ny = 0; nz = 0; }
@@ -366,7 +367,7 @@ void main(){ vec2 d=vUv-0.5; float r=length(d)*2.0; if(r>=1.0) discard;
       const d = Math.hypot(f.x - camera.position.x, f.z - camera.position.z); if (d < nd) { nd = d; nearest = f; }
     }
     if (fireLight) {
-      if (nearest && nd < 32) { fireLight.position.set(nearest.x, nearest.y + 1.3, nearest.z); fireLight.intensity = (14 + Math.sin(now * 23) * 3 + Math.sin(now * 37 + 1) * 3) * Math.min(1, (nearest.end - now) / MOLO_FADE) * Math.min(1, 1.4 - nd / 32); }
+      if (nearest && nd < 32) { fireLight.position.set(nearest.x, nearest.y + 1.3, nearest.z); fireLight.intensity = Math.PI * (14 + Math.sin(now * 23) * 3 + Math.sin(now * 37 + 1) * 3) * Math.min(1, (nearest.end - now) / MOLO_FADE) * Math.min(1, 1.4 - nd / 32); }
       else { fireLight.intensity = 0; fireLight.position.y = -50; }
     }
   }
@@ -382,7 +383,7 @@ void main(){ vec2 d=vUv-0.5; float r=length(d)*2.0; if(r>=1.0) discard;
       scene.add(smoke.pts); scene.add(fire.pts);
       holes = Decals(TOUCH ? 40 : 90); scorches = Decals(6);
       initClouds();
-      fireLight = new THREE.PointLight(0xff8a30, 0, 20); fireLight.position.set(0, -50, 0); scene.add(fireLight);
+      fireLight = new THREE.PointLight(0xff8a30, 0, 20, 0); fireLight.position.set(0, -50, 0); scene.add(fireLight);
     },
     update(dt) {
       if (!scene) return;

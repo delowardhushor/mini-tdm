@@ -1,9 +1,9 @@
 /* Shared between browser (window.Shared) and Node server (require).
    Map layout, collision physics, ray queries, nav grid + A*. No rendering code here. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.Shared = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./map-stmartin.js'));
+  else root.Shared = factory(root.StMartin);
+})(typeof self !== 'undefined' ? self : this, function (StMartin) {
 'use strict';
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const TAU = Math.PI * 2;
@@ -22,6 +22,7 @@ const boxes = [], trees = [], buildings = [], POIS = [];
 const MAP_INFO = {
   depot: { name: 'DEPOT', tag: 'Warehouse yard: containers, a big hall, parked cars' },
   snow: { name: 'SNOW VALLEY', tag: 'Frozen lake, log cabins, watchtowers, pine forest and snowy hills', lake: [0, 0, 22, 15] },
+  stmartin: { name: 'SAINT MARTIN', tag: 'Coral island: coconut palms, bazar, jetty and Chera Dip. 24 players, one squad left', br: true },
 };
 const MAP_IDS = Object.keys(MAP_INFO);
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -44,10 +45,12 @@ function hfSample(h, x, z) {                                       // bilinear h
   return (h[i] * (1 - fu) + h[i + 1] * fu) * (1 - fv) + (h[i + HF_N] * (1 - fu) + h[i + HF_N + 1] * fu) * fv;
 }
 const hAt = (x, z) => hfSample(hf, x, z);
+let SEA = 0, SWIM = 0;                                               // sea level of the map (0 = no sea) and how high the feet of someone who swims are (the head stays above the water)
+const SWIM_D = 1.4;
 function rayTerrain(ox, oy, oz, dx, dy, dz, tmax) {
   if (!hf || (dy >= 0 && oy > hfMax) || oy < hAt(ox, oz)) return -1;
-  let tp = 0;
-  for (let t = 0.7; ; t += 0.7) {
+  let tp = 0, t0 = 0; if (dy < 0 && oy > hfMax + 12) { t0 = tp = (hfMax + 1 - oy) / dy; if (t0 > tmax) return -1; }      // from high up (plane, parachute): skip the empty air
+  for (let t = t0 + 0.7; ; t += 0.7) {
     if (t > tmax) t = tmax;
     const x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
     if ((dy >= 0 && y > hfMax) || x < -HALF - 1 || x > HALF + 1 || z < -HALF - 1 || z > HALF + 1) return -1;
@@ -62,7 +65,7 @@ function rayTerrain(ox, oy, oz, dx, dy, dz, tmax) {
 }
 
 function B(cx, cz, sx, sz, top, mat, tile = 2, minY = 0, visual = true) {
-  boxes.push({ minX: cx - sx / 2, maxX: cx + sx / 2, minZ: cz - sz / 2, maxZ: cz + sz / 2, minY, top, cx, cz, sx, sz, mat, tile, visual });
+  boxes.push({ minX: cx - sx / 2, maxX: cx + sx / 2, minZ: cz - sz / 2, maxZ: cz + sz / 2, minY, top, cx, cz, sx, sz, mat, tile, visual, q: 0 });
 }
 function wall(x1, z1, x2, z2, t, top, mat, gaps = [], tile = 2, minY = 0) {
   const alongX = Math.abs(z2 - z1) < 1e-6;
@@ -319,12 +322,27 @@ const MAPS = {
   depot: { build: buildDepot, height: null, half: 60, spawnZ: 52, bg: 'rgba(60,80,50,.5)' },
   snow: { build: buildSnow, height: SNOW.full, half: SNOW_HALF, spawnZ: SNOW_HALF - 8, bg: 'rgba(214,226,238,.55)' },
 };
+if (StMartin) MAPS.stmartin = StMartin({ fbm2, sstep, clamp, srand, reseed: v => { seed = v; }, B, boxes, buildings, trees, POIS, hAt }); else { delete MAP_INFO.stmartin; MAP_IDS.splice(MAP_IDS.indexOf('stmartin'), 1); }
 
 /* ---- nav grid (bots) ---- */
-const GN = 204, GO = 102;                                           // covers arenas up to +-100 m
-const grid = new Uint8Array(GN * GN);
+let GN = 204, GO = 102;                                             // squares per side and the offset: covers arenas up to +-100 m (bigger maps bring their own size)
+let grid = new Uint8Array(GN * GN);
+/* the big island: a square is blocked when its middle is too close to something solid (so a 1.5 m door is a way through), or when the sea there is too deep to wade. On a deck (the jetty) you walk above the water. */
+function makeFineGrid(def, list) {
+  const n = def.half * 2 + 4, o = def.half + 2, g = new Uint8Array(n * n), lvl = new Float32Array(n * n), M = 0.42, J = def.island && def.island.jetty;
+  const deck = (x, z) => J && ((x > J.x0 && x < J.x1 + 1 && Math.abs(z - J.zc) < J.w / 2 - 0.4) || (Math.abs(x - J.head[0]) < J.head[2] / 2 - 0.4 && Math.abs(z - J.head[1]) < J.head[3] / 2 - 0.4));
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const x = i - o + 0.5, z = j - o + 0.5, d = deck(x, z), h = d ? J.y : hAt(x, z); lvl[j * n + i] = h; if (h < def.wade || Math.abs(x) > def.half - 1 || Math.abs(z) > def.half - 1) g[j * n + i] = 1; }
+  for (const b of list) {
+    const x0 = Math.max(0, Math.ceil(b.minX - M + o - 0.5)), x1 = Math.min(n - 1, Math.floor(b.maxX + M + o - 0.5)), z0 = Math.max(0, Math.ceil(b.minZ - M + o - 0.5)), z1 = Math.min(n - 1, Math.floor(b.maxZ + M + o - 0.5));
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) { const l = lvl[z * n + x]; if (b.top - l >= 0.7 && b.minY - l <= 1.2) g[z * n + x] = 1; }
+  }
+  const st = [], s0 = (Math.floor(def.start[1]) + o) * n + Math.floor(def.start[0]) + o; st.push(s0); g[s0] = 2;          // only squares you can walk to from the middle of the island count as free (no closed-in pockets: a search for one would look at the whole map)
+  while (st.length) { const i = st.pop(); for (const d of [1, -1, n, -n]) if (g[i + d] === 0) { g[i + d] = 2; st.push(i + d); } }
+  for (let i = 0; i < g.length; i++) g[i] = g[i] === 2 ? 0 : 1;
+  return { g, n, o };
+}
 function makeGrid(list) {
-  const g = new Uint8Array(GN * GN);
+  const GN = 204, GO = 102, g = new Uint8Array(GN * GN);
   for (const b of list) {
     const gh = hAt(b.cx, b.cz);
     if (b.top - gh < 0.7 || b.minY - gh > 1.2) continue;
@@ -334,30 +352,44 @@ function makeGrid(list) {
   }
   return g;
 }
+/* ---- boxes sorted into 8 m squares, so a query only looks at what is close (the island has thousands of boxes). near = with a margin of 3 m around every box, for
+   everything that asks "what is around this point" (bodies, grenades, the ground); ray = without the margin, walked square by square. Both keep the order of `boxes`. ---- */
+const HC = 8, HM = 3, NONE = [];
+function makeHash(list) {
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const b of list) { x0 = Math.min(x0, b.minX); x1 = Math.max(x1, b.maxX); z0 = Math.min(z0, b.minZ); z1 = Math.max(z1, b.maxZ); }
+  if (!list.length) x0 = x1 = z0 = z1 = 0;
+  x0 -= HM + 0.01; z0 -= HM + 0.01; const nx = Math.floor((x1 + HM - x0) / HC) + 1, nz = Math.floor((z1 + HM - z0) / HC) + 1, near = new Array(nx * nz).fill(NONE), ray = new Array(nx * nz).fill(NONE);
+  const put = (arr, b, m) => { for (let j = Math.max(0, Math.floor((b.minZ - m - z0) / HC)), je = Math.min(nz - 1, Math.floor((b.maxZ + m - z0) / HC)); j <= je; j++) for (let i = Math.max(0, Math.floor((b.minX - m - x0) / HC)), ie = Math.min(nx - 1, Math.floor((b.maxX + m - x0) / HC)); i <= ie; i++) { const k = j * nx + i; if (arr[k] === NONE) arr[k] = []; arr[k].push(b); } };
+  for (const b of list) { put(near, b, HM); put(ray, b, 1e-4); }
+  return { x0, z0, nx, nz, x1: x0 + nx * HC, z1: z0 + nz * HC, near, ray };
+}
+let hash = makeHash([]), stampQ = 0;
+function near(x, z) { const i = Math.floor((x - hash.x0) / HC), j = Math.floor((z - hash.z0) / HC); return i < 0 || j < 0 || i >= hash.nx || j >= hash.nz ? NONE : hash.near[j * hash.nx + i]; }
 const mapCache = {}; let curMap = null;
 function activate(m) {
   boxes.length = 0; for (let i = 0; i < m.boxes.length; i++) boxes.push(m.boxes[i]);
   trees.length = 0; for (let i = 0; i < m.trees.length; i++) trees.push(m.trees[i]);
   buildings.length = 0; for (let i = 0; i < m.buildings.length; i++) buildings.push(m.buildings[i]);
   POIS.length = 0; for (let i = 0; i < m.pois.length; i++) POIS.push(m.pois[i]);
-  grid.set(m.grid); hf = m.hf; hfMax = m.hfMax; HALF = m.half; SPAWNZ = m.spawnZ;
+  grid = m.grid; GN = m.gn; GO = m.go; hash = m.hash; hf = m.hf; hfMax = m.hfMax; HALF = m.half; SPAWNZ = m.spawnZ; SEA = m.sea; SWIM = SEA ? SEA - SWIM_D : 0;
 }
 function mapData(id) {                                              // built once per map (without switching the live map)
   if (!MAPS[id]) id = 'depot';
   if (mapCache[id]) return mapCache[id];
   const keep = curMap && mapCache[curMap];
-  const def = MAPS[id], saved = { b: boxes.slice(), t: trees.slice(), bl: buildings.slice(), p: POIS.slice(), g: grid.slice(), hf, hfMax, half: HALF, sz: SPAWNZ };
+  const def = MAPS[id], saved = { b: boxes.slice(), t: trees.slice(), bl: buildings.slice(), p: POIS.slice(), hf, hfMax, half: HALF, sz: SPAWNZ };
   boxes.length = trees.length = buildings.length = POIS.length = 0; seed = 1337; hf = null; hfMax = 0; HALF = def.half; SPAWNZ = def.spawnZ;
   let nhf = null, nmax = 0;
   if (def.height) { const N = HALF * 2 + 3, O = HALF + 1; nhf = new Float32Array(N * N); nhf.N = N; nhf.O = O; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const h = def.height(i - O, j - O); nhf[j * N + i] = h; if (h > nmax) nmax = h; } }
   hf = nhf; hfMax = nmax;                                           // the builder may ask about the ground
   def.build();
-  const m = { id, boxes: boxes.slice(), trees: trees.slice(), buildings: buildings.slice(), pois: POIS.slice(), grid: makeGrid(boxes), hf: nhf, hfMax: nmax, half: def.half, spawnZ: def.spawnZ, bg: def.bg };
+  const ng = def.fineNav ? makeFineGrid(def, boxes) : { g: makeGrid(boxes), n: 204, o: 102 };
+  const m = { id, boxes: boxes.slice(), trees: trees.slice(), buildings: buildings.slice(), pois: POIS.slice(), grid: ng.g, gn: ng.n, go: ng.o, hash: makeHash(boxes), hf: nhf, hfMax: nmax, half: def.half, spawnZ: def.spawnZ, bg: def.bg, sea: def.sea || 0, island: def.island || null };
   mapCache[id] = m;
   // put back whatever was active
   boxes.length = 0; trees.length = 0; buildings.length = 0; POIS.length = 0;
   for (const x of saved.b) boxes.push(x); for (const x of saved.t) trees.push(x); for (const x of saved.bl) buildings.push(x); for (const x of saved.p) POIS.push(x);
-  grid.set(saved.g); hf = saved.hf; hfMax = saved.hfMax; HALF = saved.half; SPAWNZ = saved.sz;
+  hf = saved.hf; hfMax = saved.hfMax; HALF = saved.half; SPAWNZ = saved.sz;
   return m;
 }
 function setMap(id) {
@@ -376,9 +408,25 @@ function rayBox(ox, oy, oz, dx, dy, dz, b, tmax) {
   if (Math.abs(dz) < 1e-9) { if (oz < b.minZ || oz > b.maxZ) return -1; } else { a = (b.minZ - oz) / dz; c = (b.maxZ - oz) / dz; if (a > c) { t = a; a = c; c = t; } if (a > t0) t0 = a; if (c < t1) t1 = c; if (t0 > t1) return -1; }
   return t0;
 }
+/* nearest box along a ray (or tmax); any = stop at the first one found */
+function rayBoxes(ox, oy, oz, dx, dy, dz, tmax, any) {
+  const H = hash; let t0 = 0, t1 = tmax, a, c, t;
+  if (Math.abs(dx) < 1e-9) { if (ox < H.x0 || ox >= H.x1) return tmax; } else { a = (H.x0 - ox) / dx; c = (H.x1 - ox) / dx; if (a > c) { t = a; a = c; c = t; } if (a > t0) t0 = a; if (c < t1) t1 = c; }
+  if (Math.abs(dz) < 1e-9) { if (oz < H.z0 || oz >= H.z1) return tmax; } else { a = (H.z0 - oz) / dz; c = (H.z1 - oz) / dz; if (a > c) { t = a; a = c; c = t; } if (a > t0) t0 = a; if (c < t1) t1 = c; }
+  if (t0 > t1) return tmax;
+  let i = clamp(Math.floor((ox + dx * t0 - H.x0) / HC), 0, H.nx - 1), j = clamp(Math.floor((oz + dz * t0 - H.z0) / HC), 0, H.nz - 1), best = tmax;
+  const si = dx > 0 ? 1 : -1, sj = dz > 0 ? 1 : -1, ax = Math.abs(dx) < 1e-9 ? Infinity : HC / Math.abs(dx), az = Math.abs(dz) < 1e-9 ? Infinity : HC / Math.abs(dz);
+  let tx = ax === Infinity ? Infinity : (H.x0 + (i + (dx > 0 ? 1 : 0)) * HC - ox) / dx, tz = az === Infinity ? Infinity : (H.z0 + (j + (dz > 0 ? 1 : 0)) * HC - oz) / dz;
+  const st = ++stampQ;
+  for (;;) {
+    const l = H.ray[j * H.nx + i];
+    for (let k = 0; k < l.length; k++) { const b = l[k]; if (b.q === st) continue; b.q = st; t = rayBox(ox, oy, oz, dx, dy, dz, b, best); if (t >= 0) { if (any) return t; if (t < best) best = t; } }
+    if (Math.min(tx, tz) > best) return best;
+    if (tx < tz) { i += si; tx += ax; if (i < 0 || i >= H.nx) return best; } else { j += sj; tz += az; if (j < 0 || j >= H.nz) return best; }
+  }
+}
 function rayWorld(o, d, tmax) {
-  let best = tmax;
-  for (let i = 0; i < boxes.length; i++) { const t = rayBox(o.x, o.y, o.z, d.x, d.y, d.z, boxes[i], best); if (t >= 0 && t < best) best = t; }
+  let best = rayBoxes(o.x, o.y, o.z, d.x, d.y, d.z, tmax, false);
   if (hf) { const t = rayTerrain(o.x, o.y, o.z, d.x, d.y, d.z, best); if (t >= 0 && t < best) best = t; }
   if (d.y < -1e-6) { const t = -o.y / d.y; if (t > 0 && t < best) best = t; }
   return best;
@@ -386,7 +434,7 @@ function rayWorld(o, d, tmax) {
 function hasLOS(ax, ay, az, bx, by, bz) {
   const dx = bx - ax, dy = by - ay, dz = bz - az, len = Math.hypot(dx, dy, dz); if (len < 0.01) return true;
   const ix = dx / len, iy = dy / len, iz = dz / len;
-  for (let i = 0; i < boxes.length; i++) { const t = rayBox(ax, ay, az, ix, iy, iz, boxes[i], len - 0.05); if (t >= 0) return false; }
+  if (len > 0.05 && rayBoxes(ax, ay, az, ix, iy, iz, len - 0.05, true) < len - 0.05) return false;
   if (hf && rayTerrain(ax, ay, az, ix, iy, iz, len - 0.05) >= 0) return false;
   return true;
 }
@@ -395,7 +443,7 @@ const RAIL_EXTRA = 1.8;
    Lengths [head, feet] measured from the animations. A probe only ever pulls the centre AWAY from what it hits, so it can never push you through a wall. */
 const REACH = { prone: [1.15, 1.25], knocked: [0.95, 1.0] };
 function keepBodyOut(e) {
-  const L = downed(e) ? REACH.knocked : REACH.prone, y = e.y + 0.45;
+  const L = downed(e) ? REACH.knocked : REACH.prone, y = e.y + 0.45, boxes = near(e.x, e.z);
   for (const [sign, len] of [[1, L[0]], [-1, L[1]]]) {
     const dx = -Math.sin(e.yaw) * sign, dz = -Math.cos(e.yaw) * sign;
     let over = 0;
@@ -416,6 +464,7 @@ function resolve(e) {
   if (e.prone || downed(e)) keepBodyOut(e);
 }
 function resolveCircle(e) {
+  const boxes = near(e.x, e.z);
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
     if (e.y + STEP >= (b.rail ? b.top + RAIL_EXTRA : b.top) || e.y + e.h <= b.minY) continue;      // a railing stops you even in a jump (it only looks 1 m high)
@@ -430,7 +479,7 @@ function resolveCircle(e) {
 }
 /* the lowest underside of anything above your head that you are standing / jumping under (a floor slab, a lintel, a roof): a jump must stop there, otherwise the slab pushes you sideways like a wall and you pop out of the building */
 function ceilingAt(e) {
-  let c = 1e9; const head = e.y + e.h;
+  let c = 1e9; const head = e.y + e.h, boxes = near(e.x, e.z);
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
     if (b.minY < head - 0.3 || b.minY >= c) continue;                    // (a little below the head too: the head may have just gone through during this frame's step)
@@ -440,7 +489,7 @@ function ceilingAt(e) {
   return c;
 }
 function groundAt(e) {
-  let g = hAt(e.x, e.z);
+  let g = hAt(e.x, e.z); const boxes = near(e.x, e.z); if (g < SWIM) g = SWIM;             // deep water: you float
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
     if (b.top > e.y + STEP || b.top <= g) continue;
@@ -496,7 +545,8 @@ function worldShot(list, shooter, o, d, maxT) {
 }
 
 /* ================= NAV GRID + A* ================= */
-const gS = new Float32Array(GN * GN), fS = new Float32Array(GN * GN), came = new Int32Array(GN * GN), seen = new Int32Array(GN * GN), closed = new Int32Array(GN * GN);
+const GMAX = Math.max(204, ...Object.values(MAPS).map(m => m.fineNav ? m.half * 2 + 4 : 0)) ** 2;
+const gS = new Float32Array(GMAX), fS = new Float32Array(GMAX), came = new Int32Array(GMAX), seen = new Int32Array(GMAX), closed = new Int32Array(GMAX);
 let stampC = 0; const heap = [];
 function hpush(i) { heap.push(i); let k = heap.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (fS[heap[p]] <= fS[heap[k]]) break; const t = heap[p]; heap[p] = heap[k]; heap[k] = t; k = p; } }
 function hpop() { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { let l = k * 2 + 1, r = l + 1, m = k; if (l < heap.length && fS[heap[l]] < fS[heap[m]]) m = l; if (r < heap.length && fS[heap[r]] < fS[heap[m]]) m = r; if (m === k) break; const t = heap[m]; heap[m] = heap[k]; heap[k] = t; k = m; } } return top; }
@@ -504,7 +554,7 @@ const cellOf = (x, z) => clamp(Math.floor(z + GO), 0, GN - 1) * GN + clamp(Math.
 function nearestFree(x, z) {
   const i = cellOf(x, z); if (!grid[i]) return i;
   const cx = i % GN, cz = (i / GN) | 0;
-  for (let r = 1; r < 10; r++) {
+  for (let r = 1; r < (SEA ? 40 : 10); r++) {
     let best = -1, bd = 1e9;
     for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) { if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue; const nx = cx + dx, nz = cz + dz; if (nx < 0 || nz < 0 || nx >= GN || nz >= GN || grid[nz * GN + nx]) continue; const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = nz * GN + nx; } }
     if (best >= 0) return best;
@@ -517,13 +567,13 @@ function lineClear(ax, az, bx, bz) {
   return true;
 }
 const DX = [1, -1, 0, 0, 1, 1, -1, -1], DZ = [0, 0, 1, -1, 1, -1, 1, -1];
-function findPath(sx, sz, gx, gz) {
+function findPath(sx, sz, gx, gz, cap = 60000) {
   const s = nearestFree(sx, sz), g = nearestFree(gx, gz); if (s < 0 || g < 0) return [];
   stampC++; heap.length = 0;
   const gcx = g % GN, gcz = (g / GN) | 0;
   const hc = i => { const dx = Math.abs((i % GN) - gcx), dz = Math.abs(((i / GN) | 0) - gcz); return Math.max(dx, dz) + 0.4142 * Math.min(dx, dz); };
   gS[s] = 0; fS[s] = hc(s); seen[s] = stampC; came[s] = -1; hpush(s); let it = 0;
-  while (heap.length && it++ < 60000) {
+  while (heap.length && it++ < cap) {
     const cur = hpop(); if (cur === g) break; if (closed[cur] === stampC) continue; closed[cur] = stampC;
     const cx = cur % GN, cz = (cur / GN) | 0;
     for (let k = 0; k < 8; k++) {
@@ -552,8 +602,8 @@ function grenadeStep(g, dt) {
       let hit = false, ground = false, gy = 0;
       if (ax === 1 && g.y < GR + (gy = hAt(g.x, g.z))) { g.y = GR + gy; hit = ground = true; }
       else if (ax !== 1 && Math.abs(g[k]) > HALF - 0.3) { g[k] = old; hit = true; }
-      else for (let i = 0; i < boxes.length; i++) {
-        const b = boxes[i];
+      else for (let i = 0, l = near(g.x, g.z); i < l.length; i++) {
+        const b = l[i];
         if (g.x > b.minX - GR && g.x < b.maxX + GR && g.z > b.minZ - GR && g.z < b.maxZ + GR && g.y > b.minY - GR && g.y < b.top + GR) { g[k] = old; hit = true; break; }
       }
       if (!hit) continue;
@@ -610,14 +660,15 @@ const mapDef = id => ({ info: MAP_INFO[id], height: MAPS[id] && MAPS[id].height 
 /* ================= BINARY MESSAGES (the two hot paths, 30 a second each way) ================= */
 /* JSON for these cost ~600 bytes a snapshot; binary ~210. All little-endian. Everything else stays JSON.
    Snapshot (server -> client), kind 1:
-     head 13 B: u8 kind, u32 t (ms), u16 time left (x10), u16 score blue, u16 score red, u8 entities, u8 grenades
-     entity 24 B: u32 id, i16 x, i16 y, i16 z (cm), u16 yaw (0..2pi), i8 pitch, i8 lean (x100), u8 speed (x10), u8 hp,
-                  u8 bits (1 alive, 2-4 pose<<1, 8 spawn protection, 16.. flags<<4), u8 weapon, u16 ep, u16 kills, u16 deaths
-     grenade 11 B: u32 id, i16 x, i16 y, i16 z (cm), u8 kind (0 frag, 1 smoke, 2 molotov)
+     head 13 B: u8 kind, u32 t (ms), u16 time left (x10), u16 score blue, u16 score red (Classic: players alive, squads left), u8 entities, u8 grenades
+     entity 25 B: u32 id, i16 x (x80), i16 y (cm), i16 z (x80: reaches +-409 m), u16 yaw (0..2pi), i8 pitch, i8 lean (x100), u8 speed (x10), u8 hp,
+                  u8 bits (1 alive, 2-4 pose<<1, 8 spawn protection, 16.. flags<<4), u8 weapon, u16 ep, u16 kills, u16 deaths,
+                  u8 air (Classic: 0 on the ground, 1 in the plane, 2 free fall, 3 parachute)
+     grenade 11 B: u32 id, i16 x, i16 y, i16 z (same scales), u8 kind (0 frag, 1 smoke, 2 molotov)
    unpackSnap returns the same shape the JSON snapshot had: { type: 's', t, tl, sc, e: [[id, x, y, z, yaw, hp, alive, pose, kills, deaths,
-   speed, ep, lean, pitch, weapon, prot, flags]], g: [[id, x, y, z, kind]] }, so the code that reads it doesn't care which one came.
-   Position (client -> server), kind 2, 27 B: u8 kind, u16 ep, f32 x, f32 y, f32 z, f32 yaw, i16 pitch (x10000), i16 vx, i16 vz (x100), u8 pose, i8 lean (x100) */
-const SNAP_HEAD = 13, SNAP_ENT = 24, SNAP_NADE = 11, ST_LEN = 27, PITCH_K = 127 / 1.5;
+   speed, ep, lean, pitch, weapon, prot, flags, air]], g: [[id, x, y, z, kind]] }, so the code that reads it doesn't care which one came.
+   Position (client -> server), kind 2, 27 B: u8 kind, u16 ep, f32 x, f32 y, f32 z, f32 yaw, i16 pitch (x10000), i16 vx, i16 vz (x100), u8 pose (+ air state << 2), i8 lean (x100) */
+const SNAP_HEAD = 13, SNAP_ENT = 25, XZ = 80, SNAP_NADE = 11, ST_LEN = 27, PITCH_K = 127 / 1.5;
 const i16 = v => clamp(Math.round(v), -32768, 32767), u16 = v => clamp(Math.round(v), 0, 65535), u8 = v => clamp(Math.round(v), 0, 255), i8 = v => clamp(Math.round(v), -128, 127);
 function packSnap(t, tl, sc, ents, nades) {
   const ne = Math.min(ents.length, 255), ng = Math.min(nades.length, 255), buf = new ArrayBuffer(SNAP_HEAD + ne * SNAP_ENT + ng * SNAP_NADE), d = new DataView(buf);
@@ -626,15 +677,15 @@ function packSnap(t, tl, sc, ents, nades) {
   let o = SNAP_HEAD;
   for (let i = 0; i < ne; i++, o += SNAP_ENT) {
     const a = ents[i];
-    d.setUint32(o, a[0] >>> 0, true); d.setInt16(o + 4, i16(a[1] * 100), true); d.setInt16(o + 6, i16(a[2] * 100), true); d.setInt16(o + 8, i16(a[3] * 100), true);
+    d.setUint32(o, a[0] >>> 0, true); d.setInt16(o + 4, i16(a[1] * XZ), true); d.setInt16(o + 6, i16(a[2] * 100), true); d.setInt16(o + 8, i16(a[3] * XZ), true);
     d.setUint16(o + 10, Math.round(((a[4] % TAU) + TAU) % TAU / TAU * 65536) & 0xffff, true);
     d.setInt8(o + 12, i8(a[13] * PITCH_K)); d.setInt8(o + 13, i8(a[12] * 100)); d.setUint8(o + 14, u8(a[10] * 10)); d.setUint8(o + 15, u8(a[5]));
     d.setUint8(o + 16, (a[6] ? 1 : 0) | (a[7] & 3) << 1 | (a[15] ? 8 : 0) | (a[16] & 15) << 4); d.setUint8(o + 17, u8(a[14]));
-    d.setUint16(o + 18, a[11] & 0xffff, true); d.setUint16(o + 20, u16(a[8]), true); d.setUint16(o + 22, u16(a[9]), true);
+    d.setUint16(o + 18, a[11] & 0xffff, true); d.setUint16(o + 20, u16(a[8]), true); d.setUint16(o + 22, u16(a[9]), true); d.setUint8(o + 24, a[17] | 0);
   }
   for (let i = 0; i < ng; i++, o += SNAP_NADE) {
     const g = nades[i];
-    d.setUint32(o, g[0] >>> 0, true); d.setInt16(o + 4, i16(g[1] * 100), true); d.setInt16(o + 6, i16(g[2] * 100), true); d.setInt16(o + 8, i16(g[3] * 100), true); d.setUint8(o + 10, g[4] & 3);
+    d.setUint32(o, g[0] >>> 0, true); d.setInt16(o + 4, i16(g[1] * XZ), true); d.setInt16(o + 6, i16(g[2] * 100), true); d.setInt16(o + 8, i16(g[3] * XZ), true); d.setUint8(o + 10, g[4] & 3);
   }
   return new Uint8Array(buf);
 }
@@ -645,11 +696,11 @@ function unpackSnap(d) {
   let o = SNAP_HEAD;
   for (let i = 0; i < ne; i++, o += SNAP_ENT) {
     const yaw = d.getUint16(o + 10, true) / 65536 * TAU, b = d.getUint8(o + 16);
-    m.e.push([d.getUint32(o, true), d.getInt16(o + 4, true) / 100, d.getInt16(o + 6, true) / 100, d.getInt16(o + 8, true) / 100, yaw > Math.PI ? yaw - TAU : yaw,
+    m.e.push([d.getUint32(o, true), d.getInt16(o + 4, true) / XZ, d.getInt16(o + 6, true) / 100, d.getInt16(o + 8, true) / XZ, yaw > Math.PI ? yaw - TAU : yaw,
       d.getUint8(o + 15), b & 1, (b >> 1) & 3, d.getUint16(o + 20, true), d.getUint16(o + 22, true), d.getUint8(o + 14) / 10, d.getUint16(o + 18, true),
-      d.getInt8(o + 13) / 100, d.getInt8(o + 12) / PITCH_K, d.getUint8(o + 17), (b >> 3) & 1, b >> 4]);
+      d.getInt8(o + 13) / 100, d.getInt8(o + 12) / PITCH_K, d.getUint8(o + 17), (b >> 3) & 1, b >> 4, d.getUint8(o + 24)]);
   }
-  for (let i = 0; i < ng; i++, o += SNAP_NADE) m.g.push([d.getUint32(o, true), d.getInt16(o + 4, true) / 100, d.getInt16(o + 6, true) / 100, d.getInt16(o + 8, true) / 100, d.getUint8(o + 10)]);
+  for (let i = 0; i < ng; i++, o += SNAP_NADE) m.g.push([d.getUint32(o, true), d.getInt16(o + 4, true) / XZ, d.getInt16(o + 6, true) / 100, d.getInt16(o + 8, true) / XZ, d.getUint8(o + 10)]);
   return m;
 }
 function packSt(s) {
@@ -663,6 +714,6 @@ function unpackSt(d) {
   return { type: 'st', ep: d.getUint16(1, true), x: d.getFloat32(3, true), y: d.getFloat32(7, true), z: d.getFloat32(11, true), yaw: d.getFloat32(15, true),
     pitch: d.getInt16(19, true) / 10000, vx: d.getInt16(21, true) / 100, vz: d.getInt16(23, true) / 100, c: d.getUint8(25), l: d.getInt8(26) / 100 };
 }
-return { get HALF() { return HALF; }, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, cellOf, blockedAt: (x, z) => grid[cellOf(x, z)] === 1, lineClear, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
+return { get HALF() { return HALF; }, get sea() { return SEA; }, get island() { return curMap && mapCache[curMap].island; }, SWIM_D, near, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, cellOf, blockedAt: (x, z) => grid[cellOf(x, z)] === 1, lineClear, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
   packSnap, unpackSnap, packSt, unpackSt, AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks, MOLO_R, MOLO_TIME, MOLO_FUSE, MOLO_FADE };
 });

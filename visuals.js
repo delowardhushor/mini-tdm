@@ -46,7 +46,7 @@ function canvasFrom(size, px, post) {
 }
 function tex(c, srgb = true) {
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = IS_TOUCH ? 2 : 8;
-  if (srgb) t.encoding = THREE.sRGBEncoding; return t;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 const grayBump = (S, f) => tex(canvasFrom(S, (d, s) => { for (let i = 0; i < s * s; i++) { const v = f(i) * 255; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255; } }), false);
 
@@ -192,7 +192,7 @@ function bladeTex() {
     gr.addColorStop(0, dry ? '#4a4a22' : '#2c4a1c'); gr.addColorStop(1, dry ? '#c2b36a' : '#8fb24e');
     g.fillStyle = gr; g.beginPath(); g.moveTo(x - w, S); g.quadraticCurveTo(x, S - h * 0.55, x + lean, S - h); g.quadraticCurveTo(x + w * 0.4, S - h * 0.5, x + w, S); g.fill();
   }
-  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 function barrelTex() {
   const S = 128, f = fbm(S, 4, 4);
@@ -256,7 +256,7 @@ V.makeSky = function (scene) {
         col = pow(col, vec3(2.2));
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
-        #include <encodings_fragment>
+        #include <colorspace_fragment>
       }`,
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), mat);
@@ -275,6 +275,9 @@ V.themes = {
     fog: [0.74 * 0.92, 0.82 * 0.92, 0.87 * 0.92, 60, 340], hemi: [0xb9d2f0, 0x56603f, 0.9], sunLight: [0xfff0d6, 1.9], exposure: 1.0, coping: true, leaf: 'leaf', clutter: 'depot' },
   snow: { id: 'snow', snow: true, sun: [-58, 34, 44], horizon: [0.80, 0.86, 0.93], zenith: [0.40, 0.54, 0.76], shade: [0.60, 0.66, 0.77], cloud: [0.30, 0.62], sunStr: 0.4, glow: 0xfff0dc, glowBase: 0.32, rays: 0.3,
     fog: [0.80 * 0.95, 0.86 * 0.95, 0.93 * 0.95, 50, 330], hemi: [0xc4d8f0, 0xdfe8f4, 0.95], sunLight: [0xfff2e0, 1.0], exposure: 0.88, coping: false, leaf: 'leafSnow', clutter: 'snow' },
+  /* Saint Martin: the sky, the sun and most of the light come from island.js (photographed sky); these numbers are the sun, the fog and the lobby */
+  stmartin: { id: 'stmartin', snow: false, island: true, sun: [55.3, 74.3, 37.7], horizon: [0.62, 0.76, 0.88], zenith: [0.18, 0.40, 0.74], shade: [0.66, 0.72, 0.82], cloud: [0.50, 0.82], sunStr: 1, glow: 0xffe2a8, glowBase: 0, rays: 0.35,
+    fog: [0.72, 0.82, 0.90, 160, 2600], hemi: [0xbcd8f5, 0xd8c7a0, 0.15], sunLight: [0xfff1da, 1.5], exposure: 1.0, coping: false, leaf: 'leaf', clutter: 'depot' },
 };
 V.theme = V.themes.depot;
 V.setTheme = function (id) {
@@ -383,7 +386,7 @@ V.initSnow = function () {
   M.cliff = std(T.cliff, { bumpScale: 0.6, roughness: 1 }); M.rock = std(boulderTex(), { bumpScale: 0.8, roughness: 1 });
   M.ice = new THREE.MeshStandardMaterial({ color: lin(0xb4def4), roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.86 });
   M.leafSnow = new THREE.MeshStandardMaterial({ map: leafSnowTex(), vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
-  const lt = lakeTex(); lt.encoding = THREE.sRGBEncoding; V.lakeTex = lt;
+  const lt = lakeTex(); lt.colorSpace = THREE.SRGBColorSpace; V.lakeTex = lt;
 };
 
 
@@ -469,7 +472,7 @@ function pathTex(kind) {
       d[i * 4] = 112 * k; d[i * 4 + 1] = 92 * k; d[i * 4 + 2] = 68 * k; d[i * 4 + 3] = a * 255;
     }
   });
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; return t;
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
 V.addPaths = function (group) {
   const strip = pathTex('strip'), pad = pathTex('pad');
@@ -549,7 +552,7 @@ function spruceTex() {
   }
   gm.strokeStyle = 'rgba(0,0,0,.55)'; gm.lineWidth = 1;                                            // needles poking through the snow
   for (let i = 0; i < 2600; i++) { const x = Math.random() * W, y = Math.random() * H, a = Math.PI / 2 + (Math.random() - 0.5) * 1.6, l = 3 + Math.random() * 6; gm.beginPath(); gm.moveTo(x, y); gm.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); gm.stroke(); }
-  const map = new THREE.CanvasTexture(c); map.encoding = THREE.sRGBEncoding; map.anisotropy = IS_TOUCH ? 2 : 8; map.wrapS = THREE.RepeatWrapping;
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = IS_TOUCH ? 2 : 8; map.wrapS = THREE.RepeatWrapping;
   const mask = new THREE.CanvasTexture(m); mask.anisotropy = IS_TOUCH ? 2 : 8; mask.wrapS = THREE.RepeatWrapping;
   return { map, mask };
 }
@@ -562,7 +565,7 @@ function spruceMat() {
     sh.uniforms.snowMap = { value: t.mask }; sh.uniforms.uSnow = V.snowAmt; sh.uniforms.uSnowCol = V.snowCol; sh.uniforms.uSnowScale = V.snowScale;
     sh.fragmentShader = 'uniform sampler2D snowMap; uniform float uSnow; uniform vec3 uSnowCol; uniform float uSnowScale;\n' + sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       { vec3 upV = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-        float mk = texture2D(snowMap, vUv * uSnowScale).r, sn = smoothstep(0.25, 0.75, mk) * smoothstep(0.1, 0.6, dot(normal, upV)) * uSnow;
+        float mk = texture2D(snowMap, vMapUv * uSnowScale).r, sn = smoothstep(0.25, 0.75, mk) * smoothstep(0.1, 0.6, dot(normal, upV)) * uSnow;
         diffuseColor.rgb = mix(diffuseColor.rgb, uSnowCol * (0.8 + 0.3 * mk), sn); roughnessFactor = mix(roughnessFactor, 0.75, sn); }`);
   };
   V.M.spruceDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: t.map, alphaTest: 0.4 });
@@ -604,14 +607,14 @@ function leafCardTex() {
     g.strokeStyle = `rgba(20,40,10,.35)`; g.lineWidth = 0.8; g.beginPath(); g.moveTo(-l, 0); g.lineTo(l, 0); g.stroke();
     g.restore();
   }
-  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = IS_TOUCH ? 2 : 8; return t;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = IS_TOUCH ? 2 : 8; return t;
 }
 function leafCardMat() {
   if (V.M.leafCard) return V.M.leafCard;
   const t = leafCardTex(), m = new THREE.MeshStandardMaterial({ map: t, vertexColors: true, roughness: 0.85, side: THREE.DoubleSide, alphaTest: 0.5 });
   m.alphaToCoverage = !IS_TOUCH;
   m.onBeforeCompile = sh => {                                        // keep the crown normal on both sides of a card (no flip for the back face)
-    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;\nvec3 normal = normalize( vNormal );\nvec3 geometryNormal = normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;\nvec3 normal = normalize( vNormal );\nvec3 nonPerturbedNormal = normal;');
   };
   V.M.leafDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: t, alphaTest: 0.5 });
   return (V.M.leafCard = m);
@@ -943,7 +946,7 @@ function snowCover(mat, mask, lo, hi, scale) {
     sh.uniforms.snowMask = { value: mask };
     sh.fragmentShader = 'uniform sampler2D snowMask;\n' + sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       { vec3 upV = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-        float m = texture2D(snowMask, vUv * ${scale.toFixed(3)}).r;
+        float m = texture2D(snowMask, vMapUv * ${scale.toFixed(3)}).r;
         float sn = smoothstep(${lo.toFixed(3)}, ${hi.toFixed(3)}, dot(normalize(vNormal), upV) + (m - 0.5) * 0.7);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.96), sn); roughnessFactor = mix(roughnessFactor, 0.85, sn); }`);
   };

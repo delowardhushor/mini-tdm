@@ -124,6 +124,8 @@ button.ghost{background:transparent;color:#fff;border:2px solid rgba(255,255,255
 /* ---- Classic mode ---- */
 #items{font-size:15px;font-weight:800;margin-top:4px;display:none}#items small{font-size:11px;opacity:.6}#items .none{opacity:.35}
 body.classic #items{display:block}
+#islLoad{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:40;display:none;padding:12px 18px;border-radius:12px;background:rgba(8,20,28,.82);color:#fff;text-align:center;font-size:12px;letter-spacing:.12em}#islLoad div{width:260px;height:5px;margin-top:8px;border-radius:3px;background:rgba(255,255,255,.18);overflow:hidden}#islLoad i{display:block;height:100%;width:0;background:#3fd0c9;transition:width .2s}body.island #islLoad{display:block}body.island #islLoad.done{display:none}
+body.island[data-state=playing] #islLoad:not(.done){left:0;right:0;top:0;bottom:0;transform:none;border-radius:0;background:#0b2733;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:18px}
 #armor{left:50%;bottom:72px;transform:translateX(-50%);font-size:12px;font-weight:800;letter-spacing:1px;display:none;gap:6px}
 #armor span{padding:2px 8px;background:rgba(10,14,20,.55);border-bottom:2px solid #9fd36a}
 #use{left:50%;top:calc(50% + 46px);transform:translateX(-50%);font-size:15px;font-weight:700;letter-spacing:1px;display:none;padding:5px 14px;background:rgba(10,14,20,.6);white-space:nowrap}
@@ -175,6 +177,15 @@ body.prot #vitals .bar{border-color:#8cf;box-shadow:0 0 8px #6bf}body.prot #vita
 .ckey{margin:0;min-width:130px;padding:6px 14px;font-size:13px;letter-spacing:1px;background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.35)}.ckey:hover{background:rgba(255,255,255,.28)}
 .ckey.wait{background:#ff9d2e;color:#111;border-color:#ff9d2e}
 .cfix{font-size:12px;opacity:.65;padding:8px 4px;letter-spacing:1px;text-align:center}
+/* ---- Classic (battle royale) ---- */
+body.island #vignette{opacity:.4}
+#tbMap{left:246px;top:8px;width:40px;height:40px;font-size:10px;display:none}body.br #tbMap{display:block}body.touch #zoneHud{left:246px;top:60px;bottom:auto;font-size:10px;padding:3px 8px}
+#airHud{left:50%;bottom:17%;transform:translateX(-50%);display:none;text-align:center;font-size:30px;font-weight:900;letter-spacing:2px;white-space:nowrap;padding:8px 26px;background:linear-gradient(90deg,transparent,rgba(6,16,22,.6) 20%,rgba(6,16,22,.6) 80%,transparent)}
+#airHud small{display:block;font-size:13px;font-weight:700;letter-spacing:1px;opacity:.92;margin-top:4px}#airHud b{background:#fff;color:#111;padding:0 9px;border-radius:3px;text-shadow:none;margin-right:4px}
+#bigmap{left:50%;top:50%;transform:translate(-50%,-50%);display:none;z-index:6;border:2px solid rgba(255,255,255,.55);box-shadow:0 10px 60px rgba(0,0,0,.6)}#bigmap.on{display:block}#bigmap canvas{display:block;height:min(88vh,88vw);width:min(88vh,88vw)}
+body.br #topbar #sB::before{content:"ALIVE";display:block}body.br #topbar #sR::before{content:"SQUADS";display:block}body.br #topbar :is(#sB,#sR)::before{font-size:10px;letter-spacing:1px;opacity:.8;line-height:1}body.br #topbar :is(#sB,#sR){background:rgba(10,14,20,.6);color:#fff}
+body.br #tl1,body.br:not([data-state=playing]) #tl0{display:none}
+.tl div.p.sq{display:block;position:relative;padding-bottom:7px}.tl .sq span{display:inline-flex;align-items:center;gap:6px}.tl .sq u{display:inline-block;width:15px;height:15px;line-height:15px;border-radius:50%;text-align:center;font-size:10px;color:#111;text-decoration:none;text-shadow:none}.tl .sq i{float:right}.tl .sq b{position:absolute;left:0;right:0;bottom:1px;height:4px;background:rgba(0,0,0,.5)}.tl .sq em{display:block;height:100%}
 /* ---- state-based visibility ---- */
 body:not([data-state=playing]):not([data-state=ended]) :is(.hud,#cross,#hit){display:none}
 html,body{touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
@@ -277,8 +288,10 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <div id="msg" class="hud"></div>
 <div id="mmwrap" class="hud"><canvas id="mm" width="340" height="340"></canvas></div>
 <div id="vitals" class="hud"><div class="num"><span id="hp">100</span></div><div class="bar"><i id="hpbar"></i></div></div>
-<div id="ammo" class="hud"><div class="n"><span id="mag">30</span> <small id="ammoSub">/ ∞</small></div><div class="w" id="wname">ASSAULT RIFLE</div><div id="gren"><span id="nadeBox">💣 <span id="nades">2</span> <small>[<span class="kb-nade">G</span>]</small></span> &nbsp; <span id="smokeBox">💨 <span id="smokes">1</span> <small>[<span class="kb-smoke">T</span>]</small></span> &nbsp; <span id="moloBox">🔥 <span id="molos">2</span> <small>[<span class="kb-molo">B</span>]</small></span></div><div id="items"><span id="medBox">✚ <span id="medN">0</span> <small>[<span class="kb-heal">H</span>]</small></span> &nbsp; <span id="bandBox">🩹 <span id="bandN">0</span> <small>[<span class="kb-band">B</span>]</small></span></div></div>
+<div id="ammo" class="hud"><div class="n"><span id="mag">30</span> <small id="ammoSub">/ ∞</small></div><div class="w" id="wname">ASSAULT RIFLE</div><div id="gren"><span id="nadeBox">💣 <span id="nades">2</span> <small>[<span class="kb-nade">G</span>]</small></span> &nbsp; <span id="smokeBox">💨 <span id="smokes">1</span> <small>[<span class="kb-smoke">T</span>]</small></span> &nbsp; <span id="moloBox">🔥 <span id="molos">2</span> <small>[<span class="kb-molo">B</span>]</small></span></div><div id="items"><span id="medBox">✚ <span id="medN">0</span> <small>[<span class="kb-heal">H</span>]</small></span> &nbsp; <span id="bandBox">🩹 <span id="bandN">0</span> <small>[<span class="kb-heal">H</span>]</small></span></div></div>
 <div id="armor" class="hud"></div>
+<div id="airHud" class="hud"></div>
+<div id="bigmap" class="hud"><canvas id="bigmapC" width="1000" height="1000"></canvas></div>
 <div id="use" class="hud"></div>
 <div id="prog" class="hud"><span id="progT"></span><div class="bar"><i id="progBar"></i></div></div>
 <div id="kmarks" class="hud"></div>
@@ -324,13 +337,14 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
   <button class="tb" id="tbUse" data-act="use">PICK UP</button>
   <button class="tb" id="tbHeal" data-act="heal">✚</button>
   <button class="tb" id="tbView" data-act="view">VIEW</button>
+  <button class="tb" id="tbMap" data-act="map">MAP</button>
   <button class="tb" id="tbLeave" data-act="leave">✕</button>
 </div>
 <div id="rotate"><div>↻<br>Rotate your phone to landscape</div></div>
 
 <div id="menu" class="screen on">
   <h1>MINI <span>TDM</span></h1>
-  <p class="sub">UP TO 8 PLAYERS (4 vs 4) &nbsp;·&nbsp; BOTS FILL EMPTY SLOTS &nbsp;·&nbsp; QUICK FIGHT (FIRST TO 30 KILLS) OR CLASSIC (ONE LIFE, KNOCK &amp; REVIVE, MEDKITS · FIRST TO 3 ROUNDS)</p>
+  <p class="sub">UP TO 8 PLAYERS (4 vs 4) &nbsp;·&nbsp; BOTS FILL EMPTY SLOTS &nbsp;·&nbsp; QUICK FIGHT (FIRST TO 30 KILLS) · ROUND BASED (ONE LIFE, KNOCK &amp; REVIVE · FIRST TO 3 ROUNDS) · CLASSIC (24-PLAYER BATTLE ROYALE ON SAINT MARTIN)</p>
   <div class="keys" id="keysHelp"></div>
   <button class="ghost" data-open-controls style="margin:2px 0 0;padding:7px 22px;font-size:13px">⌨ CHANGE CONTROLS</button>
   <div class="sens">Sensitivity <input id="sens" type="range" min="0.3" max="3" step="0.05" value="1"></div>
@@ -353,18 +367,13 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 
 <div id="end" class="screen"><h2 id="endTitle">VICTORY</h2><p class="sub" id="endSub"></p><div id="endboard"></div><div id="stats"></div><p class="sub" id="endNext"></p></div>
 
-<script src="vendor/three.min.js"></script>
-<script src="vendor/post/CopyShader.js"></script>
-<script src="vendor/post/LuminosityHighPassShader.js"></script>
-<script src="vendor/post/EffectComposer.js"></script>
-<script src="vendor/post/MaskPass.js"></script>
-<script src="vendor/post/ShaderPass.js"></script>
-<script src="vendor/post/RenderPass.js"></script>
-<script src="vendor/post/UnrealBloomPass.js"></script>
-<script src="vendor/GLTFLoader.js"></script>
-<script src="vendor/SkeletonUtils.js"></script>
+<div id="islLoad"><b>LOADING SAINT MARTIN…</b><div><i id="islBar"></i></div></div>
+<script src="vendor/three.bundle.js"></script>
+<script src="map-stmartin.js"></script>
 <script src="shared.js"></script>
 <script src="visuals.js"></script>
+<script src="island.js"></script>
+<script src="arms.js"></script>
 <script src="fx.js"></script>
 <script src="post.js"></script>
 <script src="voice.js"></script>
