@@ -180,6 +180,11 @@ body.prot #vitals .bar{border-color:#8cf;box-shadow:0 0 8px #6bf}body.prot #vita
 /* ---- Classic (battle royale) ---- */
 body.island #vignette{opacity:.4}
 #tbMap{left:246px;top:8px;width:40px;height:40px;font-size:10px;display:none}body.br #tbMap{display:block}body.touch #zoneHud{left:246px;top:60px;bottom:auto;font-size:10px;padding:3px 8px}
+#near{left:calc(50% + 120px);top:calc(50% - 60px);display:none;min-width:210px;font-size:13px;font-weight:700;letter-spacing:.6px}
+#near h4{margin:0 0 3px;padding:3px 9px;font-size:11px;letter-spacing:1.2px;color:#ffcf5a;background:rgba(8,12,18,.72);display:flex;justify-content:space-between;gap:14px}#near h4 i{font-style:normal;color:#9fb0c0}
+#near .nr{padding:6px 9px;margin-bottom:2px;background:rgba(8,12,18,.52);border-left:3px solid transparent;white-space:nowrap}#near .nr.sel{background:rgba(24,34,48,.85);border-color:#ffcf5a}
+#near b{display:inline-block;background:#fff;color:#111;padding:0 6px;margin-right:7px;border-radius:2px;text-shadow:none}#near em{font-style:normal;color:#ff9a6a;font-size:11px;margin-left:9px}#near small{padding:0 9px;color:#9fb0c0}
+#picks{left:50%;top:66%;transform:translateX(-50%);text-align:center;font-size:15px;font-weight:700;letter-spacing:.8px;color:#cfe8ff}#picks div{transition:opacity .35s;line-height:1.35}#picks .out{opacity:0}
 #airHud{left:50%;bottom:17%;transform:translateX(-50%);display:none;text-align:center;font-size:30px;font-weight:900;letter-spacing:2px;white-space:nowrap;padding:8px 26px;background:linear-gradient(90deg,transparent,rgba(6,16,22,.6) 20%,rgba(6,16,22,.6) 80%,transparent)}
 #airHud small{display:block;font-size:13px;font-weight:700;letter-spacing:1px;opacity:.92;margin-top:4px}#airHud b{background:#fff;color:#111;padding:0 9px;border-radius:3px;text-shadow:none;margin-right:4px}
 #bigmap{left:50%;top:50%;transform:translate(-50%,-50%);display:none;z-index:6;border:2px solid rgba(255,255,255,.55);box-shadow:0 10px 60px rgba(0,0,0,.6)}#bigmap.on{display:block}#bigmap canvas{display:block;height:min(88vh,88vw);width:min(88vh,88vw)}
@@ -264,6 +269,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
   .tl{width:112px;font-size:10px;top:6px}.tl.b{left:125px}.tl.r{right:10px}.tl h4{font-size:9px}
   #feed{top:88px;width:220px}#feed div{font-size:11px;padding:2px 6px}
   #msg{font-size:15px}
+  #near{pointer-events:auto;left:190px;top:126px;min-width:0;width:calc(50% - 215px);max-width:230px;font-size:11px;letter-spacing:.2px;z-index:6}#near h4{padding:2px 8px;font-size:10px}#near .nr{padding:8px 8px;overflow:hidden;text-overflow:ellipsis}#near em{font-size:10px;margin-left:6px}#picks{font-size:12px}
   #wbar{top:36px}#wbar .wi{padding:3px 6px;font-size:10px}#lbWeapons{max-width:calc(100vw - 260px)}.wchip{padding:4px 8px;font-size:10px}
   .screen h1{font-size:40px}.keys{display:none}.screen{padding:10px}
   #board{width:90vw}
@@ -293,6 +299,8 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <div id="airHud" class="hud"></div>
 <div id="bigmap" class="hud"><canvas id="bigmapC" width="1000" height="1000"></canvas></div>
 <div id="use" class="hud"></div>
+<div id="near" class="hud"></div>
+<div id="picks" class="hud"></div>
 <div id="prog" class="hud"><span id="progT"></span><div class="bar"><i id="progBar"></i></div></div>
 <div id="kmarks" class="hud"></div>
 <div id="knockHud" class="hud">KNOCKED DOWN<small id="knockSub">Crawl to cover — a teammate can revive you</small><div class="bar"><i id="knockBar"></i></div></div>

@@ -598,8 +598,8 @@ function updateBot(b, dt) {
   const d = engaged ? Math.hypot((vis ? t.x : b.lastKnown.x) - b.x, (vis ? t.z : b.lastKnown.z) - b.z) : 1e9;
   b.fightClose = vis && d < 14;
   let did = false, mode = 'plan';
-  if (b.revive) { if (T - b.lastDamageT < 1 && !smokeAt(b.x, b.z)) cancelRevive(b); else did = true; }     // reviving: stand still (unless shot at outside the smoke)
-  if (!did && C && !b.fightClose && botCare(b, m)) { did = true; mode = 'care'; }
+  if (b.revive) { if (T - (b.shotT || -9) < 1 && !smokeAt(b.x, b.z)) { cancelRevive(b); b.rvT = T + 1.5; } else did = true; }     // reviving: stand still (unless shot at outside the smoke: deal with that first; the zone does not stop it)
+  if (!did && C && !b.fightClose && T >= (b.rvT || 0) && botCare(b, m)) { did = true; mode = 'care'; }
   if (!did && engaged && (!C || !br() || botCanFight(b, d))) { botCombat(b, t, vis, d, dt, m, sq); did = true; mode = 'fight'; }
   if (!did && C) { const g = botGoal(b); if (g) { m.vx = g[0]; m.vz = g[1]; if (m.vx || m.vz) m.yaw = Math.atan2(-m.vx, -m.vz); did = true; } }       // Classic chores (heal, zone, loot)
   if (b.mode !== mode) { b.mode = mode; if (mode !== 'care') b.legKey = ''; }        // a new activity: the old walking plan is stale
@@ -723,7 +723,7 @@ function hurt(v, att, dmg, head, gren) {
     return;
   }
   if (v.inv && !v.knocked) { if (head && v.inv.helm) dmg *= 0.6; else if (!head && v.inv.vest) dmg *= gren ? 0.8 : 0.7; }   // Classic armour
-  v.lastDamageT = T;
+  v.lastDamageT = v.shotT = T;
   if (!v.bot) send(v, { type: 'dmg', ax: rnd2(att.x), az: rnd2(att.z) });
   else if (att.alive && att !== v && att.team !== v.team && !v.knocked) {          // a bot that is shot: it learns roughly where from (not exactly: it must see the shooter itself)
     if (T - v.lastHurtT > 6) v.hurtAcc = 0; v.hurtAcc++; v.lastHurtT = T;
@@ -1031,11 +1031,11 @@ function lootSpots() {
   }
   return (lootSpotCache[id] = out);
 }
-const lootRow = it => [it.id, it.k, rnd2(it.x), rnd2(it.y), rnd2(it.z), it.n];
+const lootRow = it => it.c ? [it.id, it.k, rnd2(it.x), rnd2(it.y), rnd2(it.z), it.n, it.c] : [it.id, it.k, rnd2(it.x), rnd2(it.y), rnd2(it.z), it.n];      // c = the crate it lies in
 let nextLid = 1;
 function pickW(obj) { let s = 0; for (const k in obj) s += obj[k]; let r = Math.random() * s; for (const k in obj) { r -= obj[k]; if (r <= 0) return k; } return Object.keys(obj)[0]; }
 function spawnLoot() {
-  R.loot = [];
+  R.loot = []; R.crates = [];
   const guns = loadout.filter(id => !WBY[id].melee), melee = loadout.filter(id => WBY[id].melee), GW = { rifle: 5, ak47: 4, uzi: 4, shotgun: 3, sniper: 1.6 };
   const gw = {}; for (const g of guns) gw[g] = GW[g] || 2;
   const k = clamp(ents.filter(e => !e.away).length / 8, 0.6, 1.25), N = n => Math.max(1, Math.round(n * k));
@@ -1074,6 +1074,7 @@ function dropItem(e, k, n, i = 0, cnt = 1) {                       // put an ite
   const it = { id: nextLid++, k, x, y: groundAt({ x, y: e.y + 0.3, z }), z, n };
   R.loot.push(it); return it;
 }
+/* whoever dies (or leaves) turns into a crate with everything they carried: the items are ordinary loot, all in one place, marked with the crate's number */
 function dropAll(e) {
   const v = e.inv, list = [];
   for (const g of v.guns) list.push([g, v.mag[g] | 0]);
@@ -1081,22 +1082,24 @@ function dropAll(e) {
   for (const k in v.ammo) if (v.ammo[k] > 0) list.push([k, v.ammo[k]]);
   for (const [k, n] of br() ? [['med', v.med], ['band', v.band], ['nade', e.nades], ['smoke', e.smokes], ['molo', e.molos], ['vest', v.vest], ['helm', v.helm]] : [['med', v.med]]) if (n > 0) list.push([k, n]);
   e.inv = newInv(); e.nades = e.smokes = e.molos = 0;
-  if (list.length) bcast({ type: 'loot', add: list.map(([k, n], i) => lootRow(dropItem(e, k, n, i, list.length))), rm: [] });
+  const c = nextLid++, x = e.x, z = e.z, y = groundAt({ x, y: e.y + 0.3, z }), box = [c, rnd2(x), rnd2(y), rnd2(z), e.name], its = list.map(([k, n]) => ({ id: nextLid++, k, x, y, z, n, c }));
+  R.crates.push(box); R.loot.push(...its); bcast({ type: 'loot', add: its.map(lootRow), rm: [], box });
 }
 /* pick up `it` (validated by the caller). Two guns at most: a third one takes the place of the gun in your hands, which drops. */
 function pickUp(e, it) {
   const v = e.inv, k = it.k, W = WBY[k]; if (!v || it.gone) return false;
-  let take = it.n, err = ''; const drops = [];
+  let take = it.n, err = '', got = k; const drops = [], held = e.weapon;
   if (W) {
     if (W.melee) {
       if (v.melee === k) err = 'YOU ALREADY HAVE A ' + W.name;
       else { if (v.melee) drops.push([v.melee, 0]); if (e.weapon === v.melee || e.weapon === 'fists') { e.weapon = k; e.wpnReady = T + 0.4; } v.melee = k; }
-    } else if (v.guns.includes(k)) err = 'YOU ALREADY HAVE THE ' + W.name;
+    } else if (v.guns.includes(k)) { got = W.ammo; take = Math.max(it.n | 0, W.mag); v.ammo[W.ammo] = (v.ammo[W.ammo] | 0) + take; it.n = take; }      // the gun you already have: you take its ammo
     else {
       if (v.guns.length < 2) v.guns.push(k);
       else { let i = v.guns.indexOf(e.weapon); if (i < 0) i = 0; const old = v.guns[i]; drops.push([old, v.mag[old] | 0]); delete v.mag[old]; v.guns[i] = k; if (e.weapon === old) e.weapon = k; }
-      v.mag[k] = it.n | 0; e.rl = null;
+      v.mag[k] = it.n | 0;
       if ((WBY[e.weapon] || WBY.fists).melee) { e.weapon = k; e.wpnReady = T + 0.5; }     // hands were empty (or a melee weapon): the gun goes in them
+      if (e.weapon !== held) e.rl = null;
     }
   } else if (AMMO[k]) v.ammo[k] = (v.ammo[k] | 0) + it.n;
   else if (k === 'nade' || k === 'smoke' || k === 'molo') { const f = k === 'nade' ? 'nades' : k === 'smoke' ? 'smokes' : 'molos', room = ITEMS[k].max - e[f]; if (room <= 0) err = (k === 'nade' ? 'GRENADES' : k === 'smoke' ? 'SMOKE GRENADES' : 'MOLOTOVS') + ' FULL'; else { take = Math.min(room, it.n); e[f] += take; } }
@@ -1109,8 +1112,28 @@ function pickUp(e, it) {
   else { it.gone = true; R.loot.splice(R.loot.indexOf(it), 1); msg.rm.push(it.id); }
   for (const [dk, dn] of drops) msg.add.push(lootRow(dropItem(e, dk, dn)));
   bcast(msg);
-  if (!e.bot) { sendInv(e); send(e, { type: 'picked', k, n: take }); }
+  if (!e.bot) { sendInv(e); send(e, { type: 'picked', k: got, n: take, g: got !== k ? 1 : 0 }); }
+  if (T - (e.pkT || -9) > 1) { e.pkT = T; bcast({ type: 'grab', id: e.id }); }                 // everybody sees them reach for it
   return true;
+}
+
+/* people pick things up just by walking over them. Everything that is of use goes in the bag; only what would REPLACE something (a third gun, another melee weapon) waits for the key */
+const AUTO_DIST = 1.5;
+function wanted(e, it) {
+  const v = e.inv, k = it.k, W = WBY[k];
+  if (W) return W.melee ? !v.melee : v.guns.includes(k) || v.guns.length < 2;
+  if (AMMO[k]) return true;
+  if (k === 'nade' || k === 'smoke' || k === 'molo') return e[k === 'nade' ? 'nades' : k === 'smoke' ? 'smokes' : 'molos'] < ITEMS[k].max;
+  if (k === 'med' || k === 'band') return v[k] < ITEMS[k].max;
+  return (k === 'vest' || k === 'helm') && !v[k];
+}
+function autoPick(e) {
+  if (!e.inv || !e.alive || e.knocked || e.air || e.revive || T < (e.apT || 0)) return; e.apT = T + 0.12;
+  let n = 0;
+  for (const it of R.loot.filter(it => Math.abs(it.x - e.x) < AUTO_DIST && Math.abs(it.z - e.z) < AUTO_DIST && Math.abs(it.y - e.y) < 1.3 && Math.hypot(it.x - e.x, it.z - e.z) < AUTO_DIST)) {
+    if (!wanted(e, it) || !hasLOS(e.x, e.y + 1.1, e.z, it.x, it.y + 0.3, it.z)) continue;      // (not through a wall)
+    if (pickUp(e, it) && ++n >= 2) return;
+  }
 }
 
 /* ================= CLASSIC: ZONE ================= */
@@ -1151,7 +1174,7 @@ function startRound() {
   for (const e of ents) { e.alive = false; e.knocked = false; e.reviver = null; e.revive = null; e.heal = null; e.rl = null; e.cook = null; }
   spawnLoot();
   R.zone = null;
-  bcast({ type: 'round', r: R.round, sc: score.slice(), loot: R.loot.map(lootRow), copt: COPT() });
+  bcast({ type: 'round', r: R.round, sc: score.slice(), loot: R.loot.map(lootRow), box: R.crates || [], copt: COPT() });
   formation();
   console.log(`  "${R.name}" round ${R.round} (blue ${score[0]} - ${score[1]} red)`);
 }
@@ -1190,7 +1213,7 @@ function startBR() {
   R.plane = { x: mx - dx * L, z: mz - dz * L, dx, dz, y: PLANE_Y, v: PLANE_V, t0: T, open: T + (L - 375) / PLANE_V + 1.5, end: T + (L + 330) / PLANE_V };
   R.zone = { a: { x: 0, z: -10, r: 390 }, b: null, ph: -1, s: 0, e: 0, dps: 0 };
   R.brEnd = T + ZONE_PH.reduce((s, p) => s + p[0] + p[1], 0) + 10; matchLeft = R.brEnd - T; R.brTeams = new Set(ents.filter(e => !e.away).map(e => e.team)).size;
-  bcast({ type: 'round', r: 1, sc: score.slice(), loot: R.loot.map(lootRow), copt: COPT() }); bcast(planeMsg()); zoneNext();
+  bcast({ type: 'round', r: 1, sc: score.slice(), loot: R.loot.map(lootRow), box: R.crates || [], copt: COPT() }); bcast(planeMsg()); zoneNext();
   const cx = R.plane.x, cz = R.plane.z;
   for (const e of ents) { if (e.away) continue; respawn(e, { x: clamp(cx, -S.HALF + 1, S.HALF - 1), z: clamp(cz, -S.HALF + 1, S.HALF - 1) }); e.air = 1; e.protT = 0; e.y = PLANE_Y; e.yaw = Math.atan2(-dx, -dz); }
   bcast({ type: 'aboard' });
@@ -1251,14 +1274,14 @@ function checkSquads() {
 /* what someone who arrives in the middle of a match needs to see the world as it is (smoke clouds; Classic: zone, loot, round) */
 function sendWorld(me) {
   if (state === 'lobby') return;
-  if (tactical()) { if (R.zone) send(me, zoneMsg()); send(me, { type: 'round', r: R.round, sc: score.slice(), loot: R.loot.map(lootRow), join: 1, post: R.phase !== 'live' ? 1 : 0, copt: COPT() }); if (R.plane) send(me, planeMsg()); }
+  if (tactical()) { if (R.zone) send(me, zoneMsg()); send(me, { type: 'round', r: R.round, sc: score.slice(), loot: R.loot.map(lootRow), box: R.crates || [], join: 1, post: R.phase !== 'live' ? 1 : 0, copt: COPT() }); if (R.plane) send(me, planeMsg()); }
   if (R.fires.length) send(me, { type: 'molos', list: R.fires.map(f => [rnd2(f.x), rnd2(f.y), rnd2(f.z), rnd2(T - f.t0), rnd2(f.end - f.t0)]) });
   if (R.smokes.length) send(me, { type: 'smokes', list: R.smokes.map(s => [rnd2(s.x), rnd2(s.y), rnd2(s.z), rnd2(T - s.t0), rnd2(s.end - s.t0)]) });
 }
 
 /* ================= MATCH ================= */
 function startMatch() {
-  resetBrain(); grenades.length = 0; state = 'playing'; matchLeft = MATCH_TIME; score[0] = score[1] = 0; R.matchNo++; R.res.clear(); R.smokes = []; R.fires = []; R.loot = []; R.zone = null; R.round = 0; R.phase = 'live';
+  resetBrain(); grenades.length = 0; state = 'playing'; matchLeft = MATCH_TIME; score[0] = score[1] = 0; R.matchNo++; R.res.clear(); R.smokes = []; R.fires = []; R.loot = []; R.crates = []; R.zone = null; R.round = 0; R.phase = 'live';
   for (const e of ents) e.away = false;
   R.plane = null; R.brDone = 0; R.brT = T; R.rank = new Map(); balanceBots();
   for (const e of ents) { e.kills = e.deaths = 0; e.alive = false; if (!e.bot) e.weapon = loadout[0]; }
@@ -1269,7 +1292,7 @@ function startMatch() {
 }
 function toLobby() {
   for (const e of ents) { e.cook = null; e.knocked = false; e.heal = null; e.revive = null; e.reviver = null; e.rl = null; e.inv = null; e.air = 0; }
-  R.plane = null; grenades.length = 0; state = 'lobby'; score[0] = score[1] = 0; R.loot = []; R.smokes = []; R.fires = []; R.zone = null;
+  R.plane = null; grenades.length = 0; state = 'lobby'; score[0] = score[1] = 0; R.loot = []; R.crates = []; R.smokes = []; R.fires = []; R.zone = null;
   for (let i = ents.length - 1; i >= 0; i--) if (ents[i].bot) ents.splice(i, 1);
   for (const e of ents) { e.alive = false; e.away = false; e.hist.length = 0; }
   bcastRoom(lobbyMsg(true)); broadcastRooms();
@@ -1302,7 +1325,7 @@ function tick(dt) {
       if (e.revive) updateRevive(e);
       if (e.knocked && !e.reviver) { e.khp -= KNOCK_HP / BLEED_T * (1 + 0.5 * (e.knockN - 1)) * dt; if (e.khp <= 0) { die(e, e.knockedBy, false, false); continue; } }   // bleeding out (faster every time you go down)
       if (!e.knocked && !e.air && (!C || R.phase === 'live')) stepSound(e, dt);
-      if (e.bot) updateBot(e, dt);
+      if (e.bot) updateBot(e, dt); else if (tactical()) autoPick(e);
       else if (!C && T - e.lastDamageT > 6 && e.hp < 100) e.hp = Math.min(100, e.hp + 10 * dt);       // Quick Fight: health comes back by itself
     }
     if (C && R.phase === 'live') updateZone(dt);

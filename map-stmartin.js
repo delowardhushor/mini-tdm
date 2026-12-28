@@ -135,7 +135,7 @@ function wall(x1, z1, x2, z2, y, h, mat, ops = []) {
   const seg = (s, e, y0, y1) => { if (e - s > 0.02 && y1 - y0 > 0.02) { if (ax) B((s + e) / 2, fix, e - s, T, y1, mat, 2, y0); else B(fix, (s + e) / 2, T, e - s, y1, mat, 2, y0); } };
   for (const [c, w, o0, o1] of ops.slice().sort((p, q) => p[0] - q[0])) {
     seg(cur, c - w / 2, y, y + h); if (o0 > 0) seg(c - w / 2, c + w / 2, y, y + o0); seg(c - w / 2, c + w / 2, y + o1, y + h); cur = c + w / 2;
-    island.frames.push({ x: ax ? c : fix, z: ax ? fix : c, ax, w, y0: y + o0, y1: y + o1, door: o0 === 0, mat });
+    island.frames.push({ x: ax ? c : fix, z: ax ? fix : c, ax, w, y0: y + o0, y1: y + o1, fl: y, door: o0 === 0, mat });
   }
   seg(cur, b, y, y + h);
 }
@@ -315,30 +315,30 @@ function build() {
   const pier = (x, z) => x > 84 && Math.abs(z + 214) < 16, spot = (x, z, r, c, w) => clear(x, z, c) && pathDist(x, z) > w && !inField(x, z, 0.7) && !near(x, z, r) && offBoat(x, z) && !pier(x, z) && !propAt(x, z);
   const propAt = (x, z) => island.props.some(p => Math.abs(p.x - x) < 2 && Math.abs(p.z - z) < 2) || island.poles.some(p => Math.hypot(p.x - x, p.z - z) < 1.6);
   /* trees: k = kind, H = height, R = crown. Real groves: the crowns touch, kinds are mixed, open grass in between */
-  const TR = island.trees, tree = (k, x, z, s, trunk) => { put(x, z); const y = at(x, z) - 0.08; TR.push({ k, x, y, z, s, rot: rnd(0, 6.283), v: (srand() * 2) | 0 }); if (trunk) { B(x, z, trunk * s, trunk * s, y + 4, null, 1, y - 1, false); U.trees.push({ x, z, y, sc: s, n: 900 + TR.length }); } };
+  const TR = island.trees, tree = (k, x, z, s, trunk) => { put(x, z); const y = at(x, z) - 0.08; TR.push({ k, x, y, z, s, rot: rnd(0, 6.283), v: (srand() * 2) | 0 }); if (trunk) { B(x, z, trunk * s, trunk * s, y + 5, null, 1, y - 1, false); U.trees.push({ x, z, y, sc: s, n: 900 + TR.length }); } };
   const wood = (x, z) => fbm2(x * 0.034 + 170, z * 0.034 + 60, 2), far = (l, x, z, r) => !l.some(p => Math.hypot(p.x - x, p.z - z) < r);
   { const big = []; for (let t = 0; t < 6000 && big.length < 46; t++) { const x = rnd(-120, 120), z = rnd(-312, 225), d = shore(x, z), p = pathDist(x, z); if (d < 24 || p > 26 || !far(big, x, z, 13) || !spot(x, z, 4, 3.4, 3.2)) continue; big.push({ x, z }); tree('koroi', x, z, rnd(0.8, 1.2), 0.85); } }      // the big old trees by the road
-  n = 0; for (let t = 0; t < 16000 && n < 330; t++) { const x = rnd(-150, 150), z = rnd(-330, 245), d = shore(x, z); if (d < 9.5 || d > 27 || fbm2(x * 0.03 + 11, z * 0.03 + 77, 2) < 0.47 || !spot(x, z, 2.5, 2.2, 2.6)) continue; tree('jhau', x, z, rnd(0.7, 1.25), 0.34); n++; }      // jhau (casuarina): tall rows behind the beach
+  n = 0; for (let t = 0; t < 16000 && n < 330; t++) { const x = rnd(-150, 150), z = rnd(-330, 245), d = shore(x, z); if (d < 9.5 || d > 27 || fbm2(x * 0.03 + 11, z * 0.03 + 77, 2) < 0.47 || !spot(x, z, 2.5, 2.2, 2.6)) continue; tree('jhau', x, z, rnd(0.82, 1.28), 0.34); n++; }      // jhau (casuarina): tall rows behind the beach
   n = 0; for (let t = 0; t < 30000 && n < 400; t++) {
     const x = rnd(-125, 125), z = rnd(-314, 240), d = shore(x, z), q = wood(x, z); if (d < 13 || (z < -224 && pathDist(x, z) < 9 && srand() < 0.75) || (z > -118 && z < 88 && d > 26 && srand() < 0.8) || srand() > (q - 0.47) * 7 + (d < 24 ? 0.12 : 0.02) || !spot(x, z, 3.3, 2.1, 2.6)) continue;
-    const k = d < 30 && srand() < 0.55 ? 'badam' : z < -225 && srand() < 0.35 ? 'krishna' : srand() < 0.09 ? 'krishna' : srand() < 0.62 ? 'mango' : 'badam'; tree(k, x, z, rnd(0.7, 1.2), 0.46); n++;
+    const k = d < 30 && srand() < 0.55 ? 'badam' : z < -225 && srand() < 0.35 ? 'krishna' : srand() < 0.09 ? 'krishna' : srand() < 0.62 ? 'mango' : 'badam'; tree(k, x, z, rnd(0.86, 1.22), 0.46); n++;
   }
   for (const h of houses) {                                           // around the houses: banana, betel palms, a mango tree for shade
     if (!['tin', 'hut', 'cottage', 'brick', 'school'].includes(h.kind)) continue; const g = srand(), m = g < 0.5 ? 5 : g < 0.85 ? 8 : 0, kk = srand() < 0.55 ? 'banana' : 'supari', a0 = rnd(0, 6.283);
     for (let i = 0, t = 0; i < m && t < 60; t++) { const a = a0 + rnd(-0.75, 0.75), r = Math.max(h.w, h.d) / 2 + rnd(1.6, 5), x = h.x + Math.cos(a) * r, z = h.z + Math.sin(a) * r; if (shore(x, z) < 12 || !spot(x, z, kk === 'banana' ? 1.5 : 1.1, 1, 2)) continue; tree(kk, x, z, rnd(0.75, 1.2), kk === 'supari' ? 0.2 : 0); i++; }
-    for (let t = 0; t < 20; t++) { const a = a0 + 3 + rnd(-1, 1), r = Math.max(h.w, h.d) / 2 + rnd(2.6, 5), x = h.x + Math.cos(a) * r, z = h.z + Math.sin(a) * r; if (shore(x, z) < 14 || !spot(x, z, 3, 2.2, 2.4)) continue; tree(srand() < 0.7 ? 'mango' : 'krishna', x, z, rnd(0.65, 1), 0.46); break; }
+    for (let t = 0; t < 20; t++) { const a = a0 + 3 + rnd(-1, 1), r = Math.max(h.w, h.d) / 2 + rnd(2.6, 5), x = h.x + Math.cos(a) * r, z = h.z + Math.sin(a) * r; if (shore(x, z) < 14 || !spot(x, z, 3, 2.2, 2.4)) continue; tree(srand() < 0.7 ? 'mango' : 'krishna', x, z, rnd(0.84, 1.08), 0.46); break; }
   }
   n = 0; for (let t = 0; t < 4000 && n < 34; t++) { const x = rnd(-110, 110), z = rnd(-300, 220), d = shore(x, z); if (d < 20 || !spot(x, z, 3, 2, 2.6) || !far(TR.filter(q => q.k === 'bamboo'), x, z, 9)) continue; tree('bamboo', x, z, rnd(0.8, 1.2), 1.1); n++; }
   n = 0; for (let t = 0; t < 40000 && n < 1000; t++) {                // coconut palms: thick along the shore and in groves, a third of them tall
     const x = rnd(-150, 150), z = rnd(-330, 325), d = shore(x, z); if (d < 9) continue; const grove = fbm2(x * 0.03 + 70, z * 0.03 + 20, 2); if (srand() > (d < 28 ? 0.45 : 0.03) + (grove - 0.47) * 4) continue;
-    if (!spot(x, z, 2.1, 1.5, 2.4)) continue; put(x, z); const y = at(x, z) - 0.05, s = srand() < 0.34 ? rnd(1.25, 1.75) : rnd(0.8, 1.25), sea = d < 30 ? 1 : 0;
+    if (!spot(x, z, 2.1, 1.5, 2.4)) continue; put(x, z); const y = at(x, z) - 0.05, s = srand() < 0.34 ? rnd(1.3, 1.8) : rnd(0.96, 1.3), sea = d < 30 ? 1 : 0;
     island.palms.push({ x, y, z, s, rot: rnd(0, 6.283), v: (srand() * 3) | 0, lean: rnd(0.02, 0.1) + sea * rnd(0, 0.1) }); B(x, z, 0.32, 0.32, y + 6 * s, null, 1, y - 1, false); U.trees.push({ x, z, y, sc: s, n }); n++;
   }
   n = 0; for (let t = 0; t < 9000 && n < 330; t++) {                 // keya (screw pine) hedges behind the beach
     const x = rnd(-150, 150), z = rnd(-330, 330), d = shore(x, z), bon = Math.hypot((x + 50) / 24, (z - 78) / 26) < 1; if (d < 9 || (!bon && (d > 22 || fbm2(x * 0.05 + 5, z * 0.05 + 90, 2) < 0.5))) continue;
     if (!clear(x, z, 2) || pathDist(x, z) < 2.6 || near(x, z, bon ? 2.4 : 2.1) || !offBoat(x, z)) continue; put(x, z); island.keya.push({ x, y: at(x, z) - 0.05, z, s: rnd(0.75, 1.35), rot: rnd(0, 6.283) }); n++;
   }
-  n = 0; for (let t = 0; t < 20000 && n < 760; t++) { const x = rnd(-150, 150), z = rnd(-330, 325), d = shore(x, z); if (d < 13 || (wood(x, z) < 0.46 && srand() < 0.75) || !clear(x, z, 0.9) || pathDist(x, z) < 1.9 || inField(x, z, 0.5) || near(x, z, 0.9)) continue; put(x, z); island.shrubs.push({ x, y: at(x, z) - 0.03, z, s: rnd(0.8, 1.7), rot: rnd(0, 6.283), v: srand() }); n++; }
+  n = 0; for (let t = 0; t < 20000 && n < 760; t++) { const x = rnd(-150, 150), z = rnd(-330, 325), d = shore(x, z); if (d < 13 || (wood(x, z) < 0.46 && srand() < 0.75) || !clear(x, z, 0.9) || pathDist(x, z) < 1.9 || inField(x, z, 0.5) || near(x, z, 0.9)) continue; put(x, z); island.shrubs.push({ x, y: at(x, z) - 0.03, z, s: rnd(0.7, 1.3), rot: rnd(0, 6.283), v: srand() }); n++; }
   /* yards: fences, drying racks for shutki, barrels, chairs */
   for (let t = 0, r = 0; t < 500 && r < 12; t++) { const z = Math.round(rnd(-300, 230)), e = srand() < 0.6 ? 1 : -1; let x = 12; while (shore(x, z) > 15 && Math.abs(x) < 160) x += e; if (!clear(x, z, 4) || pathDist(x, z) < 4 || near(x, z, 3) || Math.abs(z + 214) < 10 || !offBoat(x, z) || island.racks.some(q => Math.hypot(q.x - x, q.z - z) < 14)) continue; put(x, z); const y = at(x, z); island.racks.push({ x, y, z, ax: false }); lootAt(x + 1.6, y, z, 1); r++; }
   for (const h of houses) if (!['tower', 'shop', 'hotel'].includes(h.kind) && srand() < 0.5) { const s = srand() < 0.5 ? -1 : 1, x = h.x + s * (h.w / 2 + 1.3), z = h.z + rnd(-h.d / 2 + 0.6, h.d / 2 - 0.6); if (h.door === (s > 0 ? 'E' : 'W') || !clear(x, z, 0.4) || near(x, z, 1)) continue; prop(pick(['barrel', 'crate', 'tyre', 'basket', 'chair', 'barrel']), x, z, at(x, z) + 0.01, rnd(0, 6.283)); }

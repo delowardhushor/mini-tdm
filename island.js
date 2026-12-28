@@ -105,7 +105,7 @@ function makeSplat() {
   splat = mk(a, THREE.RGBAFormat); splat.userData = { a }; hgt = mk(h, THREE.RGFormat);
 }
 /* per kind of tree: radius and height of the crown's middle, how dark its shade is */
-const CROWN = { koroi: [7.2, 10, 0.7], mango: [3.9, 5.4, 0.8], badam: [3.6, 5, 0.65], krishna: [4.2, 5.4, 0.6], jhau: [1.8, 7, 0.45], banana: [1.5, 2, 0.5], supari: [1.5, 9, 0.3], bamboo: [2.2, 5, 0.6] };
+const CROWN = { koroi: [7.2, 10, 0.7], mango: [3.9, 7.1, 0.8], badam: [3.6, 6.4, 0.65], krishna: [4.2, 6.7, 0.6], jhau: [1.8, 7, 0.45], banana: [1.5, 2, 0.5], supari: [1.5, 9, 0.3], bamboo: [2.2, 5, 0.6] };
 const LAYERS = ['beach', 'sand', 'wet', 'coral', 'grass', 'path'];
 function layerArray(k, srgb) {
   const S = touch ? 512 : 1024, d = new Uint8Array(S * S * 4 * LAYERS.length), c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d', { willReadFrequently: true });
@@ -396,14 +396,14 @@ function treeGeo(kind, v, lod) {
   const to = (a, b, r0, r1, sag = 0) => { const m = [mix(a[0], b[0], 0.5) + rnd(-0.12, 0.12), mix(a[1], b[1], 0.5) - sag, mix(a[2], b[2], 0.5) + rnd(-0.12, 0.12)]; limb([[...a, r0], [...m, (r0 + r1) / 2], [...b, r1]]); return m; };
   const dome = (n, r, top) => { for (let i = 0; i < n; i++) { const u = (i + 0.5) / n, e = Math.asin(clamp(mix(top, 1, u), -1, 1)), a = i * 2.399 + rnd(-0.25, 0.25), k = rnd(0.74, 0.92); B.push([C[0] + Math.cos(a) * Math.cos(e) * RR * k, C[1] + Math.sin(e) * RY * k, C[2] + Math.sin(a) * Math.cos(e) * RR * k, r * rnd(0.85, 1.2), 0.8]); } };
   if (kind === 'koroi' || kind === 'mango' || kind === 'krishna') {
-    const big = kind === 'koroi', K = big ? { f: 4.2, r: 0.46, n: 7 } : kind === 'mango' ? { f: 1.9, r: 0.25, n: 6 } : { f: 2.2, r: 0.2, n: 5 }, lean = rnd(-0.4, 0.4); C = big ? [lean, 10.6, 0] : kind === 'mango' ? [lean, 5.4, 0] : [lean, 5.3, 0]; [RR, RY] = big ? [7.2, 3.3] : kind === 'mango' ? [3.7, 3.3] : [4.3, 1.9];
+    const big = kind === 'koroi', K = big ? { f: 4.2, r: 0.46, n: 7 } : kind === 'mango' ? { f: 3.3, r: 0.25, n: 6 } : { f: 3.4, r: 0.2, n: 5 }, lean = rnd(-0.4, 0.4); C = big ? [lean, 10.6, 0] : kind === 'mango' ? [lean, 7.1, 0] : [lean, 6.7, 0]; [RR, RY] = big ? [7.2, 3.3] : kind === 'mango' ? [3.7, 3.3] : [4.3, 1.9];
     const F = [lean * 0.6, K.f, 0.1]; limb([[0, -0.4, 0, K.r * 1.75], [0.02, 0.25, 0, K.r * 1.2], [lean * 0.3, K.f * 0.55, 0.08, K.r], [...F, K.r * 0.88]]);
     dome(big ? 40 : kind === 'mango' ? 25 : 24, big ? 2.0 : kind === 'mango' ? 1.45 : 1.3, big ? -0.18 : kind === 'mango' ? -0.55 : -0.1); if (kind !== 'krishna') for (let i = 0; i < (big ? 9 : 5); i++) { const a = i * 2.4; B.push([C[0] + Math.cos(a) * RR * 0.4, C[1] + RY * 0.3, C[2] + Math.sin(a) * RR * 0.4, big ? 2 : 1.4, 0.8]); }
     for (let i = 0; i < K.n; i++) { const a = i / K.n * TAU + rnd(-0.3, 0.3), e = [C[0] + Math.cos(a) * RR * 0.55, C[1] + rnd(-0.1, 0.35) * RY, C[2] + Math.sin(a) * RR * 0.55], m = to(F, e, K.r * 0.62, K.r * 0.22, big ? 0.6 : 0.3); if (lod < 2) for (let j = 0; j < 3; j++) { const b = a + rnd(-0.8, 0.8); to(j ? e : m, [C[0] + Math.cos(b) * RR * 0.86, C[1] + rnd(-0.1, 0.6) * RY, C[2] + Math.sin(b) * RR * 0.86], K.r * 0.2, 0.025); } }
   } else if (kind === 'badam') {                                      // Indian almond: flat storeys around a straight trunk
-    C = [0, 5.6, 0]; RR = 3.9; RY = 3.6; limb([[0, -0.4, 0, 0.36], [0, 0.3, 0, 0.24], [0.08, 4.5, 0.05, 0.16], [0.05, 8.8, 0, 0.05]]); for (const [y, r, n] of [[3.7, 3.2, 9], [5.3, 3.1, 9], [6.8, 2.4, 7], [8.1, 1.4, 4], [9, 0.3, 1]]) for (let i = 0; i < n; i++) { const a = i / n * TAU + y, k = r * rnd(0.6, 1), b = [Math.cos(a) * k, y + rnd(-0.15, 0.35), Math.sin(a) * k, 1.25, 0.42]; B.push(b); if (i % 2) to([0.06, y - 0.4, 0], b.slice(0, 3), 0.07, 0.02); }
+    C = [0, 6.9, 0]; RR = 3.9; RY = 3.6; limb([[0, -0.4, 0, 0.36], [0, 0.3, 0, 0.24], [0.08, 5.8, 0.05, 0.16], [0.05, 10.1, 0, 0.05]]); for (const [y, r, n] of [[5, 3.2, 9], [6.6, 3.1, 9], [8.1, 2.4, 7], [9.4, 1.4, 4], [10.3, 0.3, 1]]) for (let i = 0; i < n; i++) { const a = i / n * TAU + y, k = r * rnd(0.6, 1), b = [Math.cos(a) * k, y + rnd(-0.15, 0.35), Math.sin(a) * k, 1.25, 0.42]; B.push(b); if (i % 2) to([0.06, y - 0.4, 0], b.slice(0, 3), 0.07, 0.02); }
   } else if (kind === 'jhau') {
-    C = [0, 7.5, 0]; RR = 2; RY = 7.5; limb([[0, -0.4, 0, 0.26], [0, 0.3, 0, 0.19], [rnd(-0.2, 0.2), 6, 0.1, 0.13], [rnd(-0.3, 0.3), 14.6, 0, 0.025]]); for (let i = 0; i < 40; i++) { const t = i / 39, y = mix(3.4, 14.7, t), r = 2.7 * Math.pow(Math.sin(Math.PI * clamp(t * 0.8 + 0.16, 0, 1)), 0.8) * rnd(0.25, 1.05) + 0.1, a = i * 2.399 + rnd(-0.5, 0.5), b = [Math.cos(a) * r, y + rnd(-0.3, 0.6), Math.sin(a) * r, mix(1.15, 0.8, t), 1]; B.push(b); if (i % 2 && lod < 1) to([0, y - 0.5, 0], [b[0], y + 0.2, b[2]], 0.04, 0.012); }
+    C = [0, 7.5, 0]; RR = 2; RY = 7.5; limb([[0, -0.4, 0, 0.26], [0, 0.3, 0, 0.19], [rnd(-0.2, 0.2), 6, 0.1, 0.13], [rnd(-0.3, 0.3), 14.6, 0, 0.025]]); for (let i = 0; i < 40; i++) { const t = i / 39, y = mix(4.9, 14.7, t), r = 2.7 * Math.pow(Math.sin(Math.PI * clamp(t * 0.8 + 0.16, 0, 1)), 0.8) * rnd(0.25, 1.05) + 0.1, a = i * 2.399 + rnd(-0.5, 0.5), b = [Math.cos(a) * r, y + rnd(-0.3, 0.6), Math.sin(a) * r, mix(1.15, 0.8, t), 1]; B.push(b); if (i % 2 && lod < 1) to([0, y - 0.5, 0], [b[0], y + 0.2, b[2]], 0.04, 0.012); }
   } else if (kind === 'bush') {
     C = [0, 0.45, 0]; RR = 0.85; RY = 0.7; limb([[0, -0.1, 0, 0.03], [0.02, 0.5, 0, 0.015]]); dome(11, 0.42, -0.35); B.push([0, 0.5, 0, 0.5, 0.9]);
   } else {                                                            // bamboo: a clump of arching canes
@@ -422,9 +422,9 @@ function bananaTex() {                                                // one tor
   g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 17; i++) { const y = rnd(40, H - 60), s = rnd() < 0.5 ? -1 : 1, l = rnd(0.35, 0.95) * W / 2; g.beginPath(); g.moveTo(W / 2 + s * (W / 2), y - rnd(3, 9)); g.lineTo(W / 2 + s * (W / 2 - l), y + 14); g.lineTo(W / 2 + s * (W / 2), y + rnd(2, 6)); g.fill(); } g.globalCompositeOperation = 'source-over'; g.fillStyle = '#c3cf7a'; g.fillRect(W / 2 - 3, 6, 6, H - 6); return cutTex(c);
 }
 function bananaGeo(lod) {
-  seed = 321; const w = new Acc(), lf = new Acc(); for (const [x, z, H] of [[0, 0, 2.5], [0.75, 0.35, 1.9], [-0.45, 0.7, 1.5]]) {
+  seed = 321; const w = new Acc(), lf = new Acc(); for (const [x, z, H] of [[0, 0, 3.9], [0.75, 0.35, 3.3], [-0.45, 0.7, 2.8]]) {
     w.tube([[x, -0.2, z, 0.15], [x, H * 0.6, z, 0.11], [x, H, z, 0.06]], lod ? 5 : 8, 0.8, [0.62, 0.8, 0.36]); const n = lod ? 6 : 9;
-    for (let i = 0; i < n; i++) { const a = i * 2.399 + x, u = i / (n - 1), L = rnd(1.7, 2.3) * H / 2.5, e0 = mix(0.55, 1.4, u), dr = mix(1.9, 0.9, u), S = lod ? 4 : 7, ca = Math.cos(a), sa = Math.sin(a); let X = x, Y = H - 0.12, Z = z, p = null; const k = rnd(0.8, 1.1); for (let j = 0; j <= S; j++) { const t = j / S, e = e0 - dr * t * t, wd = 0.33, up = 0.1 * Math.sin(Math.PI * t), c = [k, k, k], q = [lf.v(X - sa * -wd, Y + up, Z - ca * wd, ca * 0.2, 0.95, sa * 0.2, 0, t, ...c), lf.v(X, Y, Z, ca * 0.2, 0.95, sa * 0.2, 0.5, t, ...c.map(o => o * 0.92)), lf.v(X + sa * -wd, Y + up, Z + ca * wd, ca * 0.2, 0.95, sa * 0.2, 1, t, ...c)]; if (p) { lf.quad(p[0], q[0], q[1], p[1]); lf.quad(p[1], q[1], q[2], p[2]); } p = q; X += Math.cos(e) * ca * L / S; Y += Math.sin(e) * L / S; Z += Math.cos(e) * sa * L / S; } }
+    for (let i = 0; i < n; i++) { const a = i * 2.399 + x, u = i / (n - 1), L = rnd(1.7, 2.3) * H / 3.7, e0 = mix(0.55, 1.4, u), dr = mix(1.9, 0.9, u), S = lod ? 4 : 7, ca = Math.cos(a), sa = Math.sin(a); let X = x, Y = H - 0.12, Z = z, p = null; const k = rnd(0.8, 1.1); for (let j = 0; j <= S; j++) { const t = j / S, e = e0 - dr * t * t, wd = 0.33, up = 0.1 * Math.sin(Math.PI * t), c = [k, k, k], q = [lf.v(X - sa * -wd, Y + up, Z - ca * wd, ca * 0.2, 0.95, sa * 0.2, 0, t, ...c), lf.v(X, Y, Z, ca * 0.2, 0.95, sa * 0.2, 0.5, t, ...c.map(o => o * 0.92)), lf.v(X + sa * -wd, Y + up, Z + ca * wd, ca * 0.2, 0.95, sa * 0.2, 1, t, ...c)]; if (p) { lf.quad(p[0], q[0], q[1], p[1]); lf.quad(p[1], q[1], q[2], p[2]); } p = q; X += Math.cos(e) * ca * L / S; Y += Math.sin(e) * L / S; Z += Math.cos(e) * sa * L / S; } }
   } return { trunk: w.geo(), leaf: lf.geo() };
 }
 function supariGeo() {                                                // betel palm: a pole-thin trunk with a small tight crown
@@ -433,11 +433,11 @@ function supariGeo() {                                                // betel p
   return { trunk: w.geo(), leaf: lf.geo() };
 }
 function makeTrees(group, ft) {
-  const I = D.island, bark = sway(mat('trunk').clone(), 0.004), pb = sway(mat('bark').clone(), 0.012), leafM = (map, am, col = [1, 1, 1], fl = 0.004) => { const m = frontNormals(sway(new THREE.MeshStandardMaterial({ map, alphaTest: 0.45, alphaToCoverage: true, roughness: 0.72, vertexColors: true, side: THREE.DoubleSide }), am, fl)); m.color.setRGB(...col.map(q => q * 1.22)); m.envMapIntensity = 0.7; return m; };
+  const I = D.island, bark = sway(mat('trunk').clone(), 0.004), pb = sway(mat('bark').clone(), 0.012), leafM = (map, am, col = [1, 1, 1], fl = 0.004) => { const m = clearView(frontNormals(sway(new THREE.MeshStandardMaterial({ map, alphaTest: 0.45, alphaToCoverage: true, roughness: 0.72, vertexColors: true, side: THREE.DoubleSide }), am, fl))); m.color.setRGB(...col.map(q => q * 1.22)); m.envMapIntensity = 0.7; return m; };
   const pick = (k, v) => I.trees.filter(t => t.k === k && (v < 0 || t.v === v)).map(t => ({ x: t.x, y: t.y, z: t.z, s: t.s, rot: t.rot, col: new THREE.Color().setRGB(rnd(0.86, 1.14), rnd(0.9, 1.1), rnd(0.82, 1.1)) }));
   for (const k of ['koroi', 'mango', 'badam', 'krishna', 'jhau', 'bamboo']) { const m = leafM(twigTex(k), k === 'jhau' ? 0.007 : k === 'bamboo' ? 0.012 : 0.004); if (k === 'mango' || k === 'koroi') st.leafM.push(m); const tm = k === 'bamboo' ? sway(new THREE.MeshStandardMaterial({ roughness: 0.55, vertexColors: true, color: new THREE.Color(0.3, 0.32, 0.16) }), 0.012) : bark; for (let v = 0; v < 2; v++) { const [a, b, c] = [0, 1, 2].map(l => { const g = treeGeo(k, v, l); return [[g.trunk, tm], [g.leaf, m]]; }), r = CROWN[k][0] * 1.2; addSet(group, pick(k, v), touch ? [{ to: 40, parts: b }, { to: 500, parts: c }] : [{ to: 42, shadow: true, parts: a }, { to: 100, shadow: true, parts: b }, { to: 1200, parts: c }], { r, keep: 34 + r }); } }
   { const m = leafM(bananaTex(), 0.03, [0.95, 1, 0.9], 0.02), tm = sway(new THREE.MeshStandardMaterial({ roughness: 0.6, vertexColors: true, color: new THREE.Color(0.3, 0.33, 0.2) }), 0.03), [a, b] = [0, 1].map(l => { const g = bananaGeo(l); return [[g.trunk, tm], [g.leaf, m]]; }); addSet(group, pick('banana', -1), [{ to: 40, shadow: !touch, parts: touch ? b : a }, { to: touch ? 120 : 420, parts: b }], { r: 3, keep: 25 }); }
-  { const g = supariGeo(), m = frontNormals(sway(new THREE.MeshStandardMaterial({ map: ft, alphaTest: 0.3, alphaToCoverage: true, roughness: 0.75, vertexColors: true, side: THREE.DoubleSide }), 0.012)); m.envMapIntensity = 0.55; const parts = [[g.trunk, pb], [g.leaf, m]]; addSet(group, pick('supari', -1), [{ to: 80, shadow: !touch, parts }, { to: 900, parts }], { r: 4, keep: 32 }); }
+  { const g = supariGeo(), m = clearView(frontNormals(sway(new THREE.MeshStandardMaterial({ map: ft, alphaTest: 0.3, alphaToCoverage: true, roughness: 0.75, vertexColors: true, side: THREE.DoubleSide }), 0.012))); m.envMapIntensity = 0.55; const parts = [[g.trunk, pb], [g.leaf, m]]; addSet(group, pick('supari', -1), [{ to: 80, shadow: !touch, parts }, { to: 900, parts }], { r: 4, keep: 32 }); }
 }
 /* ---- rice: every plot is one mesh of upright cards with stalks painted on them, standing in all directions ---- */
 function riceTex(ripe) {
@@ -548,11 +548,11 @@ function build(group, scene) {
   /* palms */
   const ft = frondTex(), white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); white.needsUpdate = true;
   const bark = sway(mat('bark').clone(), 0.02), blade = sway(new THREE.MeshStandardMaterial({ color: new THREE.Color(0.098, 0.165, 0.034), roughness: 0.78, vertexColors: true, side: THREE.DoubleSide }), 0.02, 0.006), card = sway(new THREE.MeshStandardMaterial({ map: ft, color: 0xffffff, alphaTest: 0.46, alphaToCoverage: true, roughness: 0.7, vertexColors: true, side: THREE.DoubleSide }), 0.02), nutM = sway(new THREE.MeshStandardMaterial({ color: new THREE.Color(0.2, 0.17, 0.05), roughness: 0.6, vertexColors: true }), 0.02);
-  const far = sway(new THREE.MeshStandardMaterial({ map: ft, color: 0xffffff, alphaTest: 0.2, alphaToCoverage: true, roughness: 0.85, vertexColors: true, side: THREE.DoubleSide }), 0.02); for (const m of [blade, card, far]) { frontNormals(m); m.envMapIntensity = 0.55; }
+  const far = sway(new THREE.MeshStandardMaterial({ map: ft, color: 0xffffff, alphaTest: 0.2, alphaToCoverage: true, roughness: 0.85, vertexColors: true, side: THREE.DoubleSide }), 0.02); for (const m of [blade, card, far]) { clearView(frontNormals(m)); m.envMapIntensity = 0.55; }
   const sh = shadowOnly(card);
   for (let v = 0; v < 3; v++) { const a = palmGeo(v, 0), b = palmGeo(v, 1), l = I.palms.filter(p => p.v === v).map(p => ({ x: p.x, y: p.y, z: p.z, s: p.s, rot: p.rot, tz: -p.lean, col: _c.setRGB(rnd(0.85, 1.2), rnd(0.88, 1.1), rnd(0.75, 1.1)).clone() })); addSet(group, l, touch ? [{ to: 260, parts: [[b.trunk, bark], [b.leaf, card]] }] : [{ to: 60, shadow: true, parts: [[a.trunk, bark], [a.leaf, blade, false], [a.nut, nutM, false], [b.leaf, sh]] }, { to: 92, shadow: true, parts: [[b.trunk, bark], [b.leaf, card]] }, { to: 1200, parts: [[b.trunk, bark], [b.leaf, far]] }], { r: 9, keep: 40 }); }
   /* keya */
-  { const k = keyaGeo(), m = frontNormals(sway(new THREE.MeshStandardMaterial({ color: new THREE.Color(0.2, 0.34, 0.075), roughness: 0.6, vertexColors: true, side: THREE.DoubleSide }), 0.05)), l = I.keya.map(p => ({ ...p, col: _c.setRGB(rnd(0.85, 1.15), rnd(0.85, 1.1), rnd(0.8, 1.1)).clone() })); addSet(group, l, [{ to: 60, shadow: true, parts: [[k.trunk, bark], [k.leaf, m]] }, { to: touch ? 120 : 420, parts: [[k.leaf, m]] }], { keep: 25 }); }
+  { const k = keyaGeo(), m = clearView(frontNormals(sway(new THREE.MeshStandardMaterial({ color: new THREE.Color(0.2, 0.34, 0.075), roughness: 0.6, vertexColors: true, side: THREE.DoubleSide }), 0.05))), l = I.keya.map(p => ({ ...p, col: _c.setRGB(rnd(0.85, 1.15), rnd(0.85, 1.1), rnd(0.8, 1.1)).clone() })); addSet(group, l, [{ to: 60, shadow: true, parts: [[k.trunk, bark], [k.leaf, m]] }, { to: touch ? 120 : 420, parts: [[k.leaf, m]] }], { keep: 25 }); }
   makeTrees(group, ft); makeRice(group); makeDecor(group);
   /* shrubs, ferns: every model in the file is one variety */
   { const kinds = []; for (const k of ['fern', 'plant']) { const by = new Map(); for (const [g, m, n] of partsOf(k)) { let top = n; while (top.parent && top.parent !== G[k].scene) top = top.parent; if (!by.has(top)) by.set(top, []); by.get(top).push([g, m]); } for (const parts of by.values()) { const bb = new THREE.Box3(); for (const [g] of parts) { g.computeBoundingBox(); bb.union(g.boundingBox); } const cx = (bb.min.x + bb.max.x) / 2, cz = (bb.min.z + bb.max.z) / 2; for (const [g, m] of parts) { g.translate(-cx, -bb.min.y, -cz); if (m.alphaTest) frontNormals(m); } kinds.push(parts); } }
@@ -581,6 +581,14 @@ function calm(m, a, b) {
     s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `float fd = smoothstep(${a.toFixed(1)}, ${b.toFixed(1)}, length(vViewPosition)); { vec4 tx = texture2D(map, vMapUv); tx.rgb = mix(tx.rgb, texture2D(map, vMapUv, 5.0).rgb, fd * 0.85); diffuseColor *= tx; }`)
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(1.0, 0.86 / max(dot(vColor.rgb, vec3(0.3, 0.59, 0.11)), 0.3), fd * 0.6);'); };
   m.customProgramCacheKey = () => key + '|calm' + a + '|' + b; return m;
+}
+
+/* third person: leaves between the camera and your own soldier are not drawn (uClear = how far away the soldier is, 0 = first person), so a bush or a low branch never hides the fight */
+const uClear = { value: 0 };
+function clearView(m) {
+  const old = m.onBeforeCompile, key = m.customProgramCacheKey.call(m); m.onBeforeCompile = (s, r) => { old(s, r); s.uniforms.uClear = uClear;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uClear;').replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (uClear > 0.0 && smoothstep(uClear, uClear + 1.2, length(vViewPosition)) < 0.02 + 0.96 * fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453)) discard;'); };
+  m.customProgramCacheKey = () => key + '|clear'; return m;
 }
 
 /* ---- grass around the camera: the same tuft for the same square metre every time ---- */
@@ -647,6 +655,6 @@ function makeChute(ally) {
   }
   const [c, l, m1, m2] = chuteG[ally], g = new THREE.Group(), top = new THREE.Mesh(c, m1); top.castShadow = true; g.add(top, new THREE.Mesh(l, m2)); return g;
 }
-const API = { low: false, init, load, makePlane, makeChute, build, update, SUN, get ready() { return done; }, get env() { return envRT ? envRT.texture : null; }, get sky() { return sky; }, st, sets };
+const API = { low: false, set clear(v) { uClear.value = v; }, init, load, makePlane, makeChute, build, update, SUN, get ready() { return done; }, get env() { return envRT ? envRT.texture : null; }, get sky() { return sky; }, st, sets };
 return API;
 })();
