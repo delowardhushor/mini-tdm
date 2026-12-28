@@ -8,7 +8,7 @@ const DIR = 'vendor/maps/', ISL = 'vendor/island/', TAU = Math.PI * 2;
 let V, renderer, touch = false, K = null, cur = null;
 const T = {}, G = {}, TREE = {}, SKY = {}, wait = {}, done = {}, M = {}, uSun = { value: new THREE.Vector3(0, 1, 0) };
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, mix = (a, b, t) => a + (b - a) * t, sst = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-const h2 = (x, y) => { let h = (Math.imul(Math.round(x * 97), 374761393) + Math.imul(Math.round(y * 89), 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const h2 = Shared.hash2;
 const vn = (x, y) => { const i = Math.floor(x), j = Math.floor(y); let f = x - i, g = y - j; f = f * f * (3 - 2 * f); g = g * g * (3 - 2 * g); return mix(mix(h2(i, j), h2(i + 1, j), f), mix(h2(i, j + 1), h2(i + 1, j + 1), f), g); };
 let seed = 5; const rnd = (a = 0, b = 1) => { seed = (seed * 16807) % 2147483647; return a + (seed - 1) / 2147483646 * (b - a); };
 
@@ -157,6 +157,7 @@ function fit(k, b, o = {}) {                                           // the mo
   const p = partsOf(k), g = new THREE.Group(), h = b.top - b.minY, along = b.sx >= b.sz, turn = o.free ? false : p.long !== along, w = o.w || 1; for (const [geo, m] of p.l) { const me = new THREE.Mesh(geo, modelMat(k, m, o.tint, o.snow, o.id || '')); me.castShadow = me.receiveShadow = true; g.add(me); }
   if (turn) { g.rotation.y = Math.PI / 2; g.scale.set(b.sz * w, h * (o.h || 1), b.sx * w); } else g.scale.set(b.sx * w, h * (o.h || 1), b.sz * w); if (o.flip) g.rotation.y += Math.PI; const r = new THREE.Group(); r.add(g); return r;
 }
+function pose(p, o) { const g = new THREE.Group(), r = new THREE.Group(); for (const [geo, m] of partsOf(p.k).l) { const me = new THREE.Mesh(geo, modelMat(p.k, m, o.tint, o.snow, o.id)); me.castShadow = me.receiveShadow = true; g.add(me); } g.scale.set(p.x, p.h, p.z); g.rotation.y = p.a; r.add(g); return r; }      // a rock or a car the way shared.js says it stands (bullets hit the same shape)
 const TARP = [rgb(1.0, 1.0, 1.0), rgb(1.5, 1.35, 1.0), rgb(0.8, 1.15, 0.8)], DRUM = [rgb(2.6, 0.5, 0.3), rgb(1, 1, 1), rgb(0.9, 1.5, 0.5), rgb(3.0, 1.9, 0.4)];
 let crateG = null;
 function crateGeo() {                                                  // a plank box: boards, corner posts, battens and a diagonal on every side (1 x 1 x 1, standing on 0)
@@ -194,13 +195,13 @@ function mesh(b) {
   if (!b.mat || !M[V.theme.id]) return null; const k = b.mat.replace(/\d+$/, ''), v = parseInt((b.mat.match(/\d+$/) || [0])[0], 10), snow = V.theme.snow, r = h2(b.cx, b.cz); let o = null, y = b.minY;
   if (k === 'cont') o = container(b, v);
   else if (k === 'crate') { o = new THREE.Group(); const me = new THREE.Mesh(crateGeo(), snow ? M.woodS : M.wood); me.material.vertexColors = true; me.scale.set(b.sx, b.top - b.minY, b.sz); me.rotation.y = Math.floor(r * 4) * Math.PI / 2; me.castShadow = me.receiveShadow = true; o.add(me); }
-  else if (k === 'car' && G.car) o = fit('car', b, { tint: TARP[v % 3], id: 'c' + v % 3 + snow, snow: snow && 0.95, w: 1.02, h: 1.02, flip: r < 0.5 });
+  else if (k === 'car' && G.car) o = pose(Shared.modelPose(b), { tint: TARP[v % 3], id: 'c' + v % 3 + snow, snow: snow && 0.95 });
   else if (k === 'barrel' && G.drum) { o = fit('drum', b, { tint: DRUM[v % 4], id: 'd' + v % 4 + snow, snow: snow && 0.8, free: true }); o.rotation.y = r * 6; }
   else if (k === 'ac' && G.ac) o = fit('ac', b, { flip: r < 0.5 });
   else if (k === 'jersey' && G.barrierA) { o = new THREE.Group(); const L = Math.max(b.sx, b.sz), n = Math.round(L / 1.67), ax = b.sx >= b.sz; for (let i = 0; i < n; i++) { const c = -L / 2 + (i + 0.5) * L / n, q = fit(h2(b.cx + i, b.cz) < 0.3 ? 'barrierA' : 'barrierB', { sx: ax ? L / n - 0.02 : b.sz, sz: ax ? b.sz : L / n - 0.02, minY: 0, top: b.top - b.minY }, { flip: h2(b.cz, i) < 0.5, tint: rgb(0.5, 0.5, 0.49), id: 'j' }); if (ax) q.position.x = c; else { q.position.z = c; } q.rotation.y = (h2(i, b.cx) - 0.5) * 0.03; o.add(q); } }
-  else if (k === 'rock' && G.rockA) { const n = ['rockA', 'rockB', 'rockA', 'rockD'][v % 4], q = Object.assign({}, b, { minY: b.minY - 0.15 }); o = fit(G[n] ? n : 'rockA', q, { tint: rgb(0.85, 0.85, 0.85), id: 'r' + snow, snow: snow && 0.85, w: 1.12, h: 1.03, flip: r < 0.5 }); y -= 0.15; }
+  else if (k === 'rock' && G.rockA) { const p = Shared.modelPose(b); o = pose(p, { tint: rgb(0.85, 0.85, 0.85), id: 'r' + snow, snow: snow && 0.85 }); y = p.y; }
   else if (k === 'ice') o = iceBlock(b);
-  else if (k === 'snowb') { const a = new K.Acc(), s = 0.3; drift(a, b.cx, b.cz, b.sx - s, b.sz - s, b.top - Shared.heightAt(b.cx, b.cz), 0.7, undefined, 0.15, 0.22); const g = a.geo(); g.translate(-b.cx, -b.minY, -b.cz); o = new THREE.Mesh(g, snowMat()); o.castShadow = o.receiveShadow = true; }
+  else if (k === 'snowb') { const a = new K.Acc(), s = 0.3; drift(a, b.cx, b.cz, b.sx - s, b.sz - s, b.top - Shared.heightAt(b.cx, b.cz), 0.7, undefined, 0.15, 0.08); const g = a.geo(); g.translate(-b.cx, -b.minY, -b.cz); o = new THREE.Mesh(g, snowMat()); o.castShadow = o.receiveShadow = true; }
   else if (k === 'conc' && b.top >= 6 && !snow) { const L = Math.max(b.sx, b.sz), g = new THREE.BoxGeometry(b.sx, 6, b.sz); V.scaleUV(g, b.sx, 6, b.sz, 3); o = new THREE.Group(); const me = new THREE.Mesh(g, M.wall); me.position.y = 3; me.castShadow = me.receiveShadow = true; o.add(me); wire(o, b, L); }
   if (!o) return null; const w = new THREE.Group(); w.add(o); w.position.set(b.cx, y, b.cz); return w;
 }

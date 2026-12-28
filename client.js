@@ -405,9 +405,12 @@ function makeSoldier(team) {
   /* a short move of the upper body (punch, grab) laid over whatever the legs do: the bones are put back before the next frame of the normal animation */
   const OV = {}, ovSave = []; let ov = null;
   const hipB = model.getObjectByName('mixamorigHips'), ovHip = {}, _oq = new THREE.Quaternion();
-  for (const n of ['punch', 'pickup']) if (act[n]) { ovHip[n] = act[n].getClip().tracks.find(t => t.name === 'mixamorigHips.quaternion').createInterpolant(); OV[n] = act[n].getClip().tracks.filter(t => /(Spine\d?|Neck|Head|Shoulder|Arm|Hand)\.quaternion$/.test(t.name)).map(t => ({ b: model.getObjectByName(t.name.slice(0, -11)), f: t.createInterpolant(), low: /Spine\.q/.test(t.name) })).filter(q => q.b); }
-  const ovUndo = () => { for (const [b, q] of ovSave) b.quaternion.copy(q); ovSave.length = 0; };
-  const ovDraw = dt => { if (!ov) return; ov.t += dt; const u = ov.t / ov.d; if (u >= 1) { ov = null; return; } const w = Math.min(1, u / 0.18, (1 - u) / 0.25), t = ov.a + (ov.b - ov.a) * u; for (const o of OV[ov.n]) { ovSave.push([o.b, o.b.quaternion.clone()]); _oq.fromArray(o.f.evaluate(t)); if (o.low) _oq.premultiply(_q1.fromArray(ovHip[ov.n].evaluate(t))).premultiply(_q1.copy(hipB.quaternion).invert()); o.b.quaternion.slerp(_oq, w); } };      // (the lean of the clip's hips goes into the spine: the real hips belong to the legs)
+  for (const n of ['punch', 'pickup']) if (act[n]) { ovHip[n] = act[n].getClip().tracks.find(t => t.name === 'mixamorigHips.quaternion').createInterpolant(); OV[n] = act[n].getClip().tracks.filter(t => /(Spine\d?|Neck|Head|Shoulder|Arm|Hand)\.quaternion$/.test(t.name)).map(t => ({ b: model.getObjectByName(t.name.slice(0, -11)), f: t.createInterpolant(), low: /Spine\.q/.test(t.name), arm: /(Shoulder|Arm|Hand)\.q/.test(t.name) })).filter(q => q.b); }
+  const ovUndo = () => { for (let i = ovSave.length - 1; i >= 0; i--) ovSave[i][0].quaternion.copy(ovSave[i][1]); ovSave.length = 0; };      // backwards: a bone can be in the list twice
+  const ovPose = (n, t, w, armsOnly) => { for (const o of OV[n]) { if (armsOnly && !o.arm) continue; ovSave.push([o.b, o.b.quaternion.clone()]); _oq.fromArray(o.f.evaluate(t)); if (o.low) _oq.premultiply(_q1.fromArray(ovHip[n].evaluate(t))).premultiply(_q1.copy(hipB.quaternion).invert()); o.b.quaternion.slerp(_oq, w); } };      // (the lean of the clip's hips goes into the spine: the real hips belong to the legs)
+  /* empty hands: the fists are up in front of the chin, the way the punch starts, instead of holding a gun that is not there */
+  let guard = 0; const guarding = () => curW === 'fists' && !!OV.punch && !!OV.punch.length && !downed && pose !== 2 && !ch.loose;
+  const ovDraw = dt => { if (!ov) return; ov.t += dt; const u = ov.t / ov.d; if (u >= 1) { ov = null; return; } ovPose(ov.n, ov.a + (ov.b - ov.a) * u, Math.min(1, u / 0.18, (1 - u) / 0.25), false); };
   let cur = null, curName = '', clock = 0, runStartAt = -9, gunDown = false, gunV = 0;
   const play = (n, fade = 0.2) => { const nx = act[n]; if (!nx || nx === cur) return; nx.reset().fadeIn(fade).play(); if (cur) cur.fadeOut(fade); cur = nx; curName = n; };
   play(rich ? 'idle' : 'Idle'); if (cur && (cur.getClip().userData || {}).loop !== false) cur.time = Math.random() * cur.getClip().duration;
@@ -461,7 +464,9 @@ function makeSoldier(team) {
       }
       clock += dt; play(w, w === 'death' ? 0.08 : 0.2);
       if (cur) { const sp = (cur.getClip().userData || {}).speed; cur.timeScale = !alive ? (w === 'prone_idle' ? 0 : 1.7) : w === 'fly' ? 1 : w === 'knock_crawl' ? (speed < 0.2 ? 0 : clamp(speed / sp, 0.5, 2.4)) : reloadT > 0 && /reload$/.test(w) ? clamp(cur.getClip().duration / reloadT, 0.5, 4) : sp > 0.2 ? clamp(speed / sp, 0.5, 2.4) : w === 'Walk' ? clamp(speed / 1.6, 0.6, 1.8) : w === 'Run' ? clamp(speed / 4.4, 0.7, 1.6) : 1; }
-      ovUndo(); mixer.update(dt); if (alive && pose === 0) ovDraw(dt); else ov = null;
+      ovUndo(); mixer.update(dt);
+      guard = alive ? clamp(guard + (guarding() ? dt : -dt) * 6, 0, 1) : 0; if (guard > 0) ovPose('punch', MOVES.guard, guard, pose !== 0);
+      if (alive && pose === 0) ovDraw(dt); else ov = null;
     },
     setPose(p) {                                   // 0 standing, 1 crouching, 2 prone: the body lies flat on its belly with the head pointing forward (-Z), centred on the root
       if (p === pose) return; pose = p;
@@ -480,6 +485,7 @@ function makeSoldier(team) {
       root.getWorldQuaternion(_rq);
       for (const arm of arms) {
         if (ov && (ov.n === 'punch' || curW === 'fists' || arm.side === MOVES.pickup[3])) continue;          // this arm belongs to the punch / the grab
+        if (guarding()) continue;                                                   // empty hands: nothing to hold on to
         if (!arm.local || (freeHand && arm.side < 0 && curName.endsWith('reload'))) continue;
         arm.grip.copy(arm.local); wg.localToWorld(arm.grip);
         solveArm(arm, _pole.set(arm.side * 0.7, -1, 0.3).applyQuaternion(_rq));
@@ -493,7 +499,7 @@ function makeSoldier(team) {
   ch.setWeapon('rifle');
   root.userData.char = ch; return ch;
 }
-const MOVES = { punch: [0.1, 0.9, 0.5], pickup: [0.12, 1.1, 0.8, 1] };          // part of the clip [from, to], how long it takes, the arm that lets go of the gun
+const MOVES = { guard: 0.2, punch: [0.1, 0.9, 0.5], pickup: [0.12, 1.1, 0.8, 1] };          // part of the clip [from, to], how long it takes, the arm that lets go of the gun
 const RIFLE = { pitch: -0.06, fwd: 0.34, up: -0.12, fx: 0.1 };
 /* two-bone IK: bend `arm` so the hand reaches arm.grip, elbow pushed toward `pole` */
 const _A = new THREE.Vector3(), _B = new THREE.Vector3(), _C = new THREE.Vector3(), _E = new THREE.Vector3(), _dir = new THREE.Vector3(), _perp = new THREE.Vector3(), _pole = new THREE.Vector3();
@@ -1179,7 +1185,7 @@ function updateRemotes(dt) {
     const c = f >= 0.5 ? b : a; r.alive = c.alive; r.crouch = c.crouch; r.prone = c.pose === 2; r.speed = b.speed; r.h = POSE_H[c.pose | 0]; r.kn = r.alive && !!(c.fl & 1); r.rvd = r.kn && !!(c.fl & 2); r.hp = c.hp;
     r.air = c.alive ? c.air : 0; const m = r.mesh, ch = m.userData.char;
     if (airRemote(r, dt)) continue;
-    { const ally = r.team === myTeam, show = (ally || lobby.marks !== false) && (ally || !FX.smokeBlocks(camera.position.x, camera.position.y, camera.position.z, r.x, r.y + 1.3, r.z)) && !(ally && r.kn);   // no enemy name tag through smoke; a knocked teammate gets the ✚ marker instead
+    { const ally = r.team === myTeam, show = !ally && lobby.marks !== false && !FX.smokeBlocks(camera.position.x, camera.position.y, camera.position.z, r.x, r.y + 1.3, r.z);   // no enemy name tag through smoke; teammates have their badge (updateMates)
       for (const o of ch.marks) o.visible = show;
       if (r.knMark !== r.kn && ch.marks[0]) { r.knMark = r.kn; ch.marks[0].material.color.setHex(r.kn ? 0xff9a2a : look(r.team) === 0 ? 0x3d8bff : 0xff3a2a); } }   // knocked teammate: orange diamond
     ch.setKnocked(r.kn);
@@ -1353,7 +1359,7 @@ function playerFire() {
     if (l > 0.5) { _o.set(ex, ey, ez); _d.set(dx / l, dy / l, dz / l); }
   }
   const rt = +renderTime().toFixed(3), dir = [+_d.x.toFixed(5), +_d.y.toFixed(5), +_d.z.toFixed(5)];
-  if (melee) { if (curId === 'fists' && selfChar) selfChar.move('punch'); swingT = swingDur = cur.rate * 0.9; sfxSwing(0.5, 0); net({ type: 'fire', d: dir, rt }); return; }
+  if (melee) { if (curId === 'fists') { fistN++; if (selfChar) selfChar.move('punch'); } swingT = swingDur = cur.rate * 0.9; sfxSwing(0.5, 0); net({ type: 'fire', d: dir, rt }); return; }
   const n = cur.pellets || 1;
   _u.crossVectors(_d, UP); if (_u.lengthSq() < 1e-4) _u.set(1, 0, 0); _u.normalize(); _w.crossVectors(_d, _u);      // basis for the shotgun cone
   muzzle.getWorldPosition(_a); if (tpView && selfChar) selfChar.flash.getWorldPosition(_a);                          // third person: from the soldier's gun muzzle
@@ -1610,7 +1616,15 @@ function nextSpec() {
 function updateCamera(dt) {
   camPlace(dt); Island.clear = tpView ? tpDist : specOn ? 2.8 : 0;                     // leaves in front of your soldier are not drawn
 }
-let specOn = false;
+let specOn = false; const mix = (a, b, t) => a + (b - a) * t;
+/* empty hands, first person: both fists up beside the chin (left one a little ahead); a punch sends one of them forward, right and left by turns, and brings it back */
+const FIST = [{ p: [0.075, 0.0, 0.13], r: [1.05, 0.25, -0.5], q: [-0.1, 0.12, -0.24], s: [0.2, 0.12, -0.3] }, { p: [-0.375, 0.02, 0.06], r: [1.05, -0.3, 0.5], q: [-0.2, 0.12, -0.26], s: [0.2, -0.12, 0.3] }]; let fistN = 0;
+function fistPose(p, sp) {
+  if (!vmHands || vmHands.children.length < 2) return; const t = nowS(), k = p <= 0 ? 0 : p < 0.32 ? Math.sin(p / 0.32 * Math.PI / 2) : Math.pow(1 - (p - 0.32) / 0.68, 1.6);       // out fast, back slower
+  FIST.forEach((f, i) => { const h = vmHands.children[i], on = i === (fistN & 1) ? k : 0, back = i === (fistN & 1) ? 0 : k, w = Math.sin(walkT + i * Math.PI) * 0.03 * sp, b = Math.sin(t * 1.9 + i * 0.9) * 0.004;
+    h.position.set(mix(f.p[0], f.q[0], on) , mix(f.p[1], f.q[1], on) + b + w * 0.6 * (1 - on) - back * 0.02, mix(f.p[2], f.q[2], on) - w * (1 - on) + back * 0.04);
+    h.rotation.set(mix(f.r[0], f.s[0], on), mix(f.r[1], f.s[1], on), mix(f.r[2], f.s[2], on)); });
+}
 function camPlace(dt) {
   P.pitch = clamp(P.pitch, -1.5, 1.5);
   const spc = spectate(dt); specOn = !!spc;
@@ -1647,9 +1661,10 @@ function camPlace(dt) {
   px += VMP[0] * (1 - adsT); py += VMP[1] * (1 - adsT); pz += VMP[2] * (1 - adsT);
   let rx = VMR[0] * (1 - adsT), ry = VMR[1] * (1 - adsT), rz = VMR[2] * (1 - adsT);
   pz += vmKick * 0.045; rx += vmKick * 0.07;
-  px -= sprintT * 0.06; py -= sprintT * 0.05; ry -= sprintT * 0.7; rx += sprintT * 0.15;
+  const bare = curId === 'fists'; if (!bare) { px -= sprintT * 0.06; py -= sprintT * 0.05; ry -= sprintT * 0.7; rx += sprintT * 0.15; }
   if (gun.reloading > 0) { const p = 1 - gun.reloading / gun.reloadT, s = Math.sin(Math.PI * p); py -= s * 0.14; rx -= s * 0.55; rz += s * 0.3; }
-  if (swingT > 0) { swingT -= dt; const p = clamp(1 - swingT / swingDur, 0, 1), a = swingAng(p); rx -= a; ry += a * 0.25; pz -= Math.sin(p * Math.PI) * 0.12; }   // knife / pan swing
+  if (bare) { if (swingT > 0) swingT -= dt; fistPose(swingT > 0 ? clamp(1 - swingT / swingDur, 0, 1) : 0, sp); }
+  else if (swingT > 0) { swingT -= dt; const p = clamp(1 - swingT / swingDur, 0, 1), a = swingAng(p); rx -= a; ry += a * 0.25; pz -= Math.sin(p * Math.PI) * 0.12; }   // knife / pan swing
   vmDip *= Math.exp(-dt * 7); py -= vmDip * 0.25 + cookF * 0.75; rx -= vmDip * 0.45 + cookF * 0.9;                                                                                           // weapon switch
   healF += ((healing || reviving ? 1 : 0) - healF) * Math.min(1, dt * 8); py -= healF * 0.32; rx -= healF * 0.8;                                                                             // weapon lowered while healing / reviving
   vm.position.set(px, py, pz); vm.rotation.set(rx, ry, rz); vm.visible = P.alive && !P.knocked && !tpView && !(cur.scope && adsT > 0.85);
@@ -1754,6 +1769,29 @@ function clearClassic() {
   $('zoneOv').style.opacity = 0; $('smokeOv').style.opacity = 0;
 }
 const setTxt = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
+/* teammates: a badge over the head (number and colour as in the squad list), name, distance and health. Always there, through walls and at any distance; off screen it sticks to
+   the edge and points at them. Close to the crosshair it turns faint so it is not in the way of a shot. Knocked down: the ✚ marker below takes over. */
+const mates = new Map(), _mv = new THREE.Vector3();
+function edgeSpot(v, MX, MY, MB = MY) {                        // projected point -> x, y in -1..1 kept inside the edge, out = it is off screen
+  let x = v.x, y = v.y; const behind = v.z > 1; if (behind) return { x: clamp(-x, -MX, MX), y: -MB, out: true };                    // behind you: at the bottom, on the side to turn to
+  const out = Math.abs(x) > MX || Math.abs(y) > MY; if (out) { const k = 1 / Math.max(Math.abs(x) / MX, Math.abs(y) / MY, 1e-4); if (k < 1) { x *= k; y *= k; } } return { x, y, out };
+}
+function updateMates(on) {
+  const seen = new Set(), atEdge = [];
+  if (on) { camera.updateMatrixWorld(true); let i = -1; const view = specOn ? specId : -1;
+    for (const [id, e] of info) {
+      if (e.team !== myTeam) continue; i++; const r = remotes.get(id); if (id === myId || !r || !r.alive || r.kn || r.air === 1 || r.x === undefined || id === view) continue;
+      seen.add(id); let d = mates.get(id);
+      if (!d) { d = document.createElement('div'); d.className = 'mate'; d.innerHTML = '<div class="nm"></div><div class="ic"><i></i><u></u></div><div class="ds"></div><div class="bb"><i></i></div>'; $('mates').appendChild(d); mates.set(id, d); }
+      _mv.set(r.x, r.y + (r.h || 1.8) + 0.42, r.z); const dist = Math.hypot(r.x - P.x, r.y - P.y, r.z - P.z), q = edgeSpot(_mv.project(camera), 0.93, 0.8, 0.5), mid = !q.out && Math.hypot(q.x * camera.aspect, q.y) < 0.16, sx = (q.x * 0.5 + 0.5) * innerWidth; let sy = (-q.y * 0.5 + 0.5) * innerHeight;
+      if (q.out) { for (let n = 0; n < 4; n++) for (const o of atEdge) if (Math.abs(o[0] - sx) < 34 && Math.abs(o[1] - sy) < 46) sy = o[1] + (o[1] > innerHeight * 0.7 ? -46 : 46); atEdge.push([sx, sy]); }      // two on the same side: one below the other
+      d.style.transform = `translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px)`; d.style.opacity = mid ? 0.35 : 1;
+      if (d._out !== q.out) { d._out = q.out; d.classList.toggle('edge', q.out); } if (q.out) d.children[1].children[1].style.transform = `rotate(${Math.atan2(q.x * camera.aspect, q.y).toFixed(2)}rad)`;
+      const col = br() ? SQ_COL[i % 4] : '#4fa8ff'; if (d._col !== col) { d._col = col; d.style.setProperty('--c', col); }
+      setEl(d.children[0], e.name || ''); setEl(d.children[1].firstChild, String(i + 1)); setEl(d.children[2], Math.round(dist) + ' m'); const hp = clamp(r.hp || 0, 0, 100) | 0; if (d._hp !== hp) { d._hp = hp; d.children[3].firstChild.style.width = hp + '%'; d.children[3].firstChild.style.background = hp < 35 ? '#ff5a44' : '#7bd34a'; }
+    } }
+  for (const [id, d] of mates) if (!seen.has(id)) { d.remove(); mates.delete(id); }
+}
 /* knocked teammates: a pulsing ✚ above them (seen through walls) with name, distance and how long they can still bleed; off screen it sticks to the screen edge pointing at them. Green = someone is reviving them. */
 const kMarks = new Map(), _kv = new THREE.Vector3();
 const setEl = (el, t) => { if (el.textContent !== t) el.textContent = t; };
@@ -1902,19 +1940,19 @@ function airCamera(dt) {                              // outside view: around th
 const FLY_TILT = 0;
 /* the body in the air: falling = flat on the belly, tipped head-down in a dive; parachute = hanging upright under the canopy */
 function airPose(ch, m, o, dt, vx, vz) {
-  const sy = Math.sin(o.yaw), cy = Math.cos(o.yaw), f = -vx * sy - vz * cy, s = vx * cy - vz * sy; ch.setWeapon('fists'); ch.setKnocked(false);
+  const sy = Math.sin(o.yaw), cy = Math.cos(o.yaw), f = -vx * sy - vz * cy, s = vx * cy - vz * sy; ch.setWeapon('fists'); ch.setKnocked(false); ch.loose = true;      // the arms belong to the fall / the straps
   o.tf = (o.tf || 0) + (f / 22 - (o.tf || 0)) * Math.min(1, dt * 4); o.ts = (o.ts || 0) + (s / 22 - (o.ts || 0)) * Math.min(1, dt * 4);
   if (o.air === 2 && ch.rich && extraClips.some(c => c.name === 'fly')) { ch.force = 'fly'; ch.setPose(0); ch.update(dt, 0, true, 0, 0, false, 0); ch.force = ''; m.rotation.set(FLY_TILT - Math.max(0, o.tf) * 0.35 - clamp(-(o.pitch || 0), 0, 1.2) * 0.4, o.yaw, -o.ts * 0.6); }
   else if (o.air === 2) { ch.setPose(2); ch.update(dt, 0, true, 0, 0, false, 0); m.rotation.set(-0.12 - Math.max(0, o.tf) * 0.7 - clamp(-(o.pitch || 0), 0, 1.2) * 0.45, o.yaw, -o.ts * 0.7); }
   else { ch.setPose(0); ch.update(dt, 0, true, 0, 0, true, 0); m.rotation.set(-o.tf * 0.35, o.yaw, -o.ts * 0.5); }
-  m.position.set(o.x, o.y, o.z); ch.flash.visible = false;
+  m.position.set(o.x, o.y, o.z); ch.flash.visible = false; ch.loose = false;
 }
 function placeChute(c, o, dt) { c.visible = true; c.userData.k = Math.min(1, (c.userData.k || 0) + dt * 2.2); const k = c.userData.k, e = 1 - Math.pow(1 - k, 3); c.scale.set(0.15 + 0.85 * e, 0.5 + 0.5 * e, 0.15 + 0.85 * e); c.position.set(o.x, o.y, o.z); c.rotation.set(-(o.tf || 0) * 0.35, o.yaw, -(o.ts || 0) * 0.5); }
 function airRemote(r, dt) {                           // true = this player is completely handled here
   const m = r.mesh, ch = m.userData.char;
   if (r.air === 1) { m.visible = false; if (r.chute) r.chute.visible = false; return true; }
   if (r.air > 1) {
-    const ally = r.team === myTeam; for (const o of ch.marks) o.visible = ally; airPose(ch, m, r, dt, r.mvx, r.mvz); m.visible = true;
+    const ally = r.team === myTeam; for (const o of ch.marks) o.visible = false; airPose(ch, m, r, dt, r.mvx, r.mvz); m.visible = true;
     if (r.air === 3) { if (!r.chute) { r.chute = Island.makeChute(ally); scene.add(Post.fast(r.chute)); } placeChute(r.chute, r, dt); } else if (r.chute) r.chute.visible = false;
     r.wasAir = true; return true;
   }
@@ -2097,11 +2135,12 @@ function drawMinimap() {
   for (const r of remotes.values()) {
     if (!r.alive) continue;
     const ally = r.team === myTeam;
+    if (!ally) continue; const far = Math.hypot(r.x - P.x, r.z - P.z), k = Math.min(1, (c - 10) / s / Math.max(far, 0.01)), x = P.x + (r.x - P.x) * k, z = P.z + (r.z - P.z) * k;      // beyond the edge: kept on the rim, on their side
     if (ally && r.kn) {                                // knocked teammate: blinking red circle with a white cross
       const R = (now * 2.5 % 1 < 0.5 ? 9 : 7.5) / s, a = 5.5 / s, w = 1.8 / s;
-      mmc.fillStyle = r.rvd ? '#3fa53a' : '#e0281c'; mmc.beginPath(); mmc.arc(r.x, r.z, R, 0, TAU); mmc.fill();
-      mmc.fillStyle = '#fff'; mmc.fillRect(r.x - a, r.z - w, a * 2, w * 2); mmc.fillRect(r.x - w, r.z - a, w * 2, a * 2);
-    } else if (ally) { mmc.fillStyle = br() ? sqCol(r.id) : '#4f9bff'; mmc.beginPath(); mmc.arc(r.x, r.z, 6 / s, 0, TAU); mmc.fill(); }
+      mmc.fillStyle = r.rvd ? '#3fa53a' : '#e0281c'; mmc.beginPath(); mmc.arc(x, z, R, 0, TAU); mmc.fill();
+      mmc.fillStyle = '#fff'; mmc.fillRect(x - a, z - w, a * 2, w * 2); mmc.fillRect(x - w, z - a, w * 2, a * 2);
+    } else if (ally) { mmc.fillStyle = br() ? sqCol(r.id) : '#4f9bff'; mmc.beginPath(); mmc.arc(x, z, 6 / s, 0, TAU); mmc.fill(); }
   }
   mmc.setTransform(1, 0, 0, 1, 0, 0);
   drawPings(c, s, cy, sy);
@@ -2333,7 +2372,7 @@ function frame(now) {
   }
   updateCamera(dt); if (window.__g && __g.freeCam) { const c = __g.freeCam; camera.position.set(c[0], c[1], c[2]); camera.lookAt(c[3], c[4], c[5]); if (camera.fov !== (c[6] || 70)) { camera.fov = c[6] || 70; camera.updateProjectionMatrix(); } vm.visible = false; } updateSelf(dt); updateCook(dt); updateRays(dt, state === 'playing');
   updateLowHp(dt, state === 'playing');
-  updateClassic(dt, inGame); updateBurn(dt, inGame); updateMarks(inGame);
+  updateClassic(dt, inGame); updateBurn(dt, inGame); updateMarks(inGame); updateMates(inGame && state === 'playing' && !roundPost);
   if (P.prot > 0) P.prot = P.alive && inGame ? Math.max(0, P.prot - dt) : 0;
   { const on = P.prot > 0; if (on !== protOn) { protOn = on; document.body.classList.toggle('prot', on); $('prot').style.display = on ? 'block' : 'none'; } if (on) $('protT').textContent = P.prot.toFixed(1); }
   const hp =Math.max(0, Math.ceil(P.hp));
@@ -2364,7 +2403,7 @@ function frame(now) {
 const _lf = new THREE.Vector3(), _lu = new THREE.Vector3();
 P.x = 0; P.z = S.spawnZ; P.alive = false;
 requestAnimationFrame(frame);
-window.__g = { NET, Island, renderer, sun, hemi, get world() { return world; }, get res() { return prNow; }, setMapId, useWorld, freeCam: null, get rClock() { return rClock; }, P, camera, S, V, scene, get mapId() { return mapId; }, get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play,
+window.__g = { FIST, get vmHands() { return vmHands; }, set swingT(v) { swingT = v; }, NET, Island, renderer, sun, hemi, get world() { return world; }, get res() { return prNow; }, setMapId, useWorld, freeCam: null, get rClock() { return rClock; }, P, camera, S, V, scene, get mapId() { return mapId; }, get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play,
   onMsg, loot, crates, inv, get near() { return near; }, get tpView() { return tpView; }, get tp() { return tp; }, set tp(v) { tp = v; }, findWindow, get vault() { return vault; }, MOVES, TP, get plane() { return plane; }, bigMap, get mode() { return mode; }, get zone() { return zone; }, zoneNow, doUse, useHeal, findUse, get useTgt() { return useTgt; }, get healing() { return healing; }, get reviving() { return reviving; }, get revivedBy() { return revivedBy; }, nextSpec, get specId() { return specId; }, FX, net: m => net(m) };
 if (AUTO) { $('name').value = 'Tester'; play(); }
 })();

@@ -132,6 +132,13 @@ body.island[data-state=playing] #islLoad:not(.done){left:0;right:0;top:0;bottom:
 #use b{display:inline-block;background:#fff;color:#111;padding:0 7px;margin-right:8px;text-shadow:none;border-radius:2px}
 #prog{left:50%;top:calc(50% - 88px);transform:translateX(-50%);width:260px;text-align:center;display:none;font-size:13px;font-weight:800;letter-spacing:2px}
 #prog .bar{height:7px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.35);margin-top:4px}#prog .bar i{display:block;height:100%;width:0;background:#7bd34a}
+#mates{inset:0;z-index:2;overflow:hidden}
+.mate{position:absolute;left:0;top:0;width:0;height:0;white-space:nowrap;font-weight:800;text-shadow:0 1px 3px #000,0 0 6px rgba(0,0,0,.6);--c:#4fa8ff}
+.mate>div{position:absolute;left:0;transform:translateX(-50%)}
+.mate .ic{bottom:8px;width:24px;height:24px;box-sizing:border-box;border-radius:50%;background:var(--c);border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.6)}.mate .ic i{display:block;font-style:normal;font-size:13px;line-height:20px;text-align:center;color:#10161c;text-shadow:none;position:relative;z-index:1}
+.mate .ic u{position:absolute;inset:-9px;display:none}.mate .ic u::before{content:"";position:absolute;left:50%;top:-1px;margin-left:-6px;border:6px solid transparent;border-top:0;border-bottom:8px solid var(--c)}
+.mate .nm{bottom:34px;font-size:13px;color:var(--c);letter-spacing:.5px}.mate .ds{top:1px;font-size:12px;color:#fff}.mate .bb{bottom:1px;width:34px;height:4px;background:rgba(0,0,0,.6)}.mate .bb i{display:block;height:100%}
+.mate.edge .ic{bottom:-12px}.mate.edge .ic u{display:block}.mate.edge .nm,.mate.edge .bb{display:none}.mate.edge .ds{top:20px}
 #kmarks{inset:0;z-index:3;display:none}body.classic[data-state=playing] #kmarks{display:block}
 .kmark{position:absolute;transform:translate(-50%,-100%);text-align:center;white-space:nowrap;font-weight:900;letter-spacing:1px}
 .kmark .ic{width:30px;height:30px;margin:0 auto;border-radius:50%;background:rgba(215,38,28,.9);border:2px solid #fff;color:#fff;font-size:22px;line-height:27px;animation:kpulse 1s ease-in-out infinite}
@@ -302,7 +309,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <div id="near" class="hud"></div>
 <div id="picks" class="hud"></div>
 <div id="prog" class="hud"><span id="progT"></span><div class="bar"><i id="progBar"></i></div></div>
-<div id="kmarks" class="hud"></div>
+<div id="mates" class="hud"></div><div id="kmarks" class="hud"></div>
 <div id="knockHud" class="hud">KNOCKED DOWN<small id="knockSub">Crawl to cover — a teammate can revive you</small><div class="bar"><i id="knockBar"></i></div></div>
 <div id="zoneHud" class="hud"></div>
 <div id="zoneOv" class="hud"></div><div id="smokeOv" class="hud"></div><div id="burnOv" class="hud"></div><div id="marks" class="hud"></div>
@@ -378,6 +385,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <div id="islLoad"><b>LOADING THE MAP…</b><div><i id="islBar"></i></div></div>
 <script src="vendor/three.bundle.js"></script>
 <script src="map-stmartin.js"></script>
+<script src="shapes.js"></script>
 <script src="shared.js"></script>
 <script src="visuals.js"></script>
 <script src="island.js"></script>

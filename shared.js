@@ -1,9 +1,9 @@
 /* Shared between browser (window.Shared) and Node server (require).
    Map layout, collision physics, ray queries, nav grid + A*. No rendering code here. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./map-stmartin.js'));
-  else root.Shared = factory(root.StMartin);
-})(typeof self !== 'undefined' ? self : this, function (StMartin) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./map-stmartin.js'), require('./shapes.js'));
+  else root.Shared = factory(root.StMartin, root.Shapes);
+})(typeof self !== 'undefined' ? self : this, function (StMartin, Shapes) {
 'use strict';
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const TAU = Math.PI * 2;
@@ -65,7 +65,8 @@ function rayTerrain(ox, oy, oz, dx, dy, dz, tmax) {
 }
 
 function B(cx, cz, sx, sz, top, mat, tile = 2, minY = 0, visual = true) {
-  boxes.push({ minX: cx - sx / 2, maxX: cx + sx / 2, minZ: cz - sz / 2, maxZ: cz + sz / 2, minY, top, cx, cz, sx, sz, mat, tile, visual, q: 0 });
+  const b = { minX: cx - sx / 2, maxX: cx + sx / 2, minZ: cz - sz / 2, maxZ: cz + sz / 2, minY, top, cx, cz, sx, sz, mat, tile, visual, q: 0, sh: null, walk: false };      // sh: bullets hit this shape instead of the box · walk: only stops bodies, not bullets
+  boxes.push(b); return b;
 }
 function wall(x1, z1, x2, z2, t, top, mat, gaps = [], tile = 2, minY = 0) {
   const alongX = Math.abs(z2 - z1) < 1e-6;
@@ -354,13 +355,52 @@ function makeGrid(list) {
 }
 /* ---- boxes sorted into 8 m squares, so a query only looks at what is close (the island has thousands of boxes). near = with a margin of 3 m around every box, for
    everything that asks "what is around this point" (bodies, grenades, the ground); ray = without the margin, walked square by square. Both keep the order of `boxes`. ---- */
+/* ---- rocks and cars are not boxes: bullets, lines of sight and the camera use the shape measured from the scan (shapes.js, tools/build-shapes.mjs); bodies still walk against the box.
+   A shape = squares seen from above with the height of the top and of the underside. It lies in the world as: place + turned by `a` around y ( u * E + O ), u = 0..1 in the model. ---- */
+const hash2 = (x, y) => { let h = (Math.imul(Math.round(x * 97), 374761393) + Math.imul(Math.round(y * 89), 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const cells = {};
+function shapeCells(k) { if (cells[k]) return cells[k]; const s = Shapes[k].d; if (typeof Buffer !== 'undefined') return (cells[k] = new Uint8Array(Buffer.from(s, 'base64'))); const b = atob(s), d = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) d[i] = b.charCodeAt(i); return (cells[k] = d); }
+function makeShape(k, x, y, z, a, E, O) {
+  const c = Math.round(Math.cos(a)), s = Math.round(Math.sin(a)), px = [O[0], O[0] + E[0]], pz = [O[2], O[2] + E[2]], X = [], Z = [];           // only quarter turns
+  for (const i of px) for (const j of pz) { X.push(x + c * i + s * j); Z.push(z - s * i + c * j); }
+  return { d: shapeCells(k), x, y, z, c, s, E, O, minX: Math.min(...X), maxX: Math.max(...X), minZ: Math.min(...Z), maxZ: Math.max(...Z), minY: y + O[1], top: y + O[1] + E[1], rail: false, q: 0 };
+}
+/* how the scan of a rock or a car stands in its collision box; real.js draws it exactly like this */
+function modelPose(b) {
+  const m = /^(rock|car)(\d*)$/.exec(b.mat || ''); if (!m) return null; const rock = m[1] === 'rock', k = rock ? ['rockA', 'rockB', 'rockA', 'rockD'][m[2] % 4] : 'car', sz = Shapes[k].size;
+  const w = rock ? 1.12 : 1.02, y = b.minY - (rock ? 0.15 : 0), h = (b.top - y) * (rock ? 1.03 : 1.02), turn = (sz[0] >= sz[2]) !== (b.sx >= b.sz), flip = hash2(b.cx, b.cz) < 0.5;
+  return { k, y, h, w, turn, flip, x: (turn ? b.sz : b.sx) * w, z: (turn ? b.sx : b.sz) * w, a: (turn ? Math.PI / 2 : 0) + (flip ? Math.PI : 0) };
+}
+function addShapes(list, island) {                                    // returns the shapes that belong to no single box
+  for (const b of list) { const p = modelPose(b); if (p) b.sh = makeShape(p.k, b.cx, p.y, b.cz, p.a, [p.x, p.h, p.z], [-p.x / 2, 0, -p.z / 2]); }
+  if (!island) return NONE;
+  return island.rocks.filter(r => Shapes['island/' + r.k]).map(r => { const g = Shapes['island/' + r.k]; return makeShape('island/' + r.k, r.x, r.y, r.z, r.q * Math.PI / 2, g.size.map(v => v * r.s), g.min.map(v => v * r.s)); });
+}
+/* first place where a ray meets the shape, or -1: walks the squares under the ray and compares heights */
+function rayShape(ox, oy, oz, dx, dy, dz, S, tmax) {
+  const N = Shapes.N, D = S.d, rx = ox - S.x, rz = oz - S.z, kx = N / S.E[0], kz = N / S.E[2], ky = 250 / S.E[1];
+  const px = (S.c * rx - S.s * rz - S.O[0]) * kx, pz = (S.s * rx + S.c * rz - S.O[2]) * kz, py = (oy - S.y - S.O[1]) * ky, vx = (S.c * dx - S.s * dz) * kx, vz = (S.s * dx + S.c * dz) * kz, vy = dy * ky;
+  let t0 = 0, t1 = tmax, a, b, q;
+  if (Math.abs(vx) < 1e-9) { if (px < 0 || px >= N) return -1; } else { a = -px / vx; b = (N - px) / vx; if (a > b) { q = a; a = b; b = q; } if (a > t0) t0 = a; if (b < t1) t1 = b; }
+  if (Math.abs(vz) < 1e-9) { if (pz < 0 || pz >= N) return -1; } else { a = -pz / vz; b = (N - pz) / vz; if (a > b) { q = a; a = b; b = q; } if (a > t0) t0 = a; if (b < t1) t1 = b; }
+  if (Math.abs(vy) < 1e-9) { if (py < 0 || py > 250) return -1; } else { a = -py / vy; b = (250 - py) / vy; if (a > b) { q = a; a = b; b = q; } if (a > t0) t0 = a; if (b < t1) t1 = b; }
+  if (t0 > t1) return -1;
+  let i = clamp(Math.floor(px + vx * t0), 0, N - 1), j = clamp(Math.floor(pz + vz * t0), 0, N - 1), t = t0; const si = vx > 0 ? 1 : -1, sj = vz > 0 ? 1 : -1, ax = Math.abs(vx) < 1e-9 ? Infinity : 1 / Math.abs(vx), az = Math.abs(vz) < 1e-9 ? Infinity : 1 / Math.abs(vz);
+  let nx = ax === Infinity ? Infinity : (i + (vx > 0 ? 1 : 0) - px) / vx, nz = az === Infinity ? Infinity : (j + (vz > 0 ? 1 : 0) - pz) / vz;
+  for (;;) {
+    const e = Math.min(nx, nz, t1), c = (j * N + i) * 2, hi = D[c];
+    if (hi !== 255) { const lo = D[c + 1], y0 = py + vy * t, y1 = py + vy * e; if (y0 <= hi && y0 >= lo) return t; if (y0 > hi) { if (y1 <= hi) return Math.min(e, (hi - py) / vy); } else if (y1 >= lo) return Math.min(e, (lo - py) / vy); }
+    if (e >= t1) return -1; t = e;
+    if (nx < nz) { i += si; nx += ax; if (i < 0 || i >= N) return -1; } else { j += sj; nz += az; if (j < 0 || j >= N) return -1; }
+  }
+}
 const HC = 8, HM = 3, NONE = [];
-function makeHash(list) {
+function makeHash(list, shapes = NONE) {
   let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const b of list) { x0 = Math.min(x0, b.minX); x1 = Math.max(x1, b.maxX); z0 = Math.min(z0, b.minZ); z1 = Math.max(z1, b.maxZ); }
   if (!list.length) x0 = x1 = z0 = z1 = 0;
   x0 -= HM + 0.01; z0 -= HM + 0.01; const nx = Math.floor((x1 + HM - x0) / HC) + 1, nz = Math.floor((z1 + HM - z0) / HC) + 1, near = new Array(nx * nz).fill(NONE), ray = new Array(nx * nz).fill(NONE);
   const put = (arr, b, m) => { for (let j = Math.max(0, Math.floor((b.minZ - m - z0) / HC)), je = Math.min(nz - 1, Math.floor((b.maxZ + m - z0) / HC)); j <= je; j++) for (let i = Math.max(0, Math.floor((b.minX - m - x0) / HC)), ie = Math.min(nx - 1, Math.floor((b.maxX + m - x0) / HC)); i <= ie; i++) { const k = j * nx + i; if (arr[k] === NONE) arr[k] = []; arr[k].push(b); } };
-  for (const b of list) { put(near, b, HM); put(ray, b, 1e-4); }
+  for (const b of list) { put(near, b, HM); if (!b.walk) put(ray, b.sh || b, 1e-4); } for (const s of shapes) put(ray, s, 1e-4);
   return { x0, z0, nx, nz, x1: x0 + nx * HC, z1: z0 + nz * HC, near, ray };
 }
 let hash = makeHash([]), stampQ = 0;
@@ -383,8 +423,9 @@ function mapData(id) {                                              // built onc
   if (def.height) { const N = HALF * 2 + 3, O = HALF + 1; nhf = new Float32Array(N * N); nhf.N = N; nhf.O = O; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const h = def.height(i - O, j - O); nhf[j * N + i] = h; if (h > nmax) nmax = h; } }
   hf = nhf; hfMax = nmax;                                           // the builder may ask about the ground
   def.build();
+  const shapes = addShapes(boxes, def.island);
   const ng = def.fineNav ? makeFineGrid(def, boxes) : { g: makeGrid(boxes), n: 204, o: 102 };
-  const m = { id, boxes: boxes.slice(), trees: trees.slice(), buildings: buildings.slice(), pois: POIS.slice(), grid: ng.g, gn: ng.n, go: ng.o, hash: makeHash(boxes), hf: nhf, hfMax: nmax, half: def.half, spawnZ: def.spawnZ, bg: def.bg, sea: def.sea || 0, island: def.island || null };
+  const m = { id, boxes: boxes.slice(), trees: trees.slice(), buildings: buildings.slice(), pois: POIS.slice(), grid: ng.g, gn: ng.n, go: ng.o, hash: makeHash(boxes, shapes), shapes, hf: nhf, hfMax: nmax, half: def.half, spawnZ: def.spawnZ, bg: def.bg, sea: def.sea || 0, island: def.island || null };
   mapCache[id] = m;
   // put back whatever was active
   boxes.length = 0; trees.length = 0; buildings.length = 0; POIS.length = 0;
@@ -420,7 +461,7 @@ function rayBoxes(ox, oy, oz, dx, dy, dz, tmax, any) {
   const st = ++stampQ;
   for (;;) {
     const l = H.ray[j * H.nx + i];
-    for (let k = 0; k < l.length; k++) { const b = l[k]; if (b.q === st) continue; b.q = st; t = rayBox(ox, oy, oz, dx, dy, dz, b, best); if (t >= 0) { if (any) return t; if (t < best) best = t; } }
+    for (let k = 0; k < l.length; k++) { const b = l[k]; if (b.q === st) continue; b.q = st; t = b.d ? rayShape(ox, oy, oz, dx, dy, dz, b, best) : rayBox(ox, oy, oz, dx, dy, dz, b, best); if (t >= 0) { if (any) return t; if (t < best) best = t; } }
     if (Math.min(tx, tz) > best) return best;
     if (tx < tz) { i += si; tx += ax; if (i < 0 || i >= H.nx) return best; } else { j += sj; tz += az; if (j < 0 || j >= H.nz) return best; }
   }
@@ -714,6 +755,6 @@ function unpackSt(d) {
   return { type: 'st', ep: d.getUint16(1, true), x: d.getFloat32(3, true), y: d.getFloat32(7, true), z: d.getFloat32(11, true), yaw: d.getFloat32(15, true),
     pitch: d.getInt16(19, true) / 10000, vx: d.getInt16(21, true) / 100, vz: d.getInt16(23, true) / 100, c: d.getUint8(25), l: d.getInt8(26) / 100 };
 }
-return { get HALF() { return HALF; }, get sea() { return SEA; }, get island() { return curMap && mapCache[curMap].island; }, SWIM_D, near, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, cellOf, blockedAt: (x, z) => grid[cellOf(x, z)] === 1, lineClear, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
+return { hash2, modelPose, rayShape, rayBox, get HALF() { return HALF; }, get sea() { return SEA; }, get island() { return curMap && mapCache[curMap].island; }, get shapes() { return mapCache[curMap].shapes; }, SWIM_D, near, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, cellOf, blockedAt: (x, z) => grid[cellOf(x, z)] === 1, lineClear, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
   packSnap, unpackSnap, packSt, unpackSt, AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks, MOLO_R, MOLO_TIME, MOLO_FUSE, MOLO_FADE };
 });
