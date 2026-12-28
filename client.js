@@ -25,7 +25,7 @@ const scene = new THREE.Scene();
 const V = Visuals.init({ touch: IS_TOUCH }), lin = V.lin;
 V.setTheme('depot'); V.makeSky(scene); V.makeSnowfall(scene);
 scene.fog = new THREE.Fog(V.fogColor.clone(), 60, 340);
-const camera = new THREE.PerspectiveCamera(78, 1, 0.05, 900); Island.init({ V, renderer, touch: IS_TOUCH }); Arms.init({ lin, renderer });
+const camera = new THREE.PerspectiveCamera(78, 1, 0.05, 900); Island.init({ V, renderer, touch: IS_TOUCH }); Real.init({ V, renderer, touch: IS_TOUCH }); V.real = Real; Arms.init({ lin, renderer });
  camera.rotation.order = 'YXZ'; scene.add(camera);
 FX.init({ scene, camera, renderer, touch: IS_TOUCH });
 /* graphics setting: 'high' = post-processing (bloom, vignette, MSAA; see post.js), 'low' = plain rendering. Phones always use low. */
@@ -40,32 +40,33 @@ scene.add(sun, sun.target);
 /* the shadow box follows the player on big maps (snapped to whole texels so shadows do not shimmer) */
 const oldSun = V.SUN.clone(), _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _st = new THREE.Vector3();
 function updateSun() {
-  if (V.theme.island) {                              // the island: a box around the spot in front of you, moved in whole shadow texels as the light sees them
+  if (V.theme.island || realOn()) {                  // a box around the spot in front of you, moved in whole shadow texels as the light sees them
     const R = IS_TOUCH ? 45 : 75, st = 2 * R / sun.shadow.mapSize.x * 4, up = Math.max(0, camera.position.y - S.heightAt(camera.position.x, camera.position.z) - 20);
     camera.getWorldDirection(_st); _st.y = 0; _st.normalize().multiplyScalar(R * 0.55).add(camera.position); _st.y = Math.min(camera.position.y, 6);
-    _sx.set(0, 1, 0).cross(Island.SUN).normalize(); _sy.copy(Island.SUN).cross(_sx); const a = Math.round(_st.dot(_sx) / st) * st - _st.dot(_sx), b = Math.round(_st.dot(_sy) / st) * st - _st.dot(_sy);
-    _st.addScaledVector(_sx, a).addScaledVector(_sy, b); sun.target.position.copy(_st); sun.position.copy(_st).addScaledVector(Island.SUN, 130); sun.castShadow = up < 60; return;
+    const SN = V.theme.island ? Island.SUN : Real.sun(mapId); _sx.set(0, 1, 0).cross(SN).normalize(); _sy.copy(SN).cross(_sx); const a = Math.round(_st.dot(_sx) / st) * st - _st.dot(_sx), b = Math.round(_st.dot(_sy) / st) * st - _st.dot(_sy);
+    _st.addScaledVector(_sx, a).addScaledVector(_sy, b); sun.target.position.copy(_st); sun.position.copy(_st).addScaledVector(SN, 130); sun.castShadow = up < 60; return;
   }
   const big = S.HALF > 70, tx = big ? Math.round(camera.position.x / 0.5) * 0.5 : 0, tz = big ? Math.round(camera.position.z / 0.5) * 0.5 : 0;
   sun.target.position.set(tx, 0, tz); sun.position.set(tx, 0, tz).addScaledVector(V.SUN, 1.4);
 }
 /* every map has its own sky, light and fog (see V.themes in visuals.js) */
+const realBad = {}, realOn = id => !!V.theme.real && Real.ready(id || mapId);                    // Depot / Snow Valley with their photographed materials (real.js); before that, or without the files: the painted version
 function applyTheme(id) {
-  const t = V.setTheme(id);
-  scene.fog.color.copy(V.fogColor); scene.fog.near = t.fog[3]; scene.fog.far = t.fog[4];
-  hemi.color.copy(lin(t.hemi[0])); hemi.groundColor.copy(lin(t.hemi[1])); hemi.intensity = t.hemi[2] * LK;
-  sun.color.copy(lin(t.sunLight[0])); sun.intensity = t.sunLight[1] * LK; sun.position.copy(V.SUN).multiplyScalar(1.4); sun.target.position.set(0, 0, 0);
-  const isl = !!t.island, R = isl ? (IS_TOUCH ? 45 : 75) : 72, ms = IS_TOUCH ? 1024 : isl && gfx === 'high' ? 4096 : 2048, sc = sun.shadow.camera;
-  V.SUN.copy(isl ? Island.SUN : oldSun); if (isl) V.SUN.multiplyScalar(100); V.rays = isl ? t.rays : 0.8; V.glowBase = isl ? 0 : 0.6; if (V.skyU) V.skyU.sunDir.value.copy(V.SUN).normalize();
+  const t = V.setTheme(id), re = realOn(id) ? t.real : null; if (re) { Real.use(id, scene, re.sky); V.fogColor.setRGB(re.fog[0], re.fog[1], re.fog[2]).convertSRGBToLinear(); } else if (t.island) Island.kit.uSun.value = Island.SUN;
+  scene.fog.color.copy(V.fogColor); scene.fog.near = (re || t).fog[3]; scene.fog.far = (re || t).fog[4];
+  hemi.color.copy(lin(t.hemi[0])); hemi.groundColor.copy(lin(t.hemi[1])); hemi.intensity = (re ? re.hemi : t.hemi[2]) * LK;
+  sun.color.copy(lin((re ? re.sun : t.sunLight)[0])); sun.intensity = (re ? re.sun : t.sunLight)[1] * LK;
+  const isl = !!t.island || !!re, SN = re ? Real.sun(id) : Island.SUN, R = isl ? (IS_TOUCH ? 45 : 75) : 72, ms = IS_TOUCH ? 1024 : isl && gfx === 'high' ? 4096 : 2048, sc = sun.shadow.camera;
+  V.SUN.copy(isl ? SN : oldSun); if (isl) V.SUN.multiplyScalar(100); sun.position.copy(V.SUN).multiplyScalar(1.4); sun.target.position.set(0, 0, 0); V.rays = re ? re.rays : isl ? t.rays : 0.8; V.glowBase = isl ? 0 : 0.6; if (V.skyU) V.skyU.sunDir.value.copy(V.SUN).normalize();
   Object.assign(sc, { left: -R, right: R, top: R, bottom: -R, near: 10, far: 260 }); sc.updateProjectionMatrix(); sun.castShadow = true; sun.shadow.normalBias = isl ? 0.05 : 0.03;
   if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-  camera.near = isl ? 0.08 : 0.05; camera.far = isl ? 14000 : 900; camera.updateProjectionMatrix();
-  Post.setLook(isl ? { bloom: [0.22, 0.55, 2.6], vig: 0.2, sat: 1.1, con: 0.12, steady: true } : {});
+  camera.near = isl ? 0.08 : 0.05; camera.far = t.island ? 14000 : 900; camera.updateProjectionMatrix();
+  Post.setLook(re ? re.post : isl ? { bloom: [0.22, 0.55, 2.6], vig: 0.2, sat: 1.1, con: 0.12, steady: true } : {});
   islandLook();
-  renderer.toneMappingExposure = t.exposure; V.snowfall.pts.visible = t.snow; FX.setSnow(t.snow);
+  renderer.toneMappingExposure = (re || t).exposure; V.snowfall.pts.visible = t.snow; FX.setSnow(t.snow);
 }
 /* the photographed sky and its light, once the files are there (until then the painted sky) */
-function islandLook() { const on = !!V.theme.island && Island.ready && worlds.stmartin; if (V.sky) V.sky.visible = !on; if (V.sunGlow) V.sunGlow.visible = !V.theme.island; if (Island.sky) Island.sky.visible = !!on; scene.environment = on ? Island.env : null; scene.environmentIntensity = 0.9; if (V.theme.island) hemi.intensity = V.theme.hemi[2] * LK * (on ? 1 : 7); }
+function islandLook() { const on = !!V.theme.island && Island.ready && worlds.stmartin, re = realOn() && V.theme.real; if (V.sky) V.sky.visible = !on && !re; if (V.sunGlow) V.sunGlow.visible = !V.theme.island && !re; if (Real.sky) Real.sky.visible = !!re; if (Island.sky) Island.sky.visible = !!on; scene.environment = on ? Island.env : re ? Real.env(mapId) : null; scene.environmentIntensity = re ? re.env : 0.9; if (V.theme.island) hemi.intensity = V.theme.hemi[2] * LK * (on ? 1 : 7); }
 /* god rays: a CSS light-shaft overlay anchored on the sun's screen position (desktop only; blocked sun = faint) */
 const raysEl = $('rays'), _rp = new THREE.Vector3(), _rd = new THREE.Vector3(), _rs = new THREE.Vector3(); let raysA = 0, raysRot = 0;
 function updateRays(dt, on) {
@@ -94,6 +95,7 @@ let world = null, mapId = null;
 function buildWorld(id) {
   const g = new THREE.Group(); scene.add(g);
   if (V.theme.island) { Island.build(g, scene); return g; }
+  if (realOn(id)) { Real.build(g, id); return g; }
   g.add(V.makeTerrain());
   if (V.theme.snow) V.addLake(g); else V.addPaths(g);
   const logs = V.theme.snow ? V.addLogs(g, boxes) : null;                 // log walls -> real round logs (one mesh)
@@ -108,10 +110,16 @@ function buildWorld(id) {
 }
 function useWorld(id) {
   if (V.theme.island && !Island.ready) { loadIsland(); wantWorld = true; return; }                      // the files are still coming: loadIsland calls this again
+  if (V.theme.real && !Real.ready(id) && !realBad[id]) { loadReal(id); wantWorld = true; return; }
   wantWorld = false; if (world) world.visible = false;
   world = worlds[id] || (worlds[id] = buildWorld(id)); world.visible = true; if (V.theme.island) islandLook();
 }
 let wantWorld = false, islLoading = false;
+/* ~10 MB of textures and models for Depot or Snow Valley; if they can't be fetched the painted map is used */
+function loadReal(id) {
+  const box = $('islLoad'), bar = $('islBar'), mine = () => mapId === id; if (mine()) { box.classList.remove('done'); bar.style.width = '0'; }
+  Real.load(id, p => { if (mine()) bar.style.width = (p * 100).toFixed(0) + '%'; }).then(() => { Real.materials(id); }, e => { console.warn('map files', e); realBad[id] = true; }).then(() => { if (!mine()) return; box.classList.add('done'); if (!realBad[id]) { applyTheme(id); buildStage(id); } if (wantWorld) useWorld(id); });
+}
 function loadIsland() {                               // ~20 MB of textures and models, fetched when somebody picks the map
   if (islLoading) return; islLoading = true; const box = $('islLoad'), bar = $('islBar');
   Island.load(p => { bar.style.width = (p * 100).toFixed(0) + '%'; }).then(() => { box.classList.add('done'); if (V.theme.island && wantWorld) useWorld('stmartin'); }).catch(e => { console.warn('island files', e); box.querySelector('b').textContent = 'COULD NOT LOAD THE ISLAND — RELOAD THE PAGE'; });
@@ -150,7 +158,7 @@ function buildStage(id) {
 /* switch everything that depends on the map: collision data (shared.js), sky / light / fog, the lobby backdrop. The 3D world itself is built when a match is entered (enterGameUI). */
 function setMapId(id) {
   if (!id || !S.MAP_INFO[id] || id === mapId) return;
-  mapId = id; S.setMap(id); applyTheme(id); buildStage(id); mmImg = null; document.body.classList.toggle('island', !!V.theme.island); if (V.theme.island) loadIsland();
+  mapId = id; S.setMap(id); applyTheme(id); buildStage(id); mmImg = null; document.body.classList.toggle('island', !!V.theme.island || !!V.theme.real); if (V.theme.island) loadIsland(); $('islLoad').classList.toggle('done', V.theme.island ? !!Island.ready : realOn(id) || !!realBad[id]); if (V.theme.real && !Real.ready(id) && !realBad[id]) loadReal(id);
   if (world && world.visible) useWorld(id);
 }
 let mmImg = null;
@@ -2300,7 +2308,7 @@ setInterval(() => {
 /* the island is heavy: when the picture stays below ~48 frames a second the resolution goes down a step, with time to spare it goes up again */
 const PR_MAX = renderer.getPixelRatio(); let prNow = PR_MAX, qT = 0, qN = 0, qHold = 0;
 function autoRes(raw) {
-  if (!V.theme.island || state !== 'playing' || document.hidden || raw > 0.25) { qT = qN = 0; if (!V.theme.island && prNow !== PR_MAX) { prNow = PR_MAX; renderer.setPixelRatio(prNow); resize(); } return; }
+  const hv = V.theme.island || realOn(); if (!hv || state !== 'playing' || document.hidden || raw > 0.25) { qT = qN = 0; if (!hv && prNow !== PR_MAX) { prNow = PR_MAX; renderer.setPixelRatio(prNow); resize(); } return; }
   qT += raw; qN++; qHold -= raw; if (qT < 2) return; const ms = qT / qN * 1000; qT = qN = 0; let pr = prNow;
   if (ms > 21 && prNow > 0.7) { pr = Math.max(0.7, prNow * 0.85); qHold = 25; } else if (ms < 17.2 && prNow < PR_MAX && qHold <= 0) { pr = Math.min(PR_MAX, prNow / 0.92); qHold = 12; }
   if (Math.abs(pr - prNow) > 0.01) { prNow = pr; renderer.setPixelRatio(pr); resize(); }
@@ -2313,6 +2321,7 @@ function frame(now) {
   V.update(now / 1000, camera);
   if (state === 'lobby' || state === 'rooms') { updateLobby(dt); updateRays(dt, false); Post.render(dt); return; }
   updateSun();
+  if (realOn()) Real.update(now / 1000, dt, camera, scene.fog.color);
   if (V.theme.island && Island.ready && world === worlds.stmartin) Island.update(now / 1000, dt, camera, scene.fog.color, scene.fog.near, scene.fog.far);
   const inGame = state === 'playing' || state === 'ended';
   if (inGame) {

@@ -271,9 +271,9 @@ V.makeSky = function (scene) {
 V.rays = 0.8;                                   // strength of the light-shaft overlay (client.js updateRays)
 /* ---------- themes: sky, light and fog per map ---------- */
 V.themes = {
-  depot: { id: 'depot', snow: false, sun: [62, 52, 34], horizon: [0.74, 0.82, 0.87], zenith: [0.18, 0.40, 0.74], shade: [0.66, 0.72, 0.82], cloud: [0.50, 0.82], sunStr: 1, glow: 0xffe2a8, glowBase: 0.6, rays: 0.8,
+  depot: { id: 'depot', snow: false, real: { fog: [0.70, 0.77, 0.83, 70, 520], hemi: 0.45, sun: [0xffeed2, 2.25], exposure: 0.95, env: 0.85, sky: 1.15, rays: 0.5, post: { bloom: [0.2, 0.55, 2.6], vig: 0.22, sat: 1.08, con: 0.14, steady: true } }, sun: [62, 52, 34], horizon: [0.74, 0.82, 0.87], zenith: [0.18, 0.40, 0.74], shade: [0.66, 0.72, 0.82], cloud: [0.50, 0.82], sunStr: 1, glow: 0xffe2a8, glowBase: 0.6, rays: 0.8,
     fog: [0.74 * 0.92, 0.82 * 0.92, 0.87 * 0.92, 60, 340], hemi: [0xb9d2f0, 0x56603f, 0.9], sunLight: [0xfff0d6, 1.9], exposure: 1.0, coping: true, leaf: 'leaf', clutter: 'depot' },
-  snow: { id: 'snow', snow: true, sun: [-58, 34, 44], horizon: [0.80, 0.86, 0.93], zenith: [0.40, 0.54, 0.76], shade: [0.60, 0.66, 0.77], cloud: [0.30, 0.62], sunStr: 0.4, glow: 0xfff0dc, glowBase: 0.32, rays: 0.3,
+  snow: { id: 'snow', snow: true, real: { fog: [0.72, 0.80, 0.90, 60, 460], hemi: 0.5, sun: [0xffeedd, 1.65], exposure: 0.8, env: 0.66, sky: 1.3, rays: 0.4, post: { bloom: [0.16, 0.5, 3.0], vig: 0.2, sat: 1.06, con: 0.12, steady: true } }, sun: [-58, 34, 44], horizon: [0.80, 0.86, 0.93], zenith: [0.40, 0.54, 0.76], shade: [0.60, 0.66, 0.77], cloud: [0.30, 0.62], sunStr: 0.4, glow: 0xfff0dc, glowBase: 0.32, rays: 0.3,
     fog: [0.80 * 0.95, 0.86 * 0.95, 0.93 * 0.95, 50, 330], hemi: [0xc4d8f0, 0xdfe8f4, 0.95], sunLight: [0xfff2e0, 1.0], exposure: 0.88, coping: false, leaf: 'leafSnow', clutter: 'snow' },
   /* Saint Martin: the sky, the sun and most of the light come from island.js (photographed sky); these numbers are the sun, the fog and the lobby */
   stmartin: { id: 'stmartin', snow: false, island: true, sun: [55.3, 74.3, 37.7], horizon: [0.62, 0.76, 0.88], zenith: [0.18, 0.40, 0.74], shade: [0.66, 0.72, 0.82], cloud: [0.50, 0.82], sunStr: 1, glow: 0xffe2a8, glowBase: 0, rays: 0.35,
@@ -692,6 +692,7 @@ V.addTrees = function (group, list) {
   });
 };
 V.treeStatic = function (variant, sc) {
+  if (V.real && V.real.treeReady()) return V.real.treeStatic(variant, sc);
   const p = treeParts()[variant % 3], g = new THREE.Group();
   const f = new THREE.Mesh(p.foliage, foliageMat(variant % 3)), t = new THREE.Mesh(p.trunk, V.M.bark); f.castShadow = t.castShadow = true; f.customDepthMaterial = variant % 3 < 2 ? V.M.spruceDepth : V.M.leafDepth;
   g.add(t, f); g.scale.setScalar(sc); return g;
@@ -824,6 +825,7 @@ const PROPS = { car: carMesh, barrel: barrelMesh, ac: acMesh, jersey: jerseyMesh
 
 V.mesh = function (b) {
   const key = b.mat ? b.mat.replace(/\d+$/, '') : '';
+  const re = V.real && V.real.mesh(b); if (re) return re;
   if (PROPS[key]) { const o = PROPS[key](b, parseInt((b.mat.match(/\d+$/) || [0])[0], 10)); o.position.set(b.cx, b.minY, b.cz); return o; }
   const sh = b.top - b.minY, geo = new THREE.BoxGeometry(b.sx, sh, b.sz); scaleUV(geo, b.sx, sh, b.sz, b.tile);
   const m = new THREE.Mesh(geo, V.M[b.mat]); m.position.set(b.cx, b.minY + sh / 2, b.cz); m.castShadow = true; m.receiveShadow = true; return m;

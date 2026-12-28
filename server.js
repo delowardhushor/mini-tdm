@@ -39,10 +39,11 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const rnd2 = v => Math.round(v * 100) / 100;
 
 /* ================= HTTP (static) ================= */
-const FILES = { '/': 'index.html', '/index.html': 'index.html', '/shared.js': 'shared.js', '/map-stmartin.js': 'map-stmartin.js', '/island.js': 'island.js', '/arms.js': 'arms.js', '/client.js': 'client.js', '/visuals.js': 'visuals.js', '/fx.js': 'fx.js', '/post.js': 'post.js', '/audio.js': 'audio.js', '/voice.js': 'voice.js', '/binds.js': 'binds.js' };
+const FILES = { '/': 'index.html', '/index.html': 'index.html', '/shared.js': 'shared.js', '/map-stmartin.js': 'map-stmartin.js', '/island.js': 'island.js', '/real.js': 'real.js', '/arms.js': 'arms.js', '/client.js': 'client.js', '/visuals.js': 'visuals.js', '/fx.js': 'fx.js', '/post.js': 'post.js', '/audio.js': 'audio.js', '/voice.js': 'voice.js', '/binds.js': 'binds.js' };
 for (const f of ['three.bundle.js', 'Soldier.glb', 'Swat.glb', 'anims.json']) FILES['/vendor/' + f] = 'vendor/' + f;
 for (const f of ['sfx.mp3', 'sfx.json', 'ping.mp3']) FILES['/vendor/sound/' + f] = 'vendor/sound/' + f;                // all recorded sounds in one small file (tools/build-sfx.mjs)
 try { for (const f of fs.readdirSync(path.join(__dirname, 'vendor', 'island'))) if (/\.(glb|jpg|png|webp|hdr|bin|json)$/.test(f)) FILES['/vendor/island/' + f] = 'vendor/island/' + f; } catch (e) {}   // Saint Martin: textures, sky, models (tools/build-island-assets.mjs)
+try { for (const f of fs.readdirSync(path.join(__dirname, 'vendor', 'maps'))) if (/\.(glb|jpg|webp|hdr|json)$/.test(f)) FILES['/vendor/maps/' + f] = 'vendor/maps/' + f; } catch (e) {}   // the same for Depot and Snow Valley (tools/build-map-assets.mjs)
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.glb': 'model/gltf-binary', '.json': 'application/json; charset=utf-8', '.mp3': 'audio/mpeg', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.hdr': 'application/octet-stream', '.bin': 'application/octet-stream' };
 /* static files are read once (and gzip-compressed once if they are text: scripts, JSON, html shrink to ~25%), then re-read only when the file changes on disk */
 const fileCache = new Map(), GZ_TYPES = new Set(['.html', '.js', '.json', '.glb']);

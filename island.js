@@ -655,6 +655,6 @@ function makeChute(ally) {
   }
   const [c, l, m1, m2] = chuteG[ally], g = new THREE.Group(), top = new THREE.Mesh(c, m1); top.castShadow = true; g.add(top, new THREE.Mesh(l, m2)); return g;
 }
-const API = { low: false, set clear(v) { uClear.value = v; }, init, load, makePlane, makeChute, build, update, SUN, get ready() { return done; }, get env() { return envRT ? envRT.texture : null; }, get sky() { return sky; }, st, sets };
+const API = { kit: { Acc, cutTex, canvas2, sway, calm, clearView, frontNormals, SKYF, uT, uSun }, low: false, set clear(v) { uClear.value = v; }, init, load, makePlane, makeChute, build, update, SUN, get ready() { return done; }, get env() { return envRT ? envRT.texture : null; }, get sky() { return sky; }, st, sets };
 return API;
 })();
