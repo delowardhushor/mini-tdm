@@ -246,7 +246,7 @@ function plant(group, k, list, o = {}) {                               // list =
     if (o.shadow && m.map === TREE[k].t) me.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: m.map, alphaTest: 0.4, side: THREE.DoubleSide }); }
 }
 function trees(group) {
-  const by = {}; for (const t of Shared.trees) { const k = KIND[V.theme.snow ? t.n % 2 : t.n % 3]; (by[k] || (by[k] = [])).push({ x: t.x, y: (t.y || 0) - 0.05, z: t.z, s: t.sc * SIZE[k] * mix(0.95, 1.2, h2(t.x, t.z)), h: mix(0.95, 1.15, h2(t.x * 2, t.z)) }); }
+  const by = {}; for (const t of Shared.trees) { const p = Shared.treePose(t, V.theme.snow); (by[p.k] || (by[p.k] = [])).push(p); }
   for (const k in by) plant(group, k, by[k], { lift: LIFT[k], shadow: true, few: touch });
   /* the woods outside the walls: dense near the edge, running up the hills, with clearings */
   seed = 77; const H = Shared.HALF, F = V.theme.height, out = { firA: [], firB: [] }, want = (V.theme.snow ? 800 : 1300) * (touch ? 0.35 : 1); let n = 0, g = 0; while (n < want && g++ < want * 12) { const a = rnd(0, TAU), r = H + 12 + Math.pow(rnd(), 1.35) * 190, x = Math.cos(a) * r * 1.12, z = Math.sin(a) * r * 1.12, d = Math.max(Math.abs(x), Math.abs(z)); if (d < H + (V.theme.snow ? 17 : 7) || vn(x * 0.035 + 5, z * 0.035) < 0.27) continue; const y = F(x, z); if (y > 85) continue; const e = F(x + 2, z) - y, f = F(x, z + 2) - y; if (Math.hypot(e, f) > 2.6) continue; n++; out[rnd() < 0.6 ? 'firA' : 'firB'].push({ x, y: y - 0.4, z, s: rnd(1.2, 2.5), h: rnd(1.0, 1.35) }); }

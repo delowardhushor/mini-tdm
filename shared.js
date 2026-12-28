@@ -371,6 +371,39 @@ function modelPose(b) {
   const w = rock ? 1.12 : 1.02, y = b.minY - (rock ? 0.15 : 0), h = (b.top - y) * (rock ? 1.03 : 1.02), turn = (sz[0] >= sz[2]) !== (b.sx >= b.sz), flip = hash2(b.cx, b.cz) < 0.5;
   return { k, y, h, w, turn, flip, x: (turn ? b.sz : b.sx) * w, z: (turn ? b.sx : b.sz) * w, a: (turn ? Math.PI / 2 : 0) + (flip ? Math.PI : 0) };
 }
+/* ---- trunks: the stems of every kind of tree (Shapes.trunks) standing in the world, for the same three things; a body walks against a box as wide as the trunk is down there ----
+   treePose = which tree stands at a place of Depot / Snow Valley and how big; real.js draws it exactly like this */
+const TREE_KIND = ['firA', 'firB', 'broad'], TREE_SIZE = { firA: 0.98, firB: 0.98, broad: 1.75 }, lerp = (a, b, t) => a + (b - a) * t;
+function treePose(t, snow) { const k = TREE_KIND[t.n % (snow ? 2 : 3)]; return { k, x: t.x, y: (t.y || 0) - 0.05, z: t.z, s: t.sc * TREE_SIZE[k] * lerp(0.95, 1.2, hash2(t.x, t.z)), h: lerp(0.95, 1.15, hash2(t.x * 2, t.z)), rot: hash2(t.x, t.z) * TAU, lean: 0 }; }
+function makeTrunk(k, p) {                                            // stems: numbers in sevens: from x y z, to x y z ... see rayTrunk. lean = tipped over sideways (palms), before the turn
+  const c = Math.cos(p.rot), s = Math.sin(p.rot), cl = Math.cos(p.lean), sl = Math.sin(p.lean), g = [], T = { tr: g, minX: 1e9, maxX: -1e9, minZ: 1e9, maxZ: -1e9, minY: 1e9, top: -1e9, rail: false, q: 0, low: null };
+  for (const l of Shapes.trunks[k]) { let o = null;
+    for (let i = 0; i < l.length; i += 4) {
+      const X = l[i] * p.s, Y = l[i + 1] * p.s * p.h, Z = l[i + 2] * p.s, r = l[i + 3] * p.s, x1 = X * cl - Y * sl, y = X * sl + Y * cl + p.y, x = c * x1 + s * Z + p.x, z = -s * x1 + c * Z + p.z, q = [x, y, z, r];
+      T.minX = Math.min(T.minX, x - r); T.maxX = Math.max(T.maxX, x + r); T.minZ = Math.min(T.minZ, z - r); T.maxZ = Math.max(T.maxZ, z + r); T.minY = Math.min(T.minY, y - r); T.top = Math.max(T.top, y + r);
+      if (y < p.y + 1.7) { const w = T.low || (T.low = [1e9, -1e9, 1e9, -1e9]); w[0] = Math.min(w[0], x - r); w[1] = Math.max(w[1], x + r); w[2] = Math.min(w[2], z - r); w[3] = Math.max(w[3], z + r); }
+      if (o) g.push(...o, ...q); o = q;
+    } }
+  return T;
+}
+/* a ray against the stems (each piece = a cone cut off at both ends); returns the distance or -1 */
+function rayTrunk(ox, oy, oz, dx, dy, dz, T, tmax) {
+  if (rayBox(ox, oy, oz, dx, dy, dz, T, tmax) < 0) return -1; const g = T.tr; let best = -1;
+  for (let i = 0; i < g.length; i += 8) {
+    let ax = g[i + 4] - g[i], ay = g[i + 5] - g[i + 1], az = g[i + 6] - g[i + 2]; const L = Math.sqrt(ax * ax + ay * ay + az * az) || 1e-6, r = g[i + 3], k = (g[i + 7] - r) / L; ax /= L; ay /= L; az /= L;
+    const mx = ox - g[i], my = oy - g[i + 1], mz = oz - g[i + 2], m = mx * ax + my * ay + mz * az, d = dx * ax + dy * ay + dz * az, w = r + k * m, a = 1 - d * d - k * k * d * d, b = mx * dx + my * dy + mz * dz - m * d - w * k * d, c = mx * mx + my * my + mz * mz - m * m - w * w;
+    if (c <= 0 && m >= 0 && m <= L) return 0;                           // already inside
+    const D = b * b - a * c; if (D < 0 || Math.abs(a) < 1e-9) continue; const t = (-b - Math.sqrt(D)) / a, h = m + t * d;
+    if (t >= 0 && t <= tmax && h >= 0 && h <= L && (best < 0 || t < best)) best = t;
+  }
+  return best;
+}
+function addTrunks(id, list, trees, island) {
+  const at = new Map(), key = (x, z) => x.toFixed(3) + ',' + z.toFixed(3); if (!Shapes.trunks) return;
+  if (island) { for (const t of island.palms) at.set(key(t.x, t.z), makeTrunk('palm' + t.v, { ...t, h: 1, lean: -t.lean })); for (const t of island.trees) { const k = Shapes.trunks[t.k + t.v] ? t.k + t.v : t.k + 0; if (Shapes.trunks[k]) at.set(key(t.x, t.z), makeTrunk(k, { ...t, h: 1, lean: 0 })); } }
+  else for (const t of trees) { const p = treePose(t, id === 'snow'); at.set(key(t.x, t.z), makeTrunk(p.k, p)); }
+  for (const b of list) { if (b.visual !== false) continue; const T = at.get(key(b.cx, b.cz)); if (!T) continue; b.sh = T; const w = T.low; if (T.tr.length > 8 * 40 || !w) continue; b.minX = Math.max(b.minX, w[0]); b.maxX = Math.min(b.maxX, w[1]); b.minZ = Math.max(b.minZ, w[2]); b.maxZ = Math.min(b.maxZ, w[3]); b.thin = b.maxX - b.minX < 0.45; }      // (a clump of bamboo keeps its box: nobody squeezes through)
+}
 function addShapes(list, island) {                                    // returns the shapes that belong to no single box
   for (const b of list) { const p = modelPose(b); if (p) b.sh = makeShape(p.k, b.cx, p.y, b.cz, p.a, [p.x, p.h, p.z], [-p.x / 2, 0, -p.z / 2]); }
   if (!island) return NONE;
@@ -423,7 +456,7 @@ function mapData(id) {                                              // built onc
   if (def.height) { const N = HALF * 2 + 3, O = HALF + 1; nhf = new Float32Array(N * N); nhf.N = N; nhf.O = O; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const h = def.height(i - O, j - O); nhf[j * N + i] = h; if (h > nmax) nmax = h; } }
   hf = nhf; hfMax = nmax;                                           // the builder may ask about the ground
   def.build();
-  const shapes = addShapes(boxes, def.island);
+  const shapes = addShapes(boxes, def.island); addTrunks(id, boxes, trees, def.island);
   const ng = def.fineNav ? makeFineGrid(def, boxes) : { g: makeGrid(boxes), n: 204, o: 102 };
   const m = { id, boxes: boxes.slice(), trees: trees.slice(), buildings: buildings.slice(), pois: POIS.slice(), grid: ng.g, gn: ng.n, go: ng.o, hash: makeHash(boxes, shapes), shapes, hf: nhf, hfMax: nmax, half: def.half, spawnZ: def.spawnZ, bg: def.bg, sea: def.sea || 0, island: def.island || null };
   mapCache[id] = m;
@@ -461,7 +494,7 @@ function rayBoxes(ox, oy, oz, dx, dy, dz, tmax, any) {
   const st = ++stampQ;
   for (;;) {
     const l = H.ray[j * H.nx + i];
-    for (let k = 0; k < l.length; k++) { const b = l[k]; if (b.q === st) continue; b.q = st; t = b.d ? rayShape(ox, oy, oz, dx, dy, dz, b, best) : rayBox(ox, oy, oz, dx, dy, dz, b, best); if (t >= 0) { if (any) return t; if (t < best) best = t; } }
+    for (let k = 0; k < l.length; k++) { const b = l[k]; if (b.q === st) continue; b.q = st; t = b.tr ? rayTrunk(ox, oy, oz, dx, dy, dz, b, best) : b.d ? rayShape(ox, oy, oz, dx, dy, dz, b, best) : rayBox(ox, oy, oz, dx, dy, dz, b, best); if (t >= 0) { if (any) return t; if (t < best) best = t; } }
     if (Math.min(tx, tz) > best) return best;
     if (tx < tz) { i += si; tx += ax; if (i < 0 || i >= H.nx) return best; } else { j += sj; tz += az; if (j < 0 || j >= H.nz) return best; }
   }
@@ -702,14 +735,15 @@ const mapDef = id => ({ info: MAP_INFO[id], height: MAPS[id] && MAPS[id].height 
 /* JSON for these cost ~600 bytes a snapshot; binary ~210. All little-endian. Everything else stays JSON.
    Snapshot (server -> client), kind 1:
      head 13 B: u8 kind, u32 t (ms), u16 time left (x10), u16 score blue, u16 score red (Classic: players alive, squads left), u8 entities, u8 grenades
-     entity 25 B: u32 id, i16 x (x80), i16 y (cm), i16 z (x80: reaches +-409 m), u16 yaw (0..2pi), i8 pitch, i8 lean (x100), u8 speed (x10), u8 hp,
+     entity 27 B: u32 id, i16 x (x80), i16 y (cm), i16 z (x80: reaches +-409 m), u16 yaw (0..2pi), i16 pitch (x10000), i8 lean (x100), u8 speed (x10), u8 hp,
                   u8 bits (1 alive, 2-4 pose<<1, 8 spawn protection, 16.. flags<<4), u8 weapon, u16 ep, u16 kills, u16 deaths,
-                  u8 air (Classic: 0 on the ground, 1 in the plane, 2 free fall, 3 parachute)
+                  u8 air (Classic: 0 on the ground, 1 in the plane, 2 free fall, 3 parachute) | view << 2, u8 rounds in the magazine (255 = not known)
+                  view = how this player sees the game, for whoever watches them: 1 third person, 2 aiming down the sights, 4 / 8 / 12 grenade / smoke / molotov in the hand
      grenade 11 B: u32 id, i16 x, i16 y, i16 z (same scales), u8 kind (0 frag, 1 smoke, 2 molotov)
    unpackSnap returns the same shape the JSON snapshot had: { type: 's', t, tl, sc, e: [[id, x, y, z, yaw, hp, alive, pose, kills, deaths,
-   speed, ep, lean, pitch, weapon, prot, flags, air]], g: [[id, x, y, z, kind]] }, so the code that reads it doesn't care which one came.
-   Position (client -> server), kind 2, 27 B: u8 kind, u16 ep, f32 x, f32 y, f32 z, f32 yaw, i16 pitch (x10000), i16 vx, i16 vz (x100), u8 pose (+ air state << 2), i8 lean (x100) */
-const SNAP_HEAD = 13, SNAP_ENT = 25, XZ = 80, SNAP_NADE = 11, ST_LEN = 27, PITCH_K = 127 / 1.5;
+   speed, ep, lean, pitch, weapon, prot, flags, air, view, rounds]], g: [[id, x, y, z, kind]] }, so the code that reads it doesn't care which one came.
+   Position (client -> server), kind 2, 28 B: u8 kind, u16 ep, f32 x, f32 y, f32 z, f32 yaw, i16 pitch (x10000), i16 vx, i16 vz (x100), u8 pose (+ air state << 2, view << 4), i8 lean (x100), u8 rounds in the magazine */
+const SNAP_HEAD = 13, SNAP_ENT = 27, XZ = 80, SNAP_NADE = 11, ST_LEN = 28;
 const i16 = v => clamp(Math.round(v), -32768, 32767), u16 = v => clamp(Math.round(v), 0, 65535), u8 = v => clamp(Math.round(v), 0, 255), i8 = v => clamp(Math.round(v), -128, 127);
 function packSnap(t, tl, sc, ents, nades) {
   const ne = Math.min(ents.length, 255), ng = Math.min(nades.length, 255), buf = new ArrayBuffer(SNAP_HEAD + ne * SNAP_ENT + ng * SNAP_NADE), d = new DataView(buf);
@@ -720,9 +754,9 @@ function packSnap(t, tl, sc, ents, nades) {
     const a = ents[i];
     d.setUint32(o, a[0] >>> 0, true); d.setInt16(o + 4, i16(a[1] * XZ), true); d.setInt16(o + 6, i16(a[2] * 100), true); d.setInt16(o + 8, i16(a[3] * XZ), true);
     d.setUint16(o + 10, Math.round(((a[4] % TAU) + TAU) % TAU / TAU * 65536) & 0xffff, true);
-    d.setInt8(o + 12, i8(a[13] * PITCH_K)); d.setInt8(o + 13, i8(a[12] * 100)); d.setUint8(o + 14, u8(a[10] * 10)); d.setUint8(o + 15, u8(a[5]));
-    d.setUint8(o + 16, (a[6] ? 1 : 0) | (a[7] & 3) << 1 | (a[15] ? 8 : 0) | (a[16] & 15) << 4); d.setUint8(o + 17, u8(a[14]));
-    d.setUint16(o + 18, a[11] & 0xffff, true); d.setUint16(o + 20, u16(a[8]), true); d.setUint16(o + 22, u16(a[9]), true); d.setUint8(o + 24, a[17] | 0);
+    d.setInt16(o + 12, i16(a[13] * 10000), true); d.setInt8(o + 14, i8(a[12] * 100)); d.setUint8(o + 15, u8(a[10] * 10)); d.setUint8(o + 16, u8(a[5]));
+    d.setUint8(o + 17, (a[6] ? 1 : 0) | (a[7] & 3) << 1 | (a[15] ? 8 : 0) | (a[16] & 15) << 4); d.setUint8(o + 18, u8(a[14]));
+    d.setUint16(o + 19, a[11] & 0xffff, true); d.setUint16(o + 21, u16(a[8]), true); d.setUint16(o + 23, u16(a[9]), true); d.setUint8(o + 25, a[17] & 3 | (a[18] & 15) << 2); d.setUint8(o + 26, u8(a[19]));
   }
   for (let i = 0; i < ng; i++, o += SNAP_NADE) {
     const g = nades[i];
@@ -736,10 +770,10 @@ function unpackSnap(d) {
   const m = { type: 's', t: d.getUint32(1, true) / 1000, tl: d.getUint16(5, true) / 10, sc: [d.getUint16(7, true), d.getUint16(9, true)], e: [], g: [] };
   let o = SNAP_HEAD;
   for (let i = 0; i < ne; i++, o += SNAP_ENT) {
-    const yaw = d.getUint16(o + 10, true) / 65536 * TAU, b = d.getUint8(o + 16);
+    const yaw = d.getUint16(o + 10, true) / 65536 * TAU, b = d.getUint8(o + 17), av = d.getUint8(o + 25);
     m.e.push([d.getUint32(o, true), d.getInt16(o + 4, true) / XZ, d.getInt16(o + 6, true) / 100, d.getInt16(o + 8, true) / XZ, yaw > Math.PI ? yaw - TAU : yaw,
-      d.getUint8(o + 15), b & 1, (b >> 1) & 3, d.getUint16(o + 20, true), d.getUint16(o + 22, true), d.getUint8(o + 14) / 10, d.getUint16(o + 18, true),
-      d.getInt8(o + 13) / 100, d.getInt8(o + 12) / PITCH_K, d.getUint8(o + 17), (b >> 3) & 1, b >> 4, d.getUint8(o + 24)]);
+      d.getUint8(o + 16), b & 1, (b >> 1) & 3, d.getUint16(o + 21, true), d.getUint16(o + 23, true), d.getUint8(o + 15) / 10, d.getUint16(o + 19, true),
+      d.getInt8(o + 14) / 100, d.getInt16(o + 12, true) / 10000, d.getUint8(o + 18), (b >> 3) & 1, b >> 4, av & 3, av >> 2, d.getUint8(o + 26)]);
   }
   for (let i = 0; i < ng; i++, o += SNAP_NADE) m.g.push([d.getUint32(o, true), d.getInt16(o + 4, true) / XZ, d.getInt16(o + 6, true) / 100, d.getInt16(o + 8, true) / XZ, d.getUint8(o + 10)]);
   return m;
@@ -747,14 +781,14 @@ function unpackSnap(d) {
 function packSt(s) {
   const buf = new ArrayBuffer(ST_LEN), d = new DataView(buf);
   d.setUint8(0, 2); d.setUint16(1, s.ep & 0xffff, true); d.setFloat32(3, s.x, true); d.setFloat32(7, s.y, true); d.setFloat32(11, s.z, true); d.setFloat32(15, s.yaw, true);
-  d.setInt16(19, i16(s.pitch * 10000), true); d.setInt16(21, i16(s.vx * 100), true); d.setInt16(23, i16(s.vz * 100), true); d.setUint8(25, u8(s.c)); d.setInt8(26, i8(s.l * 100));
+  d.setInt16(19, i16(s.pitch * 10000), true); d.setInt16(21, i16(s.vx * 100), true); d.setInt16(23, i16(s.vz * 100), true); d.setUint8(25, u8(s.c)); d.setInt8(26, i8(s.l * 100)); d.setUint8(27, s.am == null ? 255 : u8(s.am));
   return buf;
 }
 function unpackSt(d) {
   if (d.byteLength < ST_LEN || d.getUint8(0) !== 2) return null;
   return { type: 'st', ep: d.getUint16(1, true), x: d.getFloat32(3, true), y: d.getFloat32(7, true), z: d.getFloat32(11, true), yaw: d.getFloat32(15, true),
-    pitch: d.getInt16(19, true) / 10000, vx: d.getInt16(21, true) / 100, vz: d.getInt16(23, true) / 100, c: d.getUint8(25), l: d.getInt8(26) / 100 };
+    pitch: d.getInt16(19, true) / 10000, vx: d.getInt16(21, true) / 100, vz: d.getInt16(23, true) / 100, c: d.getUint8(25), l: d.getInt8(26) / 100, am: d.getUint8(27) };
 }
-return { hash2, modelPose, rayShape, rayBox, get HALF() { return HALF; }, get sea() { return SEA; }, get island() { return curMap && mapCache[curMap].island; }, get shapes() { return mapCache[curMap].shapes; }, SWIM_D, near, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, cellOf, blockedAt: (x, z) => grid[cellOf(x, z)] === 1, lineClear, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
+return { hash2, modelPose, treePose, TREE_KIND, rayTrunk, rayShape, rayBox, get HALF() { return HALF; }, get sea() { return SEA; }, get island() { return curMap && mapCache[curMap].island; }, get shapes() { return mapCache[curMap].shapes; }, SWIM_D, near, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, cellOf, blockedAt: (x, z) => grid[cellOf(x, z)] === 1, lineClear, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
   packSnap, unpackSnap, packSt, unpackSt, AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks, MOLO_R, MOLO_TIME, MOLO_FUSE, MOLO_FADE };
 });

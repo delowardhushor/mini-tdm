@@ -115,14 +115,35 @@ function useWorld(id) {
   world = worlds[id] || (worlds[id] = buildWorld(id)); world.visible = true; if (V.theme.island) islandLook();
 }
 let wantWorld = false, islLoading = false;
+/* ---- loading screen: the picture of the map over the whole window while its files come, the world is built and drawn once (so START does not stall later).
+   Seen in the lobby and in a match; on the start page the first map loads quietly in the background. ---- */
+const TIPS = ['Teammates always have a badge on the screen, even through walls.', 'Hold a grenade to cook it: it blows up sooner after the throw.', 'Lean around a corner and you show much less of yourself.', 'Smoke hides you: nobody sees your name through it.', 'Stand close to a window and jump to climb through.',
+  'Shots to the head hurt most.', 'Middle click marks a place or an enemy for your team.', 'Stand still before you shoot: moving spreads your shots.', 'A knocked teammate can be revived: stay next to them and hold the use key.'];
+let loadId = null, warm = 0, warmDone = null, tipN = Math.random() * TIPS.length | 0;
+const pic = (id, small) => `vendor/ui/${id}${small ? '-s' : ''}.webp`;
+function loadShow(id) {
+  const box = $('islLoad'); if (loadId === id && !box.classList.contains('done')) return; loadId = id; box.classList.remove('done', 'err');
+  $('ldBg').style.backgroundImage = `url(${pic(id)}),url(${pic(id, true)})`; $('ldName').textContent = S.MAP_INFO[id].name; $('ldTag').textContent = S.MAP_INFO[id].tag; $('ldTip').textContent = TIPS[tipN++ % TIPS.length]; loadBar(0);
+}
+function loadBar(p) { $('islBar').style.width = (p * 100).toFixed(0) + '%'; $('ldPct').textContent = p >= 1 ? 'Building the map' : Math.floor(p * 100) + '%'; }
+function loadHide(id) { if (mapId === id) $('islLoad').classList.add('done'); }
+/* the files are there (or failed): build the world behind the loading screen, draw it for a few frames, then lift the curtain */
+function finishLoad(id) {
+  loadBar(1); setTimeout(() => {
+    if (mapId !== id) return; if (V.theme.real && !realBad[id]) { applyTheme(id); buildStage(id); }
+    const lob = state === 'lobby'; useWorld(id); if (lob) { warm = 5; warmDone = () => loadHide(id); } else setTimeout(() => loadHide(id), 60);
+  }, 60);
+}
+setInterval(() => { if (!$('islLoad').classList.contains('done') && !$('islLoad').classList.contains('err')) $('ldTip').textContent = TIPS[tipN++ % TIPS.length]; }, 5000);
 /* ~10 MB of textures and models for Depot or Snow Valley; if they can't be fetched the painted map is used */
+const realBusy = {};
 function loadReal(id) {
-  const box = $('islLoad'), bar = $('islBar'), mine = () => mapId === id; if (mine()) { box.classList.remove('done'); bar.style.width = '0'; }
-  Real.load(id, p => { if (mine()) bar.style.width = (p * 100).toFixed(0) + '%'; }).then(() => { Real.materials(id); }, e => { console.warn('map files', e); realBad[id] = true; }).then(() => { if (!mine()) return; box.classList.add('done'); if (!realBad[id]) { applyTheme(id); buildStage(id); } if (wantWorld) useWorld(id); });
+  if (mapId === id) loadShow(id); if (realBusy[id]) return; realBusy[id] = true;
+  Real.load(id, p => { if (mapId === id) loadBar(p * 0.99); }).then(() => { Real.materials(id); }, e => { console.warn('map files', e); realBad[id] = true; }).then(() => { realBusy[id] = false; if (mapId === id) finishLoad(id); });
 }
 function loadIsland() {                               // ~20 MB of textures and models, fetched when somebody picks the map
-  if (islLoading) return; islLoading = true; const box = $('islLoad'), bar = $('islBar');
-  Island.load(p => { bar.style.width = (p * 100).toFixed(0) + '%'; }).then(() => { box.classList.add('done'); if (V.theme.island && wantWorld) useWorld('stmartin'); }).catch(e => { console.warn('island files', e); box.querySelector('b').textContent = 'COULD NOT LOAD THE ISLAND — RELOAD THE PAGE'; });
+  if (!Island.ready) loadShow('stmartin'); if (islLoading) return; islLoading = true;
+  Island.load(p => { if (V.theme.island) loadBar(p * 0.99); }).then(() => { if (V.theme.island) finishLoad('stmartin'); }).catch(e => { console.warn('island files', e); $('islLoad').classList.add('err'); $('ldTip').textContent = 'The map could not be loaded. Check the connection and reload the page.'; $('ldPct').textContent = ''; });
 }
 
 /* ---- lobby backdrop (shown instead of the world while in the lobby) ---- */
@@ -158,7 +179,8 @@ function buildStage(id) {
 /* switch everything that depends on the map: collision data (shared.js), sky / light / fog, the lobby backdrop. The 3D world itself is built when a match is entered (enterGameUI). */
 function setMapId(id) {
   if (!id || !S.MAP_INFO[id] || id === mapId) return;
-  mapId = id; S.setMap(id); applyTheme(id); buildStage(id); mmImg = null; document.body.classList.toggle('island', !!V.theme.island || !!V.theme.real); if (V.theme.island) loadIsland(); $('islLoad').classList.toggle('done', V.theme.island ? !!Island.ready : realOn(id) || !!realBad[id]); if (V.theme.real && !Real.ready(id) && !realBad[id]) loadReal(id);
+  mapId = id; S.setMap(id); applyTheme(id); buildStage(id); mmImg = null; document.body.classList.toggle('island', !!V.theme.island || !!V.theme.real); warm = 0;
+  if (V.theme.island ? !Island.ready : V.theme.real && !Real.ready(id) && !realBad[id]) V.theme.island ? loadIsland() : loadReal(id); else if (!worlds[id]) { loadShow(id); finishLoad(id); } else $('islLoad').classList.add('done');
   if (world && world.visible) useWorld(id);
 }
 let mmImg = null;
@@ -298,6 +320,7 @@ const P = { x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, yaw: 0, pitch: 0, r: 0.4, h: 
 let lastKillerName = '';
 /* ---- game mode. 'quick' = TDM (respawn, every weapon, first to 30). 'rounds' = Round Based (one life per round, first to 3, knock + revive, medkits).
    'classic' = Classic: battle royale on the island (squads of four jump from a plane with empty hands, loot, shrinking zone, the last squad wins) ---- */
+let sqSize = 4;                                                       // Classic: how many people a team has (1 solo, 2 duo, 4 squad), chosen in the lobby
 let mode = 'quick', roundNo = 0, roundPost = false, zone = null, cOpt = { gl: 0, zn: 0 };   // cOpt (server switches): gl = Classic guns lie on the ground (start with fists, ammo counted), zn = shrinking zone
 const tac = () => mode !== 'quick', br = () => mode === 'classic';       // tac: one life, knock + revive, medkits · br: the battle royale
 const gunLoot = () => tac() && !!cOpt.gl;      // zone: {a:[x,z,r] now, b:[x,z,r] next, s/e: server time it shrinks from a to b, dps}
@@ -611,7 +634,7 @@ function fmtTime(s) { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) +
 function boardHTML() {
   if (br()) {                                      // Classic: your squad, and the best shooters of the match (not who is still alive)
     const all = [...info.entries()].sort((a, b) => b[1].kills - a[1].kills), row = ([id, e], n) => `<tr class="${id === myId ? 'me' : ''}"><td>${n ? n + '. ' : ''}${esc(e.name)}${e.bot ? ' <small style="opacity:.5">BOT</small>' : ''}</td><td>${e.kills}</td></tr>`;
-    return `<table class="bt b"><tr><th>YOUR SQUAD</th><th>KILLS</th></tr>${all.filter(q => q[1].team === myTeam).map(q => row(q, 0)).join('')}</table><table class="bt r"><tr><th>TOP KILLS — ${all.length} PLAYERS</th><th>KILLS</th></tr>${all.slice(0, 8).map((q, i) => row(q, i + 1)).join('')}</table>`;
+    return `<table class="bt b"><tr><th>${sqSize > 1 ? 'YOUR SQUAD' : 'YOU'}</th><th>KILLS</th></tr>${all.filter(q => q[1].team === myTeam).map(q => row(q, 0)).join('')}</table><table class="bt r"><tr><th>TOP KILLS — ${all.length} PLAYERS</th><th>KILLS</th></tr>${all.slice(0, 8).map((q, i) => row(q, i + 1)).join('')}</table>`;
   }
   const mk = (team, cls, label) => {
     const rows = [...info.entries()].filter(([, e]) => e.team === team).sort((a, b) => b[1].kills - a[1].kills);
@@ -619,12 +642,14 @@ function boardHTML() {
   };
   return mk(0, 'b', 'BLUE TEAM') + mk(1, 'r', 'RED TEAM');
 }
+const SIZE_NAME = { 1: 'Solo', 2: 'Duo', 4: 'Squad' };
+const teamName = t => sqSize > 1 ? 'SQUAD ' + (t + 1) : ([...info.values()].find(e => e.team === t) || { name: 'PLAYER ' + (t + 1) }).name.toUpperCase();      // solo: a team is one player
 const SQ_COL = ['#ffb02e', '#4fc3ff', '#7bd34a', '#e07be0'];      // the four members of your squad on the map
 let showBoard = false, boardT = 0, tlT = 0;
 function updateTeamLists() {
   if (br()) {                                      // Classic: only your squad, with health bars
     const L = [...info.entries()].filter(([, e]) => e.team === myTeam); $('tl1').innerHTML = '';
-    $('tl0').innerHTML = `<h4>SQUAD ${myTeam + 1}</h4>` + L.map(([id, e], i) => { const me = id === myId, q = me ? P : remotes.get(id) || {}, al = q.alive, kn = me ? P.knocked : q.kn, hp = al ? clamp((me ? P.hp : q.hp) || 0, 0, 100) : 0; return `<div class="p sq${me ? ' me' : ''}${al ? kn ? ' kn' : '' : ' dead'}"><span><u style="background:${SQ_COL[i % 4]}">${i + 1}</u>${esc(e.name)}${(me ? Voice.localTalking : Voice.isTalking(id)) ? ' 🔊' : ''}</span><i>${e.kills}</i><b><em style="width:${hp}%;background:${kn ? '#ff5a44' : '#7bd34a'}"></em></b></div>`; }).join('');
+    $('tl0').innerHTML = `<h4>${sqSize > 1 ? 'SQUAD ' + (myTeam + 1) : 'SOLO'}</h4>` + L.map(([id, e], i) => { const me = id === myId, q = me ? P : remotes.get(id) || {}, al = q.alive, kn = me ? P.knocked : q.kn, hp = al ? clamp((me ? P.hp : q.hp) || 0, 0, 100) : 0; return `<div class="p sq${me ? ' me' : ''}${al ? kn ? ' kn' : '' : ' dead'}"><span><u style="background:${SQ_COL[i % 4]}">${i + 1}</u>${esc(e.name)}${(me ? Voice.localTalking : Voice.isTalking(id)) ? ' 🔊' : ''}</span><i>${e.kills}</i><b><em style="width:${hp}%;background:${kn ? '#ff5a44' : '#7bd34a'}"></em></b></div>`; }).join('');
     return;
   }
   for (const team of [0, 1]) {
@@ -642,12 +667,15 @@ let curId = 'rifle', cur = WB.rifle, loadoutIds = WEAPONS.filter(w => !w.hidden)
 const ammoBy = {};                                   // remembered ammo per weapon until you respawn
 let cooking = false, cook0 = 0, cookF = 0, cookTick = -1;     // grenade: pin pulled (cooking) since cook0, cookF = hand-raise animation 0..1
 let nadeCD = 0, bloom = 0, adsT = 0, sprintT = 0, vmKick = 0, walkT = 0, stepT = 0, deathCam = 0, camShake = 0, flashT = 0;
-const keys = {}; let mouseDown = false, ads = false, sens = 1, proneOn = false, jumpBlock = false;
+const keys = {}; let mouseDown = false, ads = false, adsHeld = false, adsOn = false, sens = 1, proneOn = false, jumpBlock = false;
 
+/* aiming down the sights comes first: holding the button (adsHeld) ends a sprint at once, and when something is in the way for a moment (reloading, changing the weapon, a grenade, a medkit)
+   the sights come up by themselves as soon as it is over. On a phone the button switches it on and off. */
+function adsOff() { ads = adsOn = adsHeld = false; if (IS_TOUCH) $('tbAds').classList.remove('on'); }
 /* ---- third-person view (V): camera behind the shoulder, your own soldier is drawn. Aiming (ADS) switches back to first person ---- */
 let tp = false, tpView = false, tpDist = 0, selfChar = null, selfTeam = -1;
 const TP = { dist: 2.3, side: 0.52, up: 0.2 };
-function toggleView() { tp = !tp; showMsg(tp ? 'THIRD PERSON' : 'FIRST PERSON', '#fff', 900); }
+function toggleView() { if (specOn) { specBehind = !specBehind; showMsg(specBehind ? 'VIEW FROM BEHIND' : 'THEIR OWN VIEW', '#fff', 900); return; } tp = !tp; showMsg(tp ? 'THIRD PERSON' : 'FIRST PERSON', '#fff', 900); }
 function updateSelf(dt) {
   airSelf(dt); if (!tpView) { if (selfChar) selfChar.root.visible = false; return; }
   if (!selfChar || selfTeam !== look(myTeam)) {
@@ -691,13 +719,15 @@ function renderWbar() {
 }
 /* choose a weapon from the leader's loadout (Classic: from what you carry). fromServer = the server told us (respawn / pick-up): no echo */
 function selectWeapon(id, fromServer) {
+  if (specOn && !P.alive && !fromServer) return;
+  if (fromServer) mineW = null;                        // (what you watched no longer matters: this is your own weapon)
   if (!WB[id] || (!fromServer && (!loadoutIds.includes(id) || id === curId || P.knocked))) return;
   if (gunLoot()) { if (!cur.melee && gun.reloading <= 0) inv.mg[curId] = gun.ammo; }
   else if (!fromServer && !cur.melee) ammoBy[curId] = gun.ammo;
   curId = id; cur = WB[id];
   gun.mag = cur.melee ? 0 : cur.mag; gun.rate = cur.rate; gun.reloadT = cur.reload || 0;
   gun.ammo = cur.melee ? 0 : gunLoot() ? (inv.mg[id] | 0) : (fromServer || ammoBy[id] == null ? cur.mag : ammoBy[id]);
-  gun.reloading = 0; gun.cd = 0.45; swapT = 0.45; ads = false; vmDip = 1; swingT = 0; firedHeld = true;
+  gun.reloading = 0; gun.cd = 0.45; swapT = 0.45; ads = false; if (IS_TOUCH) adsOff(); vmDip = 1; swingT = 0; firedHeld = true;
   setViewWeapon(id); renderWbar();
   if (!fromServer) { net({ type: 'wpn', w: id }); if (healing) cancelHeal(); }
 }
@@ -725,7 +755,7 @@ function applyInv(m) {
 }
 function resetInv() { Object.assign(inv, { g: [], m: null, mg: {}, am: {}, med: 0, band: 0, v: 0, h: 0 }); $('armor').style.display = 'none'; }
 function setMode(md) {
-  mode = md === 'classic' || md === 'rounds' ? md : 'quick'; document.body.classList.toggle('classic', tac()); document.body.classList.toggle('br', br());
+  mode = md === 'classic' || md === 'rounds' ? md : 'quick'; document.body.classList.toggle('classic', tac()); document.body.classList.toggle('br', br()); document.body.classList.toggle('solo', br() && sqSize === 1);
   $('goal').textContent = br() ? 'CLASSIC' : tac() ? `ROUND ${Math.max(1, roundNo)} · FIRST TO 3` : `FIRST TO ${targetScore}`;
 }
 setViewWeapon('rifle'); renderWbar();
@@ -765,56 +795,64 @@ $('vvol').addEventListener('change', e => { try { localStorage.setItem('tdm_vvol
 /* ================= LOBBY ================= */
 let autoRoom = false;
 const MODE_NAME = { quick: 'Quick Fight', rounds: 'Round Based', classic: 'Classic' };
-const lobby = { players: [], leader: -1, st: 'lobby', tl: 0, t0: 0, rname: '', mode: 'quick' }, lobbyChars = new Map(); let lobbyT = 0;
+const lobby = { players: [], leader: -1, st: 'lobby', tl: 0, t0: 0, rname: '', mode: 'quick' }, lobbyChars = new Map(); let lobbyT = 0, lobbyWide = 0, moving = -1;      // moving = the player who is being put into another squad
 let lobbyLo = WEAPONS.filter(w => !w.hidden).map(w => w.id);          // the leader's weapon list (Quick Fight: your weapon bar; Classic: what lies on the ground)
-function labelSprite(text, color) { const sp = nameSprite(text, color); sp.scale.set(2.1, 0.52, 1); sp.position.y = 2.2; return sp; }
+function labelSprite(text, color) { const sp = nameSprite(text, color); sp.scale.set(1.15, 0.285, 1); sp.position.y = 2.06; return sp; }
 function refreshLobby() {
   const n = lobby.players.length, amLeader = lobby.leader === myId, ld = lobby.players.find(p => p.id === lobby.leader);
   const mine = lobby.players.find(p => p.id === myId);
   if (mine && mine.team !== myTeam) { myTeam = P.team = mine.team; sleeveCol(); }
-  const t0 = lobby.players.filter(p => p.team === 0), t1 = lobby.players.filter(p => p.team === 1);
   const inMatch = lobby.st === 'playing', ending = lobby.st === 'ended', meIn = mine && mine.ig;
-  $('lbCount').textContent = `${lobby.rname} · ${S.MAP_INFO[mapId].name} · PLAYERS ${n}/8`;
-  const col = (list, team) => `<div class="lbcol t${team}"><h3>${lobby.mode === 'classic' ? 'SQUAD ' + (team + 1) : team === 0 ? 'BLUE TEAM' : 'RED TEAM'} · ${list.length}</h3>` + list.map(p =>
-    `<span class="pill${p.id === lobby.leader ? ' lead' : ''}${p.id === myId ? ' me' : ''}" data-pid="${p.id}">${p.id === lobby.leader ? '👑 ' : ''}${esc(p.name)}${p.id === myId ? ' (you)' : ''}${p.vc ? ' <i class="mic">🎤</i>' : ''}` +
-    (inMatch || ending ? `<i class="stt ${p.ig ? 'ig' : 'lb'}">${p.ig ? 'IN GAME' : 'LOBBY'}</i>` : '') +
-    (amLeader && !inMatch && !ending ? `<button class="mv" data-id="${p.id}" data-team="${1 - team}"${(team === 0 ? t1 : t0).length >= 4 ? ' disabled' : ''}>${team === 0 ? '→' : '←'}</button>` : '') +
-    (amLeader && p.id !== myId ? `<button class="mk" data-id="${p.id}" title="Make leader">👑</button>` : '') + `</span>`).join('') + '</div>';
-  $('lbList').innerHTML = col(t0, 0) + col(t1, 1);
-  $('startBtn').style.display = amLeader && !inMatch && !ending ? 'inline-block' : 'none';
-  $('joinBtn').style.display = inMatch && !meIn ? 'inline-block' : 'none';
+  const cl = lobby.mode === 'classic', rd = lobby.mode === 'rounds', off = amLeader ? '' : ' disabled', idle = !inMatch && !ending;
+  $('lbTitle').textContent = lobby.rname || 'Lobby'; $('lbCount').textContent = `${S.MAP_INFO[mapId].name} · ${MODE_NAME[lobby.mode]}${cl ? ' ' + SIZE_NAME[sqSize] : ''} · ${n} of 8 players`;
+  const by = new Map(); for (const p of lobby.players) { if (!by.has(p.team)) by.set(p.team, []); by.get(p.team).push(p); }
+  if (!idle || !lobby.players.some(p => p.id === moving)) moving = -1;
+  const canMove = p => idle && (cl ? sqSize > 1 && (amLeader || p.id === myId) : amLeader), mv = p => cl
+    ? `<button class="mv${p.id === moving ? ' on' : ''}" data-id="${p.id}" data-pick="1" title="${p.id === myId ? 'Choose your squad' : 'Move to another squad'}">⇄</button>`
+    : `<button class="mv" data-id="${p.id}" data-team="${1 - p.team}" title="Move to the other team"${(by.get(1 - p.team) || []).length >= 4 ? ' disabled' : ''}>${p.team === 0 ? '↓' : '↑'}</button>`;
+  const pill = p => `<div class="pill${p.id === lobby.leader ? ' lead' : ''}${p.id === myId ? ' me' : ''}" data-pid="${p.id}"><span class="nm">${p.id === lobby.leader ? '👑 ' : ''}${esc(p.name)}${p.id === myId ? ' <small>you</small>' : ''}</span>${p.vc ? '<i class="mic">🎤</i>' : ''}` +
+    (idle ? '' : `<i class="stt ${p.ig ? 'ig' : 'lb'}">${p.ig ? 'In game' : 'Lobby'}</i>`) + (amLeader && p.id !== myId ? `<button class="crown" data-id="${p.id}" title="Make ${esc(p.name)} the leader">👑</button>` : '') + (canMove(p) ? mv(p) : '') + '</div>';
+  const none = t => `<div class="pill empty"><span class="nm">${t}</span></div>`, bots = lobby.bots !== false, mvP = lobby.players.find(p => p.id === moving);
+  if (cl && sqSize === 1) $('lbList').innerHTML = `<div class="lbcol t0"><h3>Everyone for themselves<i>${n}/8</i></h3>${lobby.players.map(pill).join('')}${bots ? none(`and ${24 - n} bots`) : ''}</div>`;
+  else if (cl) {                                     // the squads with people in them; while somebody is being moved also where they can go
+    let html = [...by.keys()].sort((a, b) => a - b).map(t => { const l = by.get(t), fr = sqSize - l.length; return `<div class="lbcol${t === myTeam ? ' t0' : ' t1'}"><h3>Squad ${t + 1}<i>${l.length}/${sqSize}</i></h3>${l.map(pill).join('')}` +
+      (fr ? mvP && mvP.team !== t ? `<button class="here" data-id="${moving}" data-team="${t}">Move ${mvP.id === myId ? 'me' : esc(mvP.name)} here</button>` : none(bots ? fr > 1 ? fr + ' bots' : 'Bot' : fr > 1 ? fr + ' free places' : 'Free place') : '') + '</div>'; }).join('');
+    if (mvP && by.get(mvP.team).length > 1) { let t = 0; while (by.has(t)) t++; html += `<button class="here" data-id="${moving}" data-team="${t}">New squad</button>`; }
+    const rest = 24 / sqSize - by.size; $('lbList').innerHTML = html + (bots && !mvP ? `<p class="lb-note">and ${rest} squads of bots</p>` : '');
+  } else $('lbList').innerHTML = [0, 1].map(t => { const l = by.get(t) || []; return `<div class="lbcol t${t}"><h3>${t === 0 ? 'Blue team' : 'Red team'}<i>${l.length}/4</i></h3>${l.map(pill).join('')}${none(bots ? 'Bot' : 'Free place').repeat(Math.max(0, 4 - l.length))}</div>`; }).join('');
+  $('startBtn').style.display = amLeader && idle ? 'block' : 'none';
+  $('joinBtn').style.display = inMatch && !meIn ? 'block' : 'none';
   lobbyWaitText(amLeader, ld);
-  $('lbInvite').textContent = `Friends join at: ${location.host}`;
-  const cl = lobby.mode === 'classic', rd = lobby.mode === 'rounds';
-  $('lbWeapons').innerHTML = `<div class="wl">MAP${amLeader ? ' — click to choose' : ''}</div><div class="maps">` + S.MAP_IDS.map(id => `<button class="mapcard${id === mapId ? ' on' : ''}" data-map="${id}"${amLeader ? '' : ' disabled'}><img src="${mapThumb(id)}" width="72" height="72" alt=""><span><b>${esc(S.MAP_INFO[id].name)}</b><small>${esc(S.MAP_INFO[id].tag)}</small></span></button>`).join('') + `</div>` +
-    `<div class="wl" style="margin-top:6px">GAME MODE${amLeader ? ' — click to change' : ''}</div>` +
-    [['quick', 'QUICK FIGHT'], ['rounds', 'ROUND BASED'], ['classic', 'CLASSIC']].map(([id, nm]) => `<button class="wchip mode ${lobby.mode === id ? 'on' : 'off'}" data-mode="${id}"${amLeader ? '' : ' disabled'}>${nm}</button>`).join('') +
-    `<div id="lbModeInfo">${cl ? 'Battle royale · 24 players in 6 squads of four · jump from the plane onto Saint Martin with empty hands, find weapons, stay inside the shrinking zone · the last squad standing wins'
-      : rd ? 'Rounds · first team to 3 wins · one life per round, no health regen — medkits lie on the ground · down = knocked: a teammate holds ' + Binds.key('use') + ' next to you to revive you'
-      : 'Team deathmatch · respawn · every weapon from the start · first to 30 kills or 5 minutes'}</div>` +
-    `<div class="wl" style="margin-top:6px">${cl && cOpt.gl ? 'WEAPONS THAT CAN BE FOUND ON THE GROUND' : 'WEAPONS FOR THIS MATCH'}${amLeader ? ' — click to turn on / off' : ''}</div>` +
-    WEAPONS.filter(w => !w.hidden).map(w => `<button class="wchip ${lobbyLo.includes(w.id) ? 'on' : 'off'}" data-w="${w.id}"${amLeader ? '' : ' disabled'}>${w.name}</button>`).join('') +
-    `<div class="wl" style="margin-top:4px">FILL EMPTY SLOTS WITH BOTS · DIAMOND + NAME ABOVE ENEMIES${amLeader ? ' — click to change' : ''}</div>` +
-    `<button class="wchip ${lobby.bots !== false ? 'on' : 'off'}" data-bots="1"${amLeader ? '' : ' disabled'}>BOTS ${lobby.bots !== false ? 'ON' : 'OFF'}</button>` +
-    `<button class="wchip ${lobby.marks !== false ? 'on' : 'off'}" data-marks="1"${amLeader ? '' : ' disabled'}>ENEMY MARKERS ${lobby.marks !== false ? 'ON' : 'OFF'}</button>`;
+  if (!$('lbInvite')._t) $('lbInvite').textContent = `Invite: ${inviteHost}`;
+  const chip = (cls, on, data, text) => `<button class="wchip ${cls} ${on ? 'on' : 'off'}" ${data} aria-pressed="${!!on}"${off}>${text}</button>`;
+  $('lbWeapons').innerHTML = `<section><h3>Map${amLeader ? '' : '<i>the leader chooses</i>'}</h3><div class="maps">` + S.MAP_IDS.map(id => `<button class="mapcard${id === mapId ? ' on' : ''}" data-map="${id}" style="background-image:url(${pic(id, true)})" aria-pressed="${id === mapId}"${off}><b>${esc(S.MAP_INFO[id].name)}</b></button>`).join('') + `</div><p class="lb-note">${esc(S.MAP_INFO[mapId].tag)}</p></section>` +
+    `<section><h3>Game mode</h3><div class="seg">` + ['quick', 'rounds', 'classic'].map(id => chip('mode', lobby.mode === id, `data-mode="${id}"`, MODE_NAME[id])).join('') +
+    `</div>` + (cl ? `<h3 class="sub">Team size</h3><div class="seg">` + [1, 2, 4].map(k => chip('size', sqSize === k, `data-size="${k}"`, SIZE_NAME[k])).join('') + '</div>' : '') + `<p class="lb-note">${cl ? 'Battle royale: ' + (sqSize === 1 ? 'everyone jumps onto the island alone. The last one standing wins.' : `${sqSize === 2 ? 'pairs' : 'squads of four'} jump onto the island. The last ${sqSize === 2 ? 'pair' : 'squad'} standing wins.`) + (bots ? ' Bots fill up to 24 players.' : ' No bots: only the people in this lobby.')
+      : rd ? `One life per round, first team to 3 rounds. Health does not come back by itself. Hold ${esc(Binds.key('use'))} next to a knocked teammate to revive them.`
+      : 'Team deathmatch with every weapon from the start. First to 30 kills, or the most after 5 minutes.'}</p></section>` +
+    `<section><h3>${cl && cOpt.gl ? 'Weapons on the ground' : 'Weapons'}</h3><div class="guns">` + WEAPONS.filter(w => !w.hidden).map(w => chip('', lobbyLo.includes(w.id), `data-w="${w.id}"`, w.name)).join('') + '</div></section>' +
+    '<section>' + chip('sw', lobby.bots !== false, 'data-bots="1"', 'Bots fill empty places') + chip('sw', lobby.marks !== false, 'data-marks="1"', 'Markers above enemies') + '</section>';
   const ids = new Set(lobby.players.map(p => p.id));
   for (const [id, c] of lobbyChars) if (!ids.has(id)) { stage.remove(c.char.root); lobbyChars.delete(id); }
-  for (const team of [0, 1]) (team === 0 ? t0 : t1).forEach((p, i, arr) => {
+  /* where they stand. One team: around the first one. Several: half of them to the left, half to the right, turned towards each other, squads with a small gap in between */
+  const order = [...lobby.players].sort((a, b) => a.team - b.team), split = by.size > 1, half = split ? cl ? Math.ceil(n / 2) : (by.get(0) || []).length : 0; lobbyWide = 0;
+  order.forEach((p, k) => {
+    const lk = look(p.team), left = split ? k < half : lk === 0, i = split ? left ? half - 1 - k : k - half : k; let gap = 0;
+    if (split && cl && sqSize > 1) for (let q = left ? half - 1 : half; q !== k; q += left ? -1 : 1) if (order[q].team !== order[q + (left ? -1 : 1)].team) gap += 0.3;
     let c = lobbyChars.get(p.id);
-    if (c && c.team !== team) { stage.remove(c.char.root); lobbyChars.delete(p.id); c = null; }
-    if (!c) { const char = makeChar(team, '', false, true, false); stage.add(char.root); c = { char, label: null, team }; lobbyChars.set(p.id, c); }
+    if (c && c.look !== lk) { stage.remove(c.char.root); lobbyChars.delete(p.id); c = null; }
+    if (!c) { const char = makeChar(p.team, '', false, true, false); stage.add(char.root); c = { char, label: null, look: lk }; lobbyChars.set(p.id, c); }
     if (c.label) c.char.root.remove(c.label);
     const lead = p.id === lobby.leader;
-    c.label = labelSprite((lead ? '★ ' : '') + p.name, lead ? '#ffd24a' : p.id === myId ? '#ffffff' : team === 0 ? '#9fc4ff' : '#ff9a8a'); c.char.root.add(c.label);
-    // blue squad on the left, red squad on the right, facing each other
-    const x = (team === 0 ? -1 : 1) * (0.9 + i * 0.85), z = -i * 0.4;
-    c.char.root.position.set(x, 0, z); c.char.root.rotation.set(0, Math.PI + (team === 0 ? 0.75 : -0.75), 0);
+    c.label = labelSprite((lead ? '★ ' : '') + p.name, lead ? '#ffd24a' : p.id === myId ? '#ffffff' : lk === 0 ? '#9fc4ff' : '#ff9a8a'); c.char.root.add(c.label); if (i & 1) c.label.position.y += 0.24;      // every second name a little higher, so long names do not cover each other
+    const x = split ? (left ? -1 : 1) * (0.55 + i * 0.72 + gap) : (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.95, z = -(split ? i : Math.ceil(i / 2)) * 0.55; lobbyWide = Math.max(lobbyWide, Math.abs(x));
+    c.char.root.position.set(x, 0, z); c.char.root.rotation.set(0, Math.PI + (left ? 0.8 : -0.8), 0);
   });
 }
 function lobbyWaitText(amLeader = lobby.leader === myId, ld = lobby.players.find(p => p.id === lobby.leader)) {
-  $('lbWait').textContent = lobby.st === 'playing' ? `A match is running (${fmtTime(lobby.tl - (nowS() - lobby.t0))} left) — press JOIN MATCH to jump back in`
-    : lobby.st === 'ended' ? 'The match is ending — back to the lobby in a moment…'
-    : amLeader ? `Use the arrows to move players between ${lobby.mode === 'classic' ? 'the two squads' : 'teams'} (max 4 each). 👑 hands the crown over. ${lobby.bots === false ? 'Bots are off — only real players.' : 'Empty slots are filled with bots.'}` : `Waiting for ${ld ? ld.name : 'the leader'} to start the ${MODE_NAME[lobby.mode] || 'Quick Fight'} match…`;
+  $('lbWait').textContent = lobby.st === 'playing' ? `A match is running (${fmtTime(lobby.tl - (nowS() - lobby.t0))} left). Join to play along.`
+    : lobby.st === 'ended' ? 'The match is ending. Back to the lobby in a moment.'
+    : amLeader ? '' : `Waiting for ${ld ? ld.name : 'the leader'} to start the match…`;
 }
 function enterLobby() {
   setState('lobby');
@@ -822,8 +860,8 @@ function enterLobby() {
   $('pause').classList.remove('on'); $('end').classList.remove('on'); el.board.style.display = 'none'; el.resp.style.display = 'none';
   for (const r of remotes.values()) { scene.remove(r.mesh); if (r.chute) scene.remove(r.chute); }
   remotes.clear(); info.clear(); clearNades();
-  cooking = false; P.alive = false; mouseDown = false; ads = false; vm.visible = false; tpView = false; if (selfChar) selfChar.root.visible = false;
-  world.visible = false; stage.visible = true; clearClassic();
+  cooking = false; P.alive = false; mouseDown = false; adsOff(); vm.visible = false; tpView = false; if (selfChar) selfChar.root.visible = false;
+  if (world) world.visible = false; stage.visible = true; clearClassic();
   refreshLobby();
 }
 function enterGameUI() {
@@ -831,7 +869,7 @@ function enterGameUI() {
   if (!IS_TOUCH) { lockPointer(); setTimeout(() => { if (!locked && state === 'playing') $('pause').classList.add('on'); }, 300); }
 }
 /* the lobby of the island map: the players stand on the west beach of the real map (the painted backdrop until the files are loaded) */
-const LOBBY_AT = [-108, -170.5, -0.856], _lc = new THREE.Vector3(), _ll = new THREE.Vector3();
+const LOBBY_AT = [-120.6, -209.3, 1.05], _lc = new THREE.Vector3(), _ll = new THREE.Vector3();
 function lobbyStage() {
   const on = !!V.theme.island && Island.ready; if (on && !worlds.stmartin) { worlds.stmartin = buildWorld('stmartin'); islandLook(); }
   if (worlds.stmartin) worlds.stmartin.visible = on; if (stageProps) stageProps.visible = !on;
@@ -842,7 +880,10 @@ function updateLobby(dt) {
   lobbyT += dt; if (state === 'lobby' && lobby.st === 'playing' && (lobbyT * 2 | 0) !== ((lobbyT - dt) * 2 | 0)) lobbyWaitText();
   for (const c of lobbyChars.values()) { c.char.update(dt, 0, true); c.char.aim(0); }
   if (camera.fov !== 46) { camera.fov = 46; camera.updateProjectionMatrix(); }
-  const isl = lobbyStage(); _lc.set(Math.sin(lobbyT * 0.25) * 0.9, 1.5, 7.2); _ll.set(0, 2.0, 0);
+  const isl = lobbyStage(); if (warm > 0) { world.visible = true; if (!isl) stage.visible = false; if (--warm === 0) { if (!isl) world.visible = false; stage.visible = true; const f = warmDone; warmDone = null; if (f) f(); } else if (!isl) { camera.position.set(0, S.heightAt(0, S.spawnZ) + 4, S.spawnZ); camera.lookAt(0, 1, 0); updateSun(); return; } }
+  const L = $('lobby').querySelector('.lb-left').getBoundingClientRect(), Rr = $('lobby').querySelector('.lb-right').getBoundingClientRect(), free = Math.max(120, Rr.left - L.right);
+  const need = lobby.players.length < 2 ? 2.0 : 1.9 + lobbyWide * 2, half = Math.tan(23 * Math.PI / 180), dist = Math.max(5.0, need / (2 * half * free / innerHeight)), shift = ((innerWidth - L.right - Rr.left) / 2) / innerHeight * 2 * half * dist;      // the middle of the free space, not of the window
+  _lc.set(shift + Math.sin(lobbyT * 0.25) * 0.35, 1.45, dist); _ll.set(shift, 0.95, 0);
   if (isl) { stage.updateMatrixWorld(true); stage.localToWorld(_lc); stage.localToWorld(_ll); }
   camera.position.copy(_lc); camera.lookAt(_ll);
   for (const c of lobbyChars.values()) { const p = c.char.root.position; if (isl) { _lc.set(p.x, 0, p.z); stage.localToWorld(_lc); p.y = S.heightAt(_lc.x, _lc.z) - stage.position.y; } else p.y = 0; }
@@ -944,8 +985,8 @@ function enterRooms() {
   remotes.clear(); info.clear(); clearNades();
   for (const c of lobbyChars.values()) stage.remove(c.char.root);
   lobbyChars.clear();
-  cooking = false; P.alive = false; mouseDown = false; ads = false; vm.visible = false; tpView = false; if (selfChar) selfChar.root.visible = false;
-  world.visible = false; stage.visible = true; clearClassic();
+  cooking = false; P.alive = false; mouseDown = false; adsOff(); vm.visible = false; tpView = false; if (selfChar) selfChar.root.visible = false;
+  if (world) world.visible = false; stage.visible = true; clearClassic();
   $('rooms').classList.add('on'); $('roomsErr').textContent = ''; $('createBtn').disabled = false;
 }
 function renderRooms(m) {
@@ -953,7 +994,7 @@ function renderRooms(m) {
   $('roomList').innerHTML = list.length ? list.map(r => {
     const live = r.st === 'playing', ended = r.st === 'ended', full = r.n >= r.max;
     const status = live ? `<span class="rs live">IN MATCH · ${fmtTime(r.tl)} left</span>` : ended ? '<span class="rs">MATCH ENDING</span>' : '<span class="rs lob">LOBBY</span>';
-    return `<div class="rrow"><div class="rmain"><div class="rname">${esc(r.name)}</div><div class="rsub">${status}<span>🗺 ${esc((S.MAP_INFO[r.map] || S.MAP_INFO.depot).name)}</span>${r.mode === 'quick' ? '<span class="rs">QUICK FIGHT</span>' : `<span class="rs cl">${r.mode === 'classic' ? 'CLASSIC' : 'ROUND BASED'}</span>`}<span>${r.n}/${r.max} players</span>${r.leader ? `<span>👑 ${esc(r.leader)}</span>` : ''}</div></div>` +
+    return `<div class="rrow"><div class="rpic" style="background-image:url(${pic(S.MAP_INFO[r.map] ? r.map : 'depot', true)})"></div><div class="rmain"><div class="rname">${esc(r.name)}</div><div class="rsub">${status}<span>${esc((S.MAP_INFO[r.map] || S.MAP_INFO.depot).name)}</span>${r.mode === 'quick' ? '<span class="rs">QUICK FIGHT</span>' : `<span class="rs cl">${r.mode === 'classic' ? 'CLASSIC · ' + (SIZE_NAME[r.size] || 'Squad').toUpperCase() : 'ROUND BASED'}</span>`}<span>${r.n}/${r.max} players</span>${r.leader ? `<span>👑 ${esc(r.leader)}</span>` : ''}</div></div>` +
       `<button class="rjoin" data-room="${r.id}"${full ? ' disabled' : ''}>${full ? 'FULL' : live ? 'JOIN MATCH' : 'JOIN'}</button></div>`;
   }).join('') : '<div class="rempty">No lobbies are running yet — create the first one!</div>';
   $('roomsSub').textContent = `${list.length} / ${m.cap} LOBBIES RUNNING`;
@@ -972,16 +1013,16 @@ function onMsg(m) {
       myId = m.id; myTeam = P.team = m.team; targetScore = m.target || 30; score[0] = m.sc[0]; score[1] = m.sc[1]; matchLeft = m.tl;
       sleeveCol();
       netReset(m.t);
-      setMapId(m.map); lobby.leader = m.leader; lobby.room = m.room; lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; lobby.mode = m.mode || 'quick'; if (m.lo) lobbyLo = m.lo.slice(); if (m.copt) cOpt = m.copt;
+      setMapId(m.map); lobby.leader = m.leader; lobby.room = m.room; lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; lobby.mode = m.mode || 'quick'; if (m.size) sqSize = m.size; if (m.lo) lobbyLo = m.lo.slice(); if (m.copt) cOpt = m.copt;
       setMode(lobby.mode);
       if (gunLoot()) { resetInv(); loadoutIds = ['fists']; selectWeapon('fists', true); } else setLoadout(m.lo);
       $('menu').classList.remove('on'); $('rooms').classList.remove('on'); setStatus('');
       if (m.state === 'playing') { setState('playing'); enterGameUI(); if (!tac()) showMsg('YOU JOINED THE SQUAD — GOOD LUCK', '#6aa8ff', 3000); }
-      else { enterLobby(); if (AUTO) { const q = new URLSearchParams(location.search); if (q.get('map')) net({ type: 'set_map', map: q.get('map') }); if (q.get('mode')) net({ type: 'set_mode', mode: q.get('mode') }); if (q.has('start')) setTimeout(() => net({ type: 'start_match' }), 500); } }
+      else { enterLobby(); if (AUTO) { const q = new URLSearchParams(location.search); if (q.get('map')) net({ type: 'set_map', map: q.get('map') }); if (q.get('mode')) net({ type: 'set_mode', mode: q.get('mode') }); if (q.get('size')) net({ type: 'set_size', n: +q.get('size') }); if (q.has('start')) setTimeout(() => net({ type: 'start_match' }), 500); } }
       break;
     case 'lobby':
       Voice.sync(m.players, myId);
-      setMapId(m.map); lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; lobby.players = m.players; lobby.leader = m.leader; lobby.st = m.st; lobby.tl = m.tl; lobby.t0 = nowS(); lobby.rname = m.rname; lobby.mode = m.mode || 'quick'; if (m.copt) cOpt = m.copt;
+      setMapId(m.map); lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; lobby.players = m.players; lobby.leader = m.leader; lobby.st = m.st; lobby.tl = m.tl; lobby.t0 = nowS(); lobby.rname = m.rname; lobby.mode = m.mode || 'quick'; if (m.size) sqSize = m.size; if (m.copt) cOpt = m.copt;
       if (state === 'lobby' || state === 'rooms') setMode(lobby.mode);                 // the match's first spawns arrive before its 'start' message
       if (m.weapons) { lobbyLo = m.weapons.slice(); if (!gunLoot() || state === 'lobby') setLoadout(m.weapons); }
       { const mine = m.players.find(p => p.id === myId); if (mine && mine.team !== myTeam) { myTeam = P.team = mine.team; sleeveCol(); } }
@@ -1007,8 +1048,8 @@ function onMsg(m) {
     case 'plane': plane = m; break;
     case 'aboard': P.prot = 0; P.air = 1; P.alive = true; P.yaw = Math.atan2(-plane.dx, -plane.dz); P.pitch = -0.32; askJump = 0; banner('SAINT MARTIN', 'PICK A PLACE ON THE MAP ' + (IS_TOUCH ? '' : '[' + Binds.key('map') + '] ') + 'AND JUMP', '#fff', 4500); break;
     case 'jumped': Object.assign(P, { x: m.x, y: m.y, z: m.z, vx: m.vx, vz: m.vz, vy: -5, ep: m.ep, air: 2, onGround: false }); ep = m.ep; bigMap(false); break;
-    case 'squad_out': if (m.team === myTeam) { myRank = m.rank; banner(`#${m.rank} OF ${m.of}`, 'YOUR SQUAD IS OUT', '#ff9a6a', 5000); } else { const d = document.createElement('div'); d.innerHTML = `<span class="k">SQUAD ${m.team + 1} IS OUT · ${m.rank - 1} LEFT</span>`; el.feed.appendChild(d); setTimeout(() => d.remove(), 6000); } break;
-    case 'winner': if (m.team === myTeam) { myRank = 1; banner('LAST SQUAD STANDING', 'SAINT MARTIN IS YOURS', '#ffcf5a', 5000); } else banner(`SQUAD ${m.team + 1} WINS`, '', '#fff', 4000); break;
+    case 'squad_out': myOf = m.of; if (m.team === myTeam) { myRank = m.rank; banner(`#${m.rank} OF ${m.of}`, sqSize > 1 ? 'YOUR SQUAD IS OUT' : 'YOU ARE OUT', '#ff9a6a', 5000); } else if (sqSize > 1) { const d = document.createElement('div'); d.innerHTML = `<span class="k">SQUAD ${m.team + 1} IS OUT · ${m.rank - 1} LEFT</span>`; el.feed.appendChild(d); setTimeout(() => d.remove(), 6000); } break;
+    case 'winner': if (m.team === myTeam) { myRank = 1; banner(lastOne(), 'SAINT MARTIN IS YOURS', '#ffcf5a', 5000); } else banner(`${teamName(m.team)} WINS`, '', '#fff', 4000); break;
     case 'round': onRound(m); break;
     case 'round_end': onRoundEnd(m); break;
     case 'smoke': FX.smoke(m.x, m.y, m.z, m.d); sfxSmoke({ x: m.x, y: m.y + 0.4, z: m.z }); break;
@@ -1055,7 +1096,7 @@ function onMsg(m) {
       break;
     }
     case 'start':
-      if (m.copt) cOpt = m.copt; setMode(m.mode); if (m.lo) lobbyLo = m.lo.slice();
+      if (m.copt) cOpt = m.copt; if (m.size) sqSize = m.size; setMode(m.mode); if (m.lo) lobbyLo = m.lo.slice();
       if (tac()) { roundNo = 0; resetInv(); } if (br()) { plane = null; zone = null; myRank = 0; P.air = 0; } sleeveCol();
       if (gunLoot()) { loadoutIds = ['fists']; selectWeapon('fists', true); } else if (m.lo) setLoadout(m.lo);
       setState('playing'); $('end').classList.remove('on'); el.feed.innerHTML = ''; P.shots = P.hits = P.hs = 0;
@@ -1088,7 +1129,7 @@ function onSnap(m) {
       continue;
     }
     const r = remotes.get(id); if (!r) continue;
-    r.buf.push({ t: m.t, x: a[1], y: a[2], z: a[3], yaw: a[4], alive: !!a[6], crouch: !!a[7], pose: a[7] | 0, speed: a[10], ep: a[11], lean: a[12] || 0, pitch: a[13] || 0, wi: a[14] | 0, prot: a[15] | 0, fl: a[16] | 0, hp: a[5], air: a[17] | 0 });
+    r.buf.push({ t: m.t, x: a[1], y: a[2], z: a[3], yaw: a[4], alive: !!a[6], crouch: !!a[7], pose: a[7] | 0, speed: a[10], ep: a[11], lean: a[12] || 0, pitch: a[13] || 0, wi: a[14] | 0, prot: a[15] | 0, fl: a[16] | 0, hp: a[5], air: a[17] | 0, view: a[18] | 0, am: a[19] });
     if (r.buf.length > 24) r.buf.shift();
   }
 }
@@ -1096,7 +1137,10 @@ let lastWhiz = 0;
 function onShot(m) {
   if (m.id === myId) return;                         // own tracer is drawn locally
   const r = remotes.get(m.id); if (r) { r.flashT = 0.05; r.lastShot = nowS(); }
-  tracer(m.a[0], m.a[1], m.a[2], m.b[0], m.b[1], m.b[2]);
+  if (specFP && m.id === E.id) {                     // you look through the shooter's eyes: flash, kick and casing on the gun in front of you, the tracer leaves its muzzle
+    if (!m.n) { const heavy = cur.kick > 0.02; vmKick = Math.min(vmKick + (heavy ? 2 : 1), heavy ? 2.6 : 1.6); camShake = heavy ? 0.012 : 0.004; flashT = 0.045; _d.set(m.b[0] - m.a[0], m.b[1] - m.a[1], m.b[2] - m.a[2]).normalize(); ejectCasing(); }
+    camera.updateMatrixWorld(true); muzzle.getWorldPosition(_a); tracer(_a.x, _a.y, _a.z, m.b[0], m.b[1], m.b[2]);
+  } else tracer(m.a[0], m.a[1], m.a[2], m.b[0], m.b[1], m.b[2]);
   if (m.k === 1) { { const bx = m.b[0] - m.a[0], by = m.b[1] - m.a[1], bz = m.b[2] - m.a[2], bl = Math.hypot(bx, by, bz) || 1; FX.blood(m.b[0], m.b[1], m.b[2], false, bx / bl, by / bl, bz / bl); } let nr = null, nd = 1.6; for (const q of remotes.values()) { if (!q.alive) continue; const d = Math.hypot(q.x - m.b[0], q.z - m.b[2]); if (d < nd && m.b[1] > q.y - 0.1 && m.b[1] < q.y + 2.1) { nd = d; nr = q; } } if (nr) nr.hitT = 0.12; } else if (m.k === 0) FX.impact(m.b[0], m.b[1], m.b[2], !!m.n);
   if (r && r.team !== myTeam) soundPing(m.id + 'g', m.a[0], m.a[2], 'shot', SHOT_HEAR[m.w | 0] || 80);
   if (!m.n) sfxShot(m.w === 3 || m.w === 4 ? 1.25 : 0.9, { x: m.a[0], y: m.a[1], z: m.a[2] }, m.w | 0);      // 3D: comes from the shooter's muzzle. Shotgun: one bang for all pellets
@@ -1110,12 +1154,13 @@ function onShot(m) {
 function onSwing(m) {                                // another player's knife / pan swing
   if (m.id === myId) return;
   const r = remotes.get(m.id); if (r) { r.swing0 = nowS(); r.lastShot = nowS(); const c = r.mesh.userData.char; if (r.wid === 'fists' && c.move) c.move('punch'); }
+  if (specFP && m.id === E.id && cur.melee) { if (curId === 'fists') fistN++; swingT = swingDur = cur.rate * 0.9; }
   if (r) sfxSwing(0.9, { x: r.x, y: r.y + 1.2, z: r.z });
   if (r && r.team !== myTeam) soundPing(r.id + 'm', r.x, r.z, 'step', 16);
 }
 function setDead(killer) {
   if (!P.alive) return;
-  cooking = false; P.alive = false; P.prot = 0; P.hp = 0; P.respawnT = 4; deathCam = 0; lastKillerName = killer; mouseDown = false; ads = false;
+  cooking = false; P.alive = false; P.prot = 0; P.hp = 0; P.respawnT = 4; deathCam = 0; lastKillerName = killer; mouseDown = false; adsOff();
   if (P.knocked) setKnocked(false); healing = reviving = revivedBy = null; specId = -1; specT = 2.5;
   el.resp.style.display = 'block';
 }
@@ -1182,7 +1227,7 @@ function updateRemotes(dt) {
     if (r.pvx === undefined || a.ep !== b.ep || Math.hypot(r.x - r.px, r.z - r.pz) > 2) { r.mvx = r.mvz = r.mvy = 0; }                       // first frame / respawn: no velocity
     else if (dt > 0) { const k = Math.min(1, dt * 9); r.mvx += ((r.x - r.px) / dt - r.mvx) * k; r.mvz += ((r.z - r.pz) / dt - r.mvz) * k; r.mvy += ((r.y - r.py) / dt - r.mvy) * k; }
     r.pvx = 1; r.px = r.x; r.py = r.y; r.pz = r.z;
-    const c = f >= 0.5 ? b : a; r.alive = c.alive; r.crouch = c.crouch; r.prone = c.pose === 2; r.speed = b.speed; r.h = POSE_H[c.pose | 0]; r.kn = r.alive && !!(c.fl & 1); r.rvd = r.kn && !!(c.fl & 2); r.hp = c.hp;
+    const c = f >= 0.5 ? b : a; r.alive = c.alive; r.crouch = c.crouch; r.prone = c.pose === 2; r.speed = b.speed; r.h = POSE_H[c.pose | 0]; r.kn = r.alive && !!(c.fl & 1); r.rvd = r.kn && !!(c.fl & 2); r.hp = c.hp; r.view = c.view; r.am = c.am; r.fl = c.fl; r.pose = c.pose;
     r.air = c.alive ? c.air : 0; const m = r.mesh, ch = m.userData.char;
     if (airRemote(r, dt)) continue;
     { const ally = r.team === myTeam, show = !ally && lobby.marks !== false && !FX.smokeBlocks(camera.position.x, camera.position.y, camera.position.z, r.x, r.y + 1.3, r.z);   // no enemy name tag through smoke; teammates have their badge (updateMates)
@@ -1205,7 +1250,7 @@ function updateRemotes(dt) {
       ch.setPose(r.prone ? 2 : r.crouch ? 1 : 0);
       { const sy = Math.sin(r.yaw), cy = Math.cos(r.yaw); ch.update(dt, r.speed, true, -r.mvx * sy - r.mvz * cy, r.mvx * cy - r.mvz * sy, r.mvy > 3.2 || r.mvy < -4.5, r.rlLeft > 0 ? r.rlTot : 0); }
       if (r.rlLeft > 0) r.rlLeft -= dt;
-      ch.setWeapon(r.wid = (WEAPONS[c.wi | 0] || WEAPONS[0]).id);
+      ch.setHeld((r.view >> 2 & 3) > 0); ch.setWeapon(r.wid = (WEAPONS[c.wi | 0] || WEAPONS[0]).id);
       if (r.speed > 1.5 && !r.crouch) { r.stepT = (r.stepT || 0) - dt * (r.speed / 5); if (r.stepT <= 0) { r.stepT = 0.42; sfxStep((r.speed > 6 ? 2.6 : 1.7) * (r.team === myTeam ? 0.3 : 1), { x: r.x, y: r.y + 0.1, z: r.z }, r.speed > 6); if (r.team !== myTeam) soundPing(r.id + 's', r.x, r.z, 'step', r.speed > 6 ? 34 : 24); } }   // other players' footsteps, in 3D
       m.rotation.set(0, r.yaw, -r.lean * LEAN_TILT); m.position.set(r.x + Math.cos(r.yaw) * r.lean * LEAN_BODY, r.y, r.z - Math.sin(r.yaw) * r.lean * LEAN_BODY); { const sw = r.swing0 ? (nowS() - r.swing0) / 0.45 : 1; 
         if (r.far) { } else { const o = { x: m.position.x, y: r.y + (r.prone ? 0.3 : r.crouch ? 0.95 : 1.35), z: m.position.z }, room = rayWorld(o, { x: -Math.sin(r.yaw), y: 0, z: -Math.cos(r.yaw) }, 2) - 0.08;
@@ -1311,8 +1356,10 @@ function updateCook(dt) {
   if (cooking && (!P.alive || P.knocked || state !== 'playing')) cooking = false;
   const smk = cookKind !== 'frag', molo = cookKind === 'molo', rem = molo ? MOLO_FUSE : smk ? SMOKE_FUSE : NADE_TOTAL - (nowS() - cook0);
   if (cooking && rem <= 0) cooking = false;           // it went off in your hand (the server decides)
-  cookF += ((cooking ? 1 : 0) - cookF) * Math.min(1, dt * 10);
+  const held = specOn && specFP ? [null, vmNade, vmSmoke, vmMolo][(remotes.get(E.id) || {}).view >> 2 & 3] : null;
+  cookF += ((cooking || held ? 1 : 0) - cookF) * Math.min(1, dt * 10);
   const box = $('cook');
+  if (specOn) { box.style.display = 'none'; trajPts.visible = endPts.visible = false; for (const o of [vmNade, vmSmoke, vmMolo]) o.visible = o === held && cookF > 0.15; if (held) { held.position.set(0.17, -0.17 - (1 - cookF) * 0.3, -0.5); held.rotation.set(held === vmMolo ? 0.55 : 0.3, 0, Math.sin(nowS() * 3) * 0.12); } return; }
   if (!cooking) { box.style.display = 'none'; trajPts.visible = endPts.visible = false; vmNade.visible = vmSmoke.visible = vmMolo.visible = false; return; }
   box.style.display = 'block';
   const urgent = !smk && rem < 1.5, sec = Math.ceil(rem);
@@ -1334,8 +1381,9 @@ function updateCook(dt) {
 
 /* ================= PLAYER ================= */
 function curSpread(cross) {
-  let s = cur.spread + Math.min(Math.hypot(P.vx, P.vz) / 8, 1) * cur.move + bloom;
-  if (!P.onGround) s += 0.035; if (P.crouch) s *= 0.65; if (P.prone) s *= 0.7; if (adsT > 0.5) s *= cur.adsMul || 0.45;
+  const Q = specOn ? E : P;
+  let s = cur.spread + Math.min(Math.hypot(Q.vx, Q.vz) / 8, 1) * cur.move + bloom;
+  if (!Q.onGround) s += 0.035; if (Q.crouch) s *= 0.65; if (Q.prone) s *= 0.7; if (adsT > 0.5) s *= cur.adsMul || 0.45;
   if (cross && cur.cone) s += cur.cone;                // shotgun: crosshair shows the pellet cone
   return s;
 }
@@ -1463,7 +1511,7 @@ let reviveAsk = false;
 function updatePlayer(dt, ctl) {
   if (!P.alive) {
     proneOn = false; P.prone = false; P.lean = 0; deathCam = Math.min(deathCam + dt * 2, 1); P.respawnT = Math.max(0, P.respawnT - dt);
-    if (tac()) { const sp = remotes.get(specId); el.resp.innerHTML = (roundPost ? 'ROUND OVER' : br() && myRank ? '#' + myRank + ' OF 6' : 'ELIMINATED') + `<small>${lastKillerName ? 'by ' + esc(lastKillerName) + ' · ' : ''}${sp && sp.alive ? 'watching ' + esc((info.get(specId) || {}).name || '') + ' · click = next ' + (br() ? 'player' : 'teammate') : br() ? 'the match goes on until one squad is left' : 'you play again next round'}</small>`; }
+    if (tac()) { const sp = remotes.get(specId); el.resp.innerHTML = (sp && sp.alive && specOn ? 'WATCHING ' + esc(((info.get(specId) || {}).name || '').toUpperCase()) : roundPost ? 'ROUND OVER' : br() && myRank ? '#' + myRank + ' OF ' + myOf : 'ELIMINATED') + `<small>${sp && sp.alive && specOn ? (roundPost ? 'round over' : br() && myRank ? '#' + myRank + ' of ' + myOf : 'you are out') : lastKillerName ? 'by ' + esc(lastKillerName) + ' · ' : ''}${sp && sp.alive && specOn ? (IS_TOUCH ? ' · FIRE = next' : ` · click = next · ${esc(Binds.key('view'))} = ${specBehind ? 'their own view' : 'from behind'}`) : br() ? `the match goes on until one ${sqSize > 1 ? 'squad' : 'player'} is left` : 'you play again next round'}</small>`; }
     else el.resp.innerHTML = `Respawning in ${Math.max(1, Math.ceil(P.respawnT))}<small>${lastKillerName ? 'Eliminated by ' + esc(lastKillerName) : ''}</small>`;
     return;
   }
@@ -1474,7 +1522,7 @@ function updatePlayer(dt, ctl) {
   if (IS_TOUCH && ctl) { fwd = touch.moveY; str = touch.moveX; }
   if (reviving && Math.hypot(fwd, str) > 0.12) { doUse(false); showMsg('REVIVE STOPPED', '#ddd', 800); }      // walking away stops the revive
   if (reviving) fwd = str = 0;
-  if (P.knocked) { proneOn = true; ads = false; }                    // knocked: on the ground until someone revives you
+  if (P.knocked) proneOn = true;                    // knocked: on the ground until someone revives you
   /* prone (the prone key toggles; crouch / Ctrl / jump stand you up again - Space doesn't jump on that press) */
   let stoodUp = false; const jumpHeld = !!(K[kc.jump] || (IS_TOUCH && ctl && touch.jump)); if (!jumpHeld) jumpBlock = false;
   if (proneOn && !P.knocked && (K[kc.jump] || K[kc.crouch] || K.ControlLeft || (IS_TOUCH && ctl && (touch.jump || touch.crouch)))) { proneOn = false; stoodUp = true; if (jumpHeld) jumpBlock = true; if (IS_TOUCH) { $('tbProne').classList.remove('on'); $('tbCrouch').classList.remove('on'); touch.crouch = false; } }
@@ -1488,10 +1536,11 @@ function updatePlayer(dt, ctl) {
     if (!hasLOS(P.x, ey, P.z, P.x + rx * (LEAN_EYE + 0.15), ey, P.z + rz * (LEAN_EYE + 0.15))) wantLean = 0;
   }
   P.lean += (wantLean - P.lean) * Math.min(1, dt * 12);
-  const wantSprint = (K[kc.sprint] || (IS_TOUCH && touch.moveY > 0.85 && Math.abs(touch.moveX) < 0.55)) && fwd > 0 && !P.crouch && !(mouseDown && (cur.melee || gun.ammo > 0)) && gun.reloading <= 0 && !healing;
+  ads = adsHeld && !cur.melee && !cooking && !P.knocked && !healing && !reviving;
+  const wantSprint = !(ads && gun.reloading <= 0) && (K[kc.sprint] || (IS_TOUCH && touch.moveY > 0.85 && Math.abs(touch.moveX) < 0.55)) && fwd > 0 && !P.crouch && !(mouseDown && (cur.melee || gun.ammo > 0)) && gun.reloading <= 0 && !healing;
   sprintT += ((wantSprint && moving ? 1 : 0) - sprintT) * Math.min(1, dt * 10);
   const sprinting = sprintT > 0.5;
-  let speed = sprinting ? 8.2 : 5.3; if (P.crouch) speed = 2.6; if (P.prone) speed = 1.1; if (ads) speed *= 0.6; if (gun.reloading > 0) speed *= 0.85; speed *= cur.speed;
+  let speed = sprinting ? 8.2 : 5.3; if (P.crouch) speed = 2.6; if (P.prone) speed = 1.1; if (ads && gun.reloading <= 0) speed *= 0.6; if (gun.reloading > 0) speed *= 0.85; speed *= cur.speed;
   if (healing) speed = Math.min(speed, 1.6); if (P.knocked) speed = 0.95;                          // healing: a slow walk · knocked: a crawl
   if (wade > 0.25) speed *= 1 - 0.55 * clamp((wade - 0.25) / 1.0, 0, 1);
   let wx = 0, wz = 0;
@@ -1522,7 +1571,7 @@ function updatePlayer(dt, ctl) {
   const sp = Math.hypot(P.vx, P.vz);
   if (P.onGround && sp > 1.5 && !P.crouch) { stepT -= dt * (sp / 5); if (stepT <= 0) { stepT = 0.42; sfxStep(sprinting ? 0.28 : 0.15, 0, sprinting); } }
   walkT += dt * sp * (P.onGround ? 1.9 : 0);
-  adsT += ((ads && gun.reloading <= 0 && !sprinting ? 1 : 0) - adsT) * Math.min(1, dt * 12);
+  adsOn = ads && gun.reloading <= 0 && swapT <= 0.15; adsT += ((adsOn ? 1 : 0) - adsT) * Math.min(1, dt * 12);
   gun.cd -= dt; swapT -= dt; nadeCD -= dt; if (!mouseDown) firedHeld = false; bloom = Math.max(0, bloom - dt * 0.05);
   if (gun.reloading > 0) { gun.reloading -= dt; if (gun.reloading <= 0) finishReloadLocal(); }
   if (healing && mouseDown) { cancelHeal(); showMsg('HEALING STOPPED', '#ddd', 700); firedHeld = true; }       // shooting stops the medkit
@@ -1614,9 +1663,29 @@ function nextSpec() {
   const i = list.findIndex(q => q.id === specId); specId = list[(i + 1) % list.length].id; specT = 0;
 }
 function updateCamera(dt) {
-  camPlace(dt); Island.clear = tpView ? tpDist : specOn ? 2.8 : 0;                     // leaves in front of your soldier are not drawn
+  camPlace(dt); Island.clear = tpView || (specOn && !specFP) ? tpDist : 0;                     // leaves in front of your soldier are not drawn
 }
-let specOn = false; const mix = (a, b, t) => a + (b - a) * t;
+/* Watching somebody: E stands in for P in the camera code below, so you get exactly what they see: first person with their gun in front of you, down the sights or through the scope,
+   or the camera behind them when they play that way (they send how they see the game, see `view` in shared.js). The view key switches to a camera that is always behind them. */
+let specOn = false, specFP = false, specBehind = false, mineW = null;      // specFP = through their eyes right now, mineW = the weapon you held yourself
+const E = { id: -1, x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, yaw: 0, pitch: 0, lean: 0, eye: 1.65, alive: true, onGround: true, crouch: false, prone: false, knocked: false, air: 0, hp: 100 };
+function holdWeapon(id) { curId = id; cur = WB[id]; vmDip = 1; swingT = 0; setViewWeapon(id); setTxt('wname', cur.name); $('ammoSub').style.display = 'none'; }
+function watchStep(r, dt) {
+  const fresh = E.id !== r.id, k = fresh || Math.hypot(r.x - E.x, r.z - E.z) > 4 ? 1 : 1 - Math.exp(-dt * 26), ka = fresh ? 1 : 1 - Math.exp(-dt * 24);
+  if (fresh) { E.id = r.id; if (mineW == null) mineW = curId; adsT = sprintT = vmKick = swingT = flashT = 0; sleeveMat.color.copy(lin(look(r.team) === 0 ? 0x4a6594 : 0x8c3d33)); document.body.classList.add('spec'); el.resp.style.display = 'block'; }
+  E.x += (r.x - E.x) * k; E.y += (r.y - E.y) * k; E.z += (r.z - E.z) * k; E.yaw += angDiff(E.yaw, r.yaw) * ka; E.pitch += ((r.pitch || 0) - E.pitch) * ka; E.lean += ((r.lean || 0) - E.lean) * ka;
+  E.vx = r.mvx || 0; E.vz = r.mvz || 0; E.vy = r.mvy || 0; E.knocked = r.kn; E.prone = r.prone; E.crouch = r.crouch; E.air = r.air; E.hp = r.hp; E.onGround = Math.abs(E.vy) < 3.2;
+  E.eye += ((r.kn ? 0.6 : r.prone ? 0.5 : r.crouch ? 1.12 : 1.65) - E.eye) * (fresh ? 1 : Math.min(1, dt * 12));
+  if (r.wid && r.wid !== curId) holdWeapon(r.wid);
+  const aim = !!(r.view & 2) && !(r.rlLeft > 0) && !cur.melee, run = !aim && !r.crouch && !(r.rlLeft > 0) && r.speed > 6.4 * (cur.speed || 1);
+  adsT += ((aim ? 1 : 0) - adsT) * Math.min(1, dt * 12); sprintT += ((run ? 1 : 0) - sprintT) * Math.min(1, dt * 10); walkT += dt * r.speed * (E.onGround ? 1.9 : 0);
+  return E;
+}
+function watchOff() {                                  // back to your own eyes
+  if (E.id < 0) return; E.id = -1; adsT = sprintT = vmKick = swingT = flashT = 0; document.body.classList.remove('spec'); sleeveCol(); $('ammoSub').style.display = '';
+  if (mineW != null && mineW !== curId) holdWeapon(mineW); mineW = null; renderWbar();
+}
+const mix = (a, b, t) => a + (b - a) * t;
 /* empty hands, first person: both fists up beside the chin (left one a little ahead); a punch sends one of them forward, right and left by turns, and brings it back */
 const FIST = [{ p: [0.075, 0.0, 0.13], r: [1.05, 0.25, -0.5], q: [-0.1, 0.12, -0.24], s: [0.2, 0.12, -0.3] }, { p: [-0.375, 0.02, 0.06], r: [1.05, -0.3, 0.5], q: [-0.2, 0.12, -0.26], s: [0.2, -0.12, 0.3] }]; let fistN = 0;
 function fistPose(p, sp) {
@@ -1627,34 +1696,28 @@ function fistPose(p, sp) {
 }
 function camPlace(dt) {
   P.pitch = clamp(P.pitch, -1.5, 1.5);
-  const spc = spectate(dt); specOn = !!spc;
-  if (spc) {                                          // over the shoulder of the teammate you watch
-    const sp = spc, yaw = sp.yaw, d = 2.8, ox = Math.sin(yaw) * d - Math.cos(yaw) * 0.55, oz = Math.cos(yaw) * d + Math.sin(yaw) * 0.55, hy = sp.y + (sp.prone ? 0.9 : 1.7);
-    const len = Math.hypot(ox, 0.9, oz), t = S.rayWorld({ x: sp.x, y: hy, z: sp.z }, { x: ox / len, y: 0.9 / len, z: oz / len }, len + 0.3), k = Math.max(0.3, Math.min(len, t - 0.3)) / len;
-    camera.position.set(sp.x + ox * k, hy + 0.9 * k, sp.z + oz * k); camera.rotation.set(-0.18 + (sp.pitch || 0) * 0.5, yaw, 0);
-    if (Math.abs(camera.fov - 78) > 0.05) { camera.fov = 78; camera.updateProjectionMatrix(); }
-    vm.visible = false; tpView = false; flashMesh.visible = false; flashLight.intensity = 0; return;
-  }
-  if (P.alive && P.air && (P.air > 1 || plane)) { airCamera(dt); return; }
-  const eye = P.alive ? P.eye : P.eye * (1 - deathCam) + 0.25 * deathCam;
-  const lo = P.lean * LEAN_EYE;
-  const hx = P.x + Math.cos(P.yaw) * lo, hy = P.y + eye - Math.abs(P.lean) * 0.05, hz = P.z - Math.sin(P.yaw) * lo;
-  tpView = tp && P.alive && adsT < 0.35;
-  if (tpView) {                                                     // orbit behind the head, pulled in by walls / ground
-    const cp = Math.cos(P.pitch), fx = -Math.sin(P.yaw) * cp, fy = Math.sin(P.pitch), fz = -Math.cos(P.yaw) * cp;
-    const tx = Math.cos(P.yaw) * TP.side - fx * TP.dist, ty = TP.up - fy * TP.dist, tz = -Math.sin(P.yaw) * TP.side - fz * TP.dist, len = Math.hypot(tx, ty, tz);
+  const spc = spectate(dt); specOn = !!spc; specFP = false; if (!spc) watchOff(); const Q = spc ? watchStep(spc, dt) : P;            // Q = whose eyes
+  if (Q.alive && Q.air && (Q.air > 1 || plane)) { airCamera(dt, Q); return; }
+  const eye = Q.alive ? Q.eye : Q.eye * (1 - deathCam) + 0.25 * deathCam;
+  const lo = Q.lean * LEAN_EYE;
+  const hx = Q.x + Math.cos(Q.yaw) * lo, hy = Q.y + eye - Math.abs(Q.lean) * 0.05, hz = Q.z - Math.sin(Q.yaw) * lo;
+  const out = Q.alive && (spc ? specBehind || (!!(spc.view & 1) && adsT < 0.35) : tp && adsT < 0.35); tpView = out && !spc; specFP = !!spc && !out;           // out = the camera is behind the soldier
+  if (spc) { for (const o of spc.mesh.userData.char.marks) o.visible = false; if (specFP) spc.mesh.visible = false; }
+  if (out) {                                                     // orbit behind the head, pulled in by walls / ground
+    const cp = Math.cos(Q.pitch), fx = -Math.sin(Q.yaw) * cp, fy = Math.sin(Q.pitch), fz = -Math.cos(Q.yaw) * cp;
+    const tx = Math.cos(Q.yaw) * TP.side - fx * TP.dist, ty = TP.up - fy * TP.dist, tz = -Math.sin(Q.yaw) * TP.side - fz * TP.dist, len = Math.hypot(tx, ty, tz);
     const ux = tx / len, uy = ty / len, uz = tz / len;
     const t = S.rayWorld({ x: hx, y: hy, z: hz }, { x: ux, y: uy, z: uz }, len + 0.3);
     tpDist = Math.min(len, Math.max(0.35, t - 0.3));
     camera.position.set(hx + ux * tpDist, Math.max(S.sea ? S.sea + 0.2 : 0.15, hy + uy * tpDist), hz + uz * tpDist);
   } else camera.position.set(hx, hy, hz);
   if (S.sea && camera.position.y < S.sea + 0.14) camera.position.y = S.sea + 0.14;                       // never under water
-  camera.rotation.set(P.pitch, P.yaw, tpView ? 0 : P.alive ? -P.lean * 0.2 : deathCam * 0.9);
+  camera.rotation.set(Q.pitch, Q.yaw, out ? 0 : Q.alive ? -Q.lean * 0.2 : deathCam * 0.9);
   if (camShake > 0) { camera.rotation.x += rand(-1, 1) * camShake; camera.rotation.y += rand(-1, 1) * camShake; camShake = Math.max(0, camShake - dt * 0.06); }
-  const fov = 78 + (cur.adsFov - 78) * adsT + sprintT * 4;
+  const fov = 78 + ((cur.adsFov || 78) - 78) * (spc && out ? 0 : adsT) + sprintT * 4;
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
   vmKick *= Math.exp(-dt * 14);
-  const sp = Math.hypot(P.vx, P.vz) / 6;
+  const sp = Math.hypot(Q.vx, Q.vz) / 6;
   const bobX = Math.sin(walkT) * 0.006 * sp * (1 - adsT * 0.8), bobY = Math.abs(Math.cos(walkT)) * 0.008 * sp * (1 - adsT * 0.8);
   const VS = vm.scale.x, adsY = -SIGHT.y * VS, adsZ = -0.5 + SIGHT.z * VS;           // ADS: sight lens centre sits dead centre on screen
   let px = 0.15 * (1 - adsT) + bobX, py = -0.19 * (1 - adsT) + adsY * adsT + bobY, pz = -0.47 * (1 - adsT) + adsZ * adsT;
@@ -1662,14 +1725,15 @@ function camPlace(dt) {
   let rx = VMR[0] * (1 - adsT), ry = VMR[1] * (1 - adsT), rz = VMR[2] * (1 - adsT);
   pz += vmKick * 0.045; rx += vmKick * 0.07;
   const bare = curId === 'fists'; if (!bare) { px -= sprintT * 0.06; py -= sprintT * 0.05; ry -= sprintT * 0.7; rx += sprintT * 0.15; }
-  if (gun.reloading > 0) { const p = 1 - gun.reloading / gun.reloadT, s = Math.sin(Math.PI * p); py -= s * 0.14; rx -= s * 0.55; rz += s * 0.3; }
+  const rl = spc ? spc.rlLeft || 0 : gun.reloading; if (rl > 0) { const p = 1 - rl / (spc ? spc.rlTot : gun.reloadT), s = Math.sin(Math.PI * p); py -= s * 0.14; rx -= s * 0.55; rz += s * 0.3; }
   if (bare) { if (swingT > 0) swingT -= dt; fistPose(swingT > 0 ? clamp(1 - swingT / swingDur, 0, 1) : 0, sp); }
   else if (swingT > 0) { swingT -= dt; const p = clamp(1 - swingT / swingDur, 0, 1), a = swingAng(p); rx -= a; ry += a * 0.25; pz -= Math.sin(p * Math.PI) * 0.12; }   // knife / pan swing
   vmDip *= Math.exp(-dt * 7); py -= vmDip * 0.25 + cookF * 0.75; rx -= vmDip * 0.45 + cookF * 0.9;                                                                                           // weapon switch
-  healF += ((healing || reviving ? 1 : 0) - healF) * Math.min(1, dt * 8); py -= healF * 0.32; rx -= healF * 0.8;                                                                             // weapon lowered while healing / reviving
-  vm.position.set(px, py, pz); vm.rotation.set(rx, ry, rz); vm.visible = P.alive && !P.knocked && !tpView && !(cur.scope && adsT > 0.85);
+  healF += (((spc ? spc.fl & 12 : healing || reviving) ? 1 : 0) - healF) * Math.min(1, dt * 8); py -= healF * 0.32; rx -= healF * 0.8;                                                                             // weapon lowered while healing / reviving
+  vm.position.set(px, py, pz); vm.rotation.set(rx, ry, rz); vm.visible = Q.alive && !Q.knocked && !out && !(cur.scope && adsT > 0.85);
   for (const s of STOCK) s.visible = adsT < 0.3;                      // stock would block the sight picture
-  if (flashT > 0) { flashT -= dt; flashMat.opacity = 1; flashMesh.rotation.z = Math.random() * TAU; flashMesh.scale.setScalar(rand(0.75, 1.35)); flashLight.intensity = 1.6 * LK; flashMesh.visible = true; }
+  flashT -= dt; if (flashT + dt > 0 && adsT < 0.4) { flashMat.opacity = 1;                              // no flash while aiming: it would cover what you shoot at (everybody else still sees it on your gun)
+    flashMesh.rotation.z = Math.random() * TAU; flashMesh.scale.setScalar(rand(0.75, 1.35)); flashLight.intensity = 1.6 * LK; flashMesh.visible = true; }
   else { flashMat.opacity = 0; flashLight.intensity = 0; flashMesh.visible = false; }
 }
 
@@ -1783,7 +1847,7 @@ function updateMates(on) {
       if (e.team !== myTeam) continue; i++; const r = remotes.get(id); if (id === myId || !r || !r.alive || r.kn || r.air === 1 || r.x === undefined || id === view) continue;
       seen.add(id); let d = mates.get(id);
       if (!d) { d = document.createElement('div'); d.className = 'mate'; d.innerHTML = '<div class="nm"></div><div class="ic"><i></i><u></u></div><div class="ds"></div><div class="bb"><i></i></div>'; $('mates').appendChild(d); mates.set(id, d); }
-      _mv.set(r.x, r.y + (r.h || 1.8) + 0.42, r.z); const dist = Math.hypot(r.x - P.x, r.y - P.y, r.z - P.z), q = edgeSpot(_mv.project(camera), 0.93, 0.8, 0.5), mid = !q.out && Math.hypot(q.x * camera.aspect, q.y) < 0.16, sx = (q.x * 0.5 + 0.5) * innerWidth; let sy = (-q.y * 0.5 + 0.5) * innerHeight;
+      _mv.set(r.x, r.y + (r.h || 1.8) + 0.42, r.z); const me = specOn ? E : P, dist = Math.hypot(r.x - me.x, r.y - me.y, r.z - me.z), q = edgeSpot(_mv.project(camera), 0.93, 0.8, 0.5), mid = !q.out && Math.hypot(q.x * camera.aspect, q.y) < 0.16, sx = (q.x * 0.5 + 0.5) * innerWidth; let sy = (-q.y * 0.5 + 0.5) * innerHeight;
       if (q.out) { for (let n = 0; n < 4; n++) for (const o of atEdge) if (Math.abs(o[0] - sx) < 34 && Math.abs(o[1] - sy) < 46) sy = o[1] + (o[1] > innerHeight * 0.7 ? -46 : 46); atEdge.push([sx, sy]); }      // two on the same side: one below the other
       d.style.transform = `translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px)`; d.style.opacity = mid ? 0.35 : 1;
       if (d._out !== q.out) { d._out = q.out; d.classList.toggle('edge', q.out); } if (q.out) d.children[1].children[1].style.transform = `rotate(${Math.atan2(q.x * camera.aspect, q.y).toFixed(2)}rad)`;
@@ -1809,7 +1873,7 @@ function updateKnockMarks(on) {
     if (out) { const k = M / Math.max(Math.abs(x), Math.abs(y), 1e-4); if (behind || k < 1) { x *= k; y *= k; } }
     d.style.left = ((x * 0.5 + 0.5) * innerWidth).toFixed(1) + 'px'; d.style.top = ((-y * 0.5 + 0.5) * innerHeight).toFixed(1) + 'px';
     d.classList.toggle('rv', !!r.rvd); d.classList.toggle('edge', out);
-    const dist = Math.hypot(r.x - P.x, r.z - P.z), nm = ((info.get(r.id) || {}).name || '').toUpperCase();
+    const me = specOn ? E : P, dist = Math.hypot(r.x - me.x, r.z - me.z), nm = ((info.get(r.id) || {}).name || '').toUpperCase();
     setEl(d.children[1], r.rvd ? nm + ' · REVIVING' : nm); setEl(d.children[2], dist < 2.2 && !r.rvd && P.alive && !P.knocked ? `HOLD ${Binds.key('use')}` : Math.round(dist) + ' m');
     d.children[3].firstChild.style.width = clamp(r.hp | 0, 0, 100) + '%';
   }
@@ -1848,7 +1912,7 @@ function updateMarks(on) {
     if (out) { const k = M / Math.max(Math.abs(x), Math.abs(y), 1e-4); if (behind || k < 1) { x *= k; y *= k; } }
     mk.el.style.left = ((x * 0.5 + 0.5) * innerWidth).toFixed(1) + 'px'; mk.el.style.top = ((-y * 0.5 + 0.5) * innerHeight).toFixed(1) + 'px';
     mk.el.classList.toggle('edge', out); mk.el.style.opacity = clamp((MARK_LIFE - age) / 1.2, 0, 1).toFixed(2);
-    setEl(mk.el.children[2], Math.round(Math.hypot(mk.x - P.x, mk.z - P.z)) + ' m');
+    setEl(mk.el.children[2], Math.round(Math.hypot(mk.x - (specOn ? E : P).x, mk.z - (specOn ? E : P).z)) + ' m');
   }
 }
 /* ---- on fire: orange screen edges while the server says you burn, crackling next to fires ---- */
@@ -1906,15 +1970,16 @@ function updateClassic(dt, inGame) {                   // per frame: zone wall +
 
 /* ================= CLASSIC: PLANE, FREE FALL, PARACHUTE, ISLAND MAP ================= */
 /* P.air: 0 on the ground, 1 in the plane (the server moves you), 2 free fall, 3 parachute (you steer; the server is told in the pose byte). plane = the server's 'plane' message. */
-let plane = null, askJump = 0, myRank = 0, jumpEdge = false, planeObj = null, selfChute = null, windN = null, mapOn = false;
+let plane = null, askJump = 0, myRank = 0, myOf = 6, jumpEdge = false, planeObj = null, selfChute = null, windN = null, mapOn = false;
 const FALL = () => (plane && plane.fall) || [40, 21, 6.8, 11.5, 55];
+const lastOne = () => sqSize > 1 ? 'LAST SQUAD STANDING' : 'LAST ONE STANDING';
 const planePos = t => { const d = (t - plane.t0) * plane.v; return { x: plane.x + plane.dx * d, z: plane.z + plane.dz * d }; };
 const altitude = () => P.y - Math.max(S.sea || 0, groundAt(P));
 function airStep(dt, K, ctl) {
   const kc = Binds.map, [FV, FH, CV, CH, CAT] = FALL(), now = serverNow();
   let fwd = (K[kc.fwd] ? 1 : 0) - (K[kc.back] ? 1 : 0), str = (K[kc.right] ? 1 : 0) - (K[kc.left] ? 1 : 0); if (IS_TOUCH && ctl) { fwd = touch.moveY; str = touch.moveX; }
   const jh = !!(K[kc.jump] || K[kc.use] || (IS_TOUCH && ctl && touch.jump)), press = jh && !jumpEdge; jumpEdge = jh;
-  ads = false; adsT = 0; sprintT = 0; P.lean = 0; P.crouch = P.prone = proneOn = false; P.h = POSE_H[0]; P.eye = 1.65; P.onGround = false; firedHeld = true; gun.cd = 0.2;
+  ads = adsOn = false; adsT = 0; sprintT = 0; P.lean = 0; P.crouch = P.prone = proneOn = false; P.h = POSE_H[0]; P.eye = 1.65; P.onGround = false; firedHeld = true; gun.cd = 0.2;
   if (P.air === 1) {
     if (!plane) return; const q = planePos(now); P.x = q.x; P.z = q.z; P.y = plane.y; P.vx = plane.dx * plane.v; P.vz = plane.dz * plane.v; P.vy = 0;
     if (press && now >= plane.open && nowS() - askJump > 0.3) { askJump = nowS(); net({ type: 'jump' }); }
@@ -1929,13 +1994,13 @@ function airStep(dt, K, ctl) {
   const g = groundAt(P);
   if (P.y <= g + 0.03) { P.y = g; P.vy = 0; P.vx *= 0.3; P.vz *= 0.3; P.air = 0; P.onGround = true; jumpBlock = true; camShake = 0.014; sfxStep(0.6); P.pitch = clamp(P.pitch, -0.6, 0.5); if (br()) showMsg(IS_TOUCH ? 'FIND WEAPONS' : 'FIND WEAPONS — ' + Binds.key('use') + ' TO PICK UP', '#ffcf5a', 3000); }
 }
-function airCamera(dt) {                              // outside view: around the plane, behind the falling soldier, behind the parachute
+function airCamera(dt, P) {                              // outside view: around the plane, behind the falling soldier, behind the parachute
   const a = P.air, D = a === 1 ? 40 : a === 2 ? 5.2 : 9.5, up = a === 1 ? 5 : a === 2 ? 1.2 : 3.6, cp = Math.cos(P.pitch), fx = -Math.sin(P.yaw) * cp, fy = Math.sin(P.pitch), fz = -Math.cos(P.yaw) * cp;
   const o = { x: P.x, y: P.y + up, z: P.z }; let d = D; if (P.y < 60) { const t = rayWorld(o, { x: -fx, y: -fy, z: -fz }, D + 0.4); d = Math.max(0.8, Math.min(D, t - 0.4)); }
   camera.position.set(o.x - fx * d, Math.max(o.y - fy * d, (S.sea || 0) + 0.4), o.z - fz * d); camera.rotation.set(P.pitch, P.yaw, 0);
   if (a === 2) { const s = clamp(-P.vy / 50, 0, 1) * 0.006; camera.rotation.x += rand(-1, 1) * s; camera.rotation.y += rand(-1, 1) * s; }
   const fov = a === 2 ? 78 + clamp(-P.vy / 50, 0, 1) * 12 : 74; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 5); camera.updateProjectionMatrix(); }
-  tpView = a > 1; tpDist = d; vm.visible = false; flashMesh.visible = false; flashLight.intensity = 0; camShake = 0;
+  tpView = a > 1 && !specOn; tpDist = d; vm.visible = false; flashMesh.visible = false; flashLight.intensity = 0; camShake = 0;
 }
 const FLY_TILT = 0;
 /* the body in the air: falling = flat on the belly, tipped head-down in a dive; parachute = hanging upright under the canopy */
@@ -2067,7 +2132,7 @@ function drawPings(c, s, cy, sy) {
   const now = nowS();
   for (let i = pings.length - 1; i >= 0; i--) {
     const p = pings[i], age = now - p.t0; if (age > p.life) { pings.splice(i, 1); continue; }
-    const f = age / p.life, dx = p.x - P.x, dz = p.z - P.z;
+    const f = age / p.life, dx = p.x - (specOn ? E : P).x, dz = p.z - (specOn ? E : P).z;
     let X = s * (cy * dx - sy * dz), Y = s * (sy * dx + cy * dz), edge = false; const l = Math.hypot(X, Y), lim = c - 9;
     if (l > lim) { X *= lim / l; Y *= lim / l; edge = true; }
     X += c; Y += c;
@@ -2094,35 +2159,23 @@ function mapImage(id, ppm) {
   g.putImageData(img, 0, 0);
   return { canvas: c, fill: null, hi: 'rgba(70,60,56,.92)', lo: 'rgba(98,98,108,.85)' };
 }
-const thumbs = {};
-function mapThumb(id) {                                           // top-down picture of a whole map for the lobby cards
-  if (thumbs[id]) return thumbs[id];
-  const Z = 128, c = document.createElement('canvas'); c.width = c.height = Z; const g = c.getContext('2d'), md = S.mapData(id), HALF = md.half, img = mapImage(id, 1), sc = Z / (HALF * 2 + 2);
-  g.scale(sc, sc); g.translate(HALF + 1, HALF + 1);
-  if (img.canvas) { g.globalAlpha = 1; g.drawImage(img.canvas, -HALF - 1, -HALF - 1, HALF * 2 + 2, HALF * 2 + 2); } else { g.fillStyle = '#5b7a45'; g.fillRect(-HALF - 1, -HALF - 1, HALF * 2 + 2, HALF * 2 + 2); g.fillStyle = 'rgba(176,160,120,.55)'; g.fillRect(-4.5, -HALF, 9, HALF * 2); g.fillRect(-HALF, -4.5, HALF * 2, 9); }
-  if (!md.island) { g.fillStyle = id === 'snow' ? '#16301c' : '#2f5a2a'; for (const t of md.trees) { g.beginPath(); g.arc(t.x, t.z, 1.7 * t.sc, 0, TAU); g.fill(); } }
-  const col = m => /^cont(\d)/.test(m) ? ['#b0392b', '#3b6aa0', '#3f8a4f', '#d19a35', '#7c7c82'][+m.slice(4)] : m === 'log' ? '#8a5a34' : m === 'brick' ? '#a5503a' : m === 'roof' ? '#5d5d62' : m === 'snowroof' ? '#f7fafd' : m === 'cliff' ? '#4e5058' : m === 'ice' ? '#bfe4f6' : /^rock/.test(m) ? '#8a8a90' : m === 'snowb' ? '#ffffff' : m === 'wood' ? '#a07a4a' : m === 'crate' ? '#b98a50' : m === 'conc' ? '#a8a8a8' : '#888';
-  const list = md.island ? [] : md.boxes.filter(b => b.visual).sort((a, b) => a.top - b.top);
-  for (const b of list) { if (b.top - S.hfSample(md.hf, b.cx, b.cz) < 0.8) continue; g.fillStyle = col(b.mat); g.fillRect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ); if (b.mat === 'snowroof' || b.mat === 'roof') { g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 0.5; g.strokeRect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ); } }
-  g.setTransform(1, 0, 0, 1, 0, 0); g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2; g.strokeRect(1, 1, Z - 2, Z - 2);
-  return (thumbs[id] = c.toDataURL());
-}
 function drawMinimap() {
-  const Sz = el.mm.width, c = Sz / 2, range = br() ? (P.air ? 190 : 85) : 42, s = c / range, cy = Math.cos(P.yaw), sy = Math.sin(P.yaw);
+  const Q = specOn ? E : P;
+  const Sz = el.mm.width, c = Sz / 2, range = br() ? (Q.air ? 190 : 85) : 42, s = c / range, cy = Math.cos(Q.yaw), sy = Math.sin(Q.yaw);
   mmc.setTransform(1, 0, 0, 1, 0, 0); mmc.clearRect(0, 0, Sz, Sz);
   const a = cy * s, bb = sy * s, cc = -sy * s, dd = cy * s;
-  mmc.setTransform(a, bb, cc, dd, c - (P.x * a + P.z * cc), c - (P.x * bb + P.z * dd));
+  mmc.setTransform(a, bb, cc, dd, c - (Q.x * a + Q.z * cc), c - (Q.x * bb + Q.z * dd));
   if (!mmImg) mmImg = mapImage(mapId, 2);
   const HALF = S.HALF;
   if (mmImg.canvas) mmc.drawImage(mmImg.canvas, -HALF - 1, -HALF - 1, HALF * 2 + 2, HALF * 2 + 2); else { mmc.fillStyle = mmImg.fill; mmc.fillRect(-HALF, -HALF, HALF * 2, HALF * 2); }
   if (!S.island) for (const b of boxes) { if (b.top - S.heightAt(b.cx, b.cz) < 1 || b.minY - S.heightAt(b.cx, b.cz) > 2) continue; mmc.fillStyle = b.top - S.heightAt(b.cx, b.cz) > 3 ? mmImg.hi : mmImg.lo; mmc.fillRect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ); }
   if (tac() && zone) {                   // Classic: blue outside the zone, white ring = the next zone
     const zc = zoneNow();
-    mmc.fillStyle = 'rgba(40,90,230,.32)'; mmc.beginPath(); mmc.rect(P.x - 1200, P.z - 1200, 2400, 2400); mmc.arc(zc.x, zc.z, Math.max(0.01, zc.r), 0, TAU, true); mmc.fill('evenodd');
+    mmc.fillStyle = 'rgba(40,90,230,.32)'; mmc.beginPath(); mmc.rect(Q.x - 1200, Q.z - 1200, 2400, 2400); mmc.arc(zc.x, zc.z, Math.max(0.01, zc.r), 0, TAU, true); mmc.fill('evenodd');
     mmc.lineWidth = 2.2 / s; mmc.strokeStyle = 'rgba(90,160,255,.95)'; mmc.beginPath(); mmc.arc(zc.x, zc.z, Math.max(0.01, zc.r), 0, TAU); mmc.stroke();
     mmc.strokeStyle = 'rgba(255,255,255,.9)'; mmc.setLineDash([5 / s, 4 / s]); mmc.beginPath(); mmc.arc(zone.b[0], zone.b[1], Math.max(0.01, zone.b[2]), 0, TAU); mmc.stroke(); mmc.setLineDash([]);
-    const dz = Math.hypot(P.x - zc.x, P.z - zc.z);
-    if (dz > zc.r && P.alive) { mmc.strokeStyle = 'rgba(255,255,255,.75)'; mmc.lineWidth = 1.5 / s; mmc.beginPath(); mmc.moveTo(P.x, P.z); mmc.lineTo(zc.x + (P.x - zc.x) / dz * zc.r, zc.z + (P.z - zc.z) / dz * zc.r); mmc.stroke(); }   // the way back in
+    const dz = Math.hypot(Q.x - zc.x, Q.z - zc.z);
+    if (dz > zc.r && P.alive) { mmc.strokeStyle = 'rgba(255,255,255,.75)'; mmc.lineWidth = 1.5 / s; mmc.beginPath(); mmc.moveTo(Q.x, Q.z); mmc.lineTo(zc.x + (Q.x - zc.x) / dz * zc.r, zc.z + (Q.z - zc.z) / dz * zc.r); mmc.stroke(); }   // the way back in
   }
   if (plane && serverNow() < plane.end + 1) drawPlanePath(mmc, 1 / s);
   for (const f of FX.fireList()) { const r = FX.fireRad(f); if (r < 0.3) continue; mmc.fillStyle = `rgba(255,${100 + ((nowS() * 9) % 1) * 50 | 0},20,.6)`; mmc.beginPath(); mmc.arc(f.x, f.z, r, 0, TAU); mmc.fill(); }     // molotov fire
@@ -2135,7 +2188,7 @@ function drawMinimap() {
   for (const r of remotes.values()) {
     if (!r.alive) continue;
     const ally = r.team === myTeam;
-    if (!ally) continue; const far = Math.hypot(r.x - P.x, r.z - P.z), k = Math.min(1, (c - 10) / s / Math.max(far, 0.01)), x = P.x + (r.x - P.x) * k, z = P.z + (r.z - P.z) * k;      // beyond the edge: kept on the rim, on their side
+    if (!ally) continue; const far = Math.hypot(r.x - Q.x, r.z - Q.z), k = Math.min(1, (c - 10) / s / Math.max(far, 0.01)), x = Q.x + (r.x - Q.x) * k, z = Q.z + (r.z - Q.z) * k;      // beyond the edge: kept on the rim, on their side
     if (ally && r.kn) {                                // knocked teammate: blinking red circle with a white cross
       const R = (now * 2.5 % 1 < 0.5 ? 9 : 7.5) / s, a = 5.5 / s, w = 1.8 / s;
       mmc.fillStyle = r.rvd ? '#3fa53a' : '#e0281c'; mmc.beginPath(); mmc.arc(x, z, R, 0, TAU); mmc.fill();
@@ -2152,8 +2205,8 @@ function drawMinimap() {
 function showEnd(e) {
   if (br() && e) {
     const rk = new Map(e.rank).get(myTeam) || myRank || e.of, win = rk === 1, me = info.get(myId) || { kills: 0 }, acc = P.shots ? Math.round(P.hits / P.shots * 100) : 0, W = (e.rank.find(q => q[1] === 1) || [-1])[0];
-    $('endTitle').textContent = win ? 'LAST SQUAD STANDING' : `#${rk} OF ${e.of}`; $('endTitle').style.color = win ? '#ffcf5a' : '#fff';
-    $('endSub').textContent = win ? 'SAINT MARTIN IS YOURS' : W >= 0 ? `SQUAD ${W + 1} WON THE MATCH` : score[1] > 1 ? `NO PEOPLE LEFT · ${score[1]} BOT SQUADS WERE STILL STANDING` : 'NOBODY SURVIVED';
+    $('endTitle').textContent = win ? lastOne() : `#${rk} OF ${e.of}`; $('endTitle').style.color = win ? '#ffcf5a' : '#fff';
+    $('endSub').textContent = win ? 'SAINT MARTIN IS YOURS' : W >= 0 ? `${teamName(W)} WON THE MATCH` : score[1] > 1 ? `NO PEOPLE LEFT · ${score[1]} ${sqSize > 1 ? 'BOT SQUADS' : 'BOTS'} WERE STILL STANDING` : 'NOBODY SURVIVED';
     $('endboard').innerHTML = boardHTML(); $('stats').innerHTML = `Kills <b>${me.kills}</b> &nbsp;·&nbsp; Headshots <b>${P.hs}</b> &nbsp;·&nbsp; Accuracy <b>${acc}%</b>`;
     $('end').classList.add('on'); el.board.style.display = 'none'; return;
   }
@@ -2197,12 +2250,12 @@ addEventListener('keyup', e => {
   if ((e.code === kc.nade && cookKind === 'frag') || (e.code === kc.smoke && cookKind === 'smoke') || (e.code === kc.molo && cookKind === 'molo')) cancelCook(true);       // releasing the key of the grenade you hold puts it back
   if (e.code === kc.use) doUse(false);
   if (e.code === Binds.map.board) { showBoard = false; el.board.style.display = 'none'; } });
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseDown = false; ads = false; cancelCook(true); doUse(false); });
-canvas.addEventListener('mousedown', e => { if (!locked) return; if (e.button === 1) { e.preventDefault(); if (state === 'playing') doPing(); return; } if (e.button === 0 && !P.alive && tac() && state === 'playing') { nextSpec(); return; } if (e.button === 0) { if (cooking) { throwNadeLocal(); return; } mouseDown = true; } if (e.button === 2) ads = gun.reloading <= 0 && !cur.melee && !cooking && !P.knocked && !healing && !reviving; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseDown = false; adsOff(); cancelCook(true); doUse(false); });
+canvas.addEventListener('mousedown', e => { if (!locked) return; if (e.button === 1) { e.preventDefault(); if (state === 'playing') doPing(); return; } if (e.button === 0 && !P.alive && tac() && state === 'playing') { nextSpec(); return; } if (e.button === 0) { if (cooking) { throwNadeLocal(); return; } mouseDown = true; } if (e.button === 2) adsHeld = true; });
 addEventListener('wheel', e => { if (!locked || state !== 'playing') return;
   if (near.length > 1 && useTgt && useTgt.it) { const t = nowS(); if (t < pickRest) return; pickRest = t + 0.09; pickSel = near[(near.indexOf(useTgt.it) + (e.deltaY > 0 ? 1 : -1) + near.length) % near.length].id; return; }      // several things in reach: the wheel moves through the list
   if (loadoutIds.length < 2) return; const i = loadoutIds.indexOf(curId); selectWeapon(loadoutIds[(i + (e.deltaY > 0 ? 1 : -1) + loadoutIds.length) % loadoutIds.length]); }, { passive: true });
-addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; if (e.button === 2) ads = false; });
+addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; if (e.button === 2) adsHeld = false; });
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousemove', e => {
   if (!locked || state !== 'playing' || !P.alive) return;
@@ -2210,7 +2263,7 @@ addEventListener('mousemove', e => {
 });
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
-  if (!locked) { mouseDown = false; ads = false; cancelCook(true); doUse(false); if (state === 'playing' || state === 'ended') $('pause').classList.add('on'); }
+  if (!locked) { mouseDown = false; adsOff(); cancelCook(true); doUse(false); if (state === 'playing' || state === 'ended') $('pause').classList.add('on'); }
   else $('pause').classList.remove('on');
 });
 $('sens').addEventListener('input', e => sens = parseFloat(e.target.value));
@@ -2246,12 +2299,13 @@ function play() {
   setStatus('Loading…'); Promise.race([modelReady, new Promise(r => setTimeout(r, 20000))]).then(() => connect(name));
 }
 $('playBtn').onclick = play;
-$('lbList').addEventListener('click', e => { const b = e.target.closest('.mv'); if (b && !b.disabled) net({ type: 'set_team', id: +b.dataset.id, team: +b.dataset.team }); });
+$('lbList').addEventListener('click', e => { const b = e.target.closest('.mv,.here'); if (!b || b.disabled) return; if (b.dataset.pick) { moving = moving === +b.dataset.id ? -1 : +b.dataset.id; refreshLobby(); return; } moving = -1; net({ type: 'set_team', id: +b.dataset.id, team: +b.dataset.team }); });
 $('lbWeapons').addEventListener('click', e => {
   const mc = e.target.closest('.mapcard'); if (mc && !mc.disabled) { net({ type: 'set_map', map: mc.dataset.map }); return; }
   const b = e.target.closest('.wchip'); if (!b || b.disabled) return;
   if (b.dataset.bots) { net({ type: 'set_bots', on: lobby.bots === false }); return; }
   if (b.dataset.marks) { net({ type: 'set_marks', on: lobby.marks === false }); return; }
+  if (b.dataset.size) { net({ type: 'set_size', n: +b.dataset.size }); return; }
   if (b.dataset.mode) { if (b.dataset.mode !== lobby.mode) net({ type: 'set_mode', mode: b.dataset.mode }); return; }
   const id = b.dataset.w, list = lobbyLo.includes(id) ? lobbyLo.filter(x => x !== id) : [...lobbyLo, id];
   if (list.length) net({ type: 'set_weapons', list });                  // at least one weapon must stay on
@@ -2260,8 +2314,11 @@ $('wbar').addEventListener('mousedown', e => { const b = e.target.closest('.wi')
 $('wbar').addEventListener('touchstart', e => { const b = e.target.closest('.wi'); if (b) selectWeapon(b.dataset.w); e.preventDefault(); e.stopPropagation(); }, { passive: false });
 $('startBtn').onclick = () => { lockPointer(); net({ type: 'start_match' }); };
 $('joinBtn').onclick = () => { lockPointer(); net({ type: 'join_match' }); };                  // from the lobby back into the running match
+let inviteHost = location.host;                              // on the host's own computer "localhost" is no use to friends: show the address in the network
+if (/^(localhost|127\.|\[::1\])/.test(location.hostname)) fetch('/status').then(q => q.json()).then(q => { if (q.lan) { inviteHost = q.lan + (location.port ? ':' + location.port : ''); if (!$('lbInvite')._t) $('lbInvite').textContent = `Invite: ${inviteHost}`; } }).catch(() => {});
+$('lbInvite').onclick = async () => { const b = $('lbInvite'), url = `${location.protocol}//${inviteHost}`; let ok = false; try { await navigator.clipboard.writeText(url); ok = true; } catch (e) {} b.textContent = ok ? 'Address copied' : url; clearTimeout(b._t); b._t = setTimeout(() => { b._t = 0; b.textContent = `Invite: ${inviteHost}`; }, 2500); };
 $('leaveLobbyBtn').onclick = () => net({ type: 'leave_room' });                                 // out of the lobby -> room list
-$('lbList').addEventListener('click', e => { const b = e.target.closest('.mk'); if (b) net({ type: 'set_leader', id: +b.dataset.id }); });
+$('lbList').addEventListener('click', e => { const b = e.target.closest('.crown'); if (b) net({ type: 'set_leader', id: +b.dataset.id }); });
 $('roomList').addEventListener('click', e => { const b = e.target.closest('.rjoin'); if (b && !b.disabled) { $('roomsErr').textContent = ''; net({ type: 'join_room', room: +b.dataset.room }); } });
 $('createBtn').onclick = () => { $('createBtn').disabled = true; net({ type: 'create_room' }); };
 $('roomsBack').onclick = backToMenu;
@@ -2294,7 +2351,7 @@ const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, le
     else if (a === 'jump') touch.jump = on;
     else if (a === 'leanL') touch.leanL = on;
     else if (a === 'leanR') touch.leanR = on;
-    else if (on && a === 'ads') { ads = !ads && gun.reloading <= 0 && !cur.melee; b.classList.toggle('on', ads); }
+    else if (on && a === 'ads') { adsHeld = !adsHeld && !cur.melee; b.classList.toggle('on', adsHeld); }
     else if (on && a === 'prone') { if (P.knocked) return; proneOn = !proneOn && P.alive; b.classList.toggle('on', proneOn); }
     else if (on && a === 'crouch') { touch.crouch = !touch.crouch; b.classList.toggle('on', touch.crouch); }
     else if (on && a === 'reload') startReload();
@@ -2339,9 +2396,9 @@ const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, le
 /* ================= MAIN LOOP ================= */
 setInterval(() => {
   if (!P.alive || (state !== 'playing' && state !== 'ended')) return;
-  const st = { type: 'st', x: P.x, y: P.y, z: P.z, yaw: P.yaw, pitch: P.pitch, vx: P.vx, vz: P.vz, c: (P.prone ? 2 : P.crouch ? 1 : 0) | (P.air > 1 ? P.air << 2 : 0), l: P.lean, ep };
-  if (NET.bin && ws && ws.readyState === 1) { const b = S.packSt(st); NET.up += b.byteLength; ws.send(b); }   // 27 bytes instead of ~150
-  else net({ type: 'st', x: +P.x.toFixed(3), y: +P.y.toFixed(3), z: +P.z.toFixed(3), yaw: +P.yaw.toFixed(4), pitch: +P.pitch.toFixed(4), vx: +P.vx.toFixed(2), vz: +P.vz.toFixed(2), c: st.c, l: +P.lean.toFixed(2), ep });
+  const st = { type: 'st', x: P.x, y: P.y, z: P.z, yaw: P.yaw, pitch: P.pitch, vx: P.vx, vz: P.vz, c: (P.prone ? 2 : P.crouch ? 1 : 0) | (P.air > 1 ? P.air << 2 : 0) | (tp ? 16 : 0) | (adsOn ? 32 : 0) | (cooking ? cookKind === 'frag' ? 64 : cookKind === 'smoke' ? 128 : 192 : 0), l: P.lean, am: cur.melee ? 255 : Math.min(gun.ammo, 254), ep };
+  if (NET.bin && ws && ws.readyState === 1) { const b = S.packSt(st); NET.up += b.byteLength; ws.send(b); }   // 28 bytes instead of ~150
+  else net({ type: 'st', x: +P.x.toFixed(3), y: +P.y.toFixed(3), z: +P.z.toFixed(3), yaw: +P.yaw.toFixed(4), pitch: +P.pitch.toFixed(4), vx: +P.vx.toFixed(2), vz: +P.vz.toFixed(2), c: st.c, l: +P.lean.toFixed(2), am: st.am, ep });
 }, 33);
 
 /* the island is heavy: when the picture stays below ~48 frames a second the resolution goes down a step, with time to spare it goes up again */
@@ -2375,12 +2432,12 @@ function frame(now) {
   updateClassic(dt, inGame); updateBurn(dt, inGame); updateMarks(inGame); updateMates(inGame && state === 'playing' && !roundPost);
   if (P.prot > 0) P.prot = P.alive && inGame ? Math.max(0, P.prot - dt) : 0;
   { const on = P.prot > 0; if (on !== protOn) { protOn = on; document.body.classList.toggle('prot', on); $('prot').style.display = on ? 'block' : 'none'; } if (on) $('protT').textContent = P.prot.toFixed(1); }
-  const hp =Math.max(0, Math.ceil(P.hp));
+  const hp = Math.max(0, Math.ceil(specOn ? E.hp : P.hp)), sam = specOn ? (remotes.get(E.id) || {}).am : 0;
   if (el.hp.textContent !== String(hp)) el.hp.textContent = hp;
-  el.hpbar.style.width = hp + '%'; el.hpbar.style.background = P.knocked ? '#9a2a22' : hp > 60 ? '#7bd34a' : hp > 30 ? '#f0b73a' : '#e5483a';
-  el.mag.textContent = cur.melee ? '—' : gun.reloading > 0 ? 'RELOAD' : gun.ammo;
-  if (!cur.melee) setTxt('ammoSub', gunLoot() ? '/ ' + (inv.am[cur.ammo] | 0) : '/ ∞');          // Classic: the rounds you carry for this gun
-  el.ammo.classList.toggle('low', !cur.melee && gun.ammo <= Math.ceil(cur.mag * 0.27));
+  el.hpbar.style.width = hp + '%'; el.hpbar.style.background = (specOn ? E : P).knocked ? '#9a2a22' : hp > 60 ? '#7bd34a' : hp > 30 ? '#f0b73a' : '#e5483a';
+  el.mag.textContent = cur.melee ? '—' : specOn ? (remotes.get(E.id) || {}).rlLeft > 0 ? 'RELOAD' : sam == null || sam === 255 ? '—' : sam : gun.reloading > 0 ? 'RELOAD' : gun.ammo;
+  if (!cur.melee && !specOn) setTxt('ammoSub', gunLoot() ? '/ ' + (inv.am[cur.ammo] | 0) : '/ ∞');          // Classic: the rounds you carry for this gun
+  el.ammo.classList.toggle('low', !cur.melee && (specOn ? sam : gun.ammo) <= Math.ceil(cur.mag * 0.27));
   if (el.nades.textContent !== String(gun.nades)) el.nades.textContent = gun.nades;
   $('nadeBox').classList.toggle('none', gun.nades <= 0);
   setTxt('smokes', String(gun.smokes | 0)); $('smokeBox').classList.toggle('none', (gun.smokes | 0) <= 0);
@@ -2390,9 +2447,10 @@ function frame(now) {
     el.timer.textContent = fmtTime(matchLeft);
     const px = Math.tan(curSpread(true)) / Math.tan(camera.fov * Math.PI / 360) * innerHeight / 2;
     el.cross.style.setProperty('--g', (3 + (px || 2)).toFixed(1) + 'px');
-    el.cross.style.opacity = P.alive && !P.air ? (adsT < 0.5 ? 1 : 0) : 0;
-    el.rdot.style.opacity = P.alive && !cur.scope && !cur.melee ? clamp((adsT - 0.75) / 0.2, 0, 1) : 0;
-    $('scope').style.opacity = P.alive && cur.scope ? clamp((adsT - 0.75) / 0.2, 0, 1) : 0;
+    const eyes = specOn ? !E.air && !E.knocked : P.alive && !P.air, sight = specOn ? specFP && eyes : P.alive;
+    el.cross.style.opacity = eyes ? (adsT < 0.5 || (specOn && !specFP) ? 1 : 0) : 0;
+    el.rdot.style.opacity = sight && !cur.scope && !cur.melee ? clamp((adsT - 0.75) / 0.2, 0, 1) : 0;
+    $('scope').style.opacity = sight && cur.scope ? clamp((adsT - 0.75) / 0.2, 0, 1) : 0;
     drawMinimap(); if (mapOn) drawBigMap(); if (br()) brHud();
     tlT -= dt; if (tlT <= 0) { updateTeamLists(); tlT = 0.25; }
     if (showBoard) { boardT -= dt; if (boardT <= 0) { el.board.innerHTML = '<h3>SCOREBOARD</h3>' + boardHTML(); el.board.style.display = 'block'; boardT = 0.3; } }
@@ -2403,7 +2461,7 @@ function frame(now) {
 const _lf = new THREE.Vector3(), _lu = new THREE.Vector3();
 P.x = 0; P.z = S.spawnZ; P.alive = false;
 requestAnimationFrame(frame);
-window.__g = { FIST, get vmHands() { return vmHands; }, set swingT(v) { swingT = v; }, NET, Island, renderer, sun, hemi, get world() { return world; }, get res() { return prNow; }, setMapId, useWorld, freeCam: null, get rClock() { return rClock; }, P, camera, S, V, scene, get mapId() { return mapId; }, get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play,
-  onMsg, loot, crates, inv, get near() { return near; }, get tpView() { return tpView; }, get tp() { return tp; }, set tp(v) { tp = v; }, findWindow, get vault() { return vault; }, MOVES, TP, get plane() { return plane; }, bigMap, get mode() { return mode; }, get zone() { return zone; }, zoneNow, doUse, useHeal, findUse, get useTgt() { return useTgt; }, get healing() { return healing; }, get reviving() { return reviving; }, get revivedBy() { return revivedBy; }, nextSpec, get specId() { return specId; }, FX, net: m => net(m) };
+window.__g = { lobbyAt: LOBBY_AT, FIST, get vmHands() { return vmHands; }, set swingT(v) { swingT = v; }, NET, Island, renderer, sun, hemi, get world() { return world; }, get res() { return prNow; }, setMapId, useWorld, freeCam: null, get rClock() { return rClock; }, P, camera, S, V, scene, get mapId() { return mapId; }, get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play,
+  onMsg, loot, crates, inv, get near() { return near; }, get tpView() { return tpView; }, get tp() { return tp; }, set tp(v) { tp = v; }, findWindow, get vault() { return vault; }, MOVES, TP, get plane() { return plane; }, bigMap, get mode() { return mode; }, get zone() { return zone; }, zoneNow, doUse, useHeal, findUse, get useTgt() { return useTgt; }, get healing() { return healing; }, get reviving() { return reviving; }, get revivedBy() { return revivedBy; }, set adsHeld(v) { adsHeld = v; }, keys, get sprintT() { return sprintT; }, nextSpec, get specId() { return specId; }, E, get specFP() { return specFP; }, get vm() { return vm; }, FX, net: m => net(m) };
 if (AUTO) { $('name').value = 'Tester'; play(); }
 })();

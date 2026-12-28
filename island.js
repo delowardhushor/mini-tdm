@@ -38,6 +38,7 @@ function makeEnv() {
 
 /* ================= GEOMETRY HELPERS ================= */
 /* collects quads / boxes / tubes and turns them into one mesh */
+let tubeLog = null;
 class Acc {
   constructor() { this.p = []; this.n = []; this.u = []; this.c = []; this.i = []; }
   v(x, y, z, nx, ny, nz, u, v, c = 1, g = c, b = c) { this.p.push(x, y, z); this.n.push(nx, ny, nz); this.u.push(u, v); this.c.push(c, g, b); return this.p.length / 3 - 1; }
@@ -61,6 +62,7 @@ class Acc {
   }
   /* a tube along points [x, y, z, radius] */
   tube(pts, sides = 6, s = 1, tint = [1, 1, 1], cap = false) {
+    if (tubeLog) tubeLog.push(pts);
     let prev = -1, len = 0;
     for (let k = 0; k < pts.length; k++) {
       const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)], d = V3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize(), sx = V3(0, 0, 1).cross(d); if (sx.lengthSq() < 0.01) sx.set(1, 0, 0).cross(d); sx.normalize(); const sy = d.clone().cross(sx), q = pts[k];
@@ -455,6 +457,45 @@ function makeRice(group) {
     const m = new THREE.Mesh(a.geo(), k === 3 ? ripe : green); m.receiveShadow = true; group.add(m); st.rice.push({ m, x: fx, z: fz });
   }
 }
+/* a smooth patch: f(u, v) -> [x, y, z] with u, v in 0..1, normals from the shape itself, colour from col(u, v) */
+function patch(a, nu, nv, f, col, flip = 1) {
+  const at = a.p.length / 3, e = 0.004;
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    const u = i / nu, v = j / nv, q = f(u, v), a1 = f(Math.max(0, u - e), v), a2 = f(Math.min(1, u + e), v), b1 = f(u, Math.max(0, v - e)), b2 = f(u, Math.min(1, v + e)), n = V3(a2[0] - a1[0], a2[1] - a1[1], a2[2] - a1[2]).cross(V3(b2[0] - b1[0], b2[1] - b1[1], b2[2] - b1[2])).multiplyScalar(flip); if (n.lengthSq() < 1e-14) n.set(0, 1, 0); n.normalize();
+    a.v(q[0], q[1], q[2], n.x, n.y, n.z, u, v, ...col(u, v));
+  }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const p = at + j * (nu + 1) + i, q = p + nu + 1; if (flip > 0) a.quad(p, p + 1, q + 1, q); else a.quad(p, q, q + 1, p + 1); }
+}
+const CANVAS = [[0.5, 0.085, 0.06], [0.62, 0.36, 0.09], [0.05, 0.26, 0.27], [0.055, 0.13, 0.3], [0.66, 0.6, 0.48], [0.5, 0.2, 0.09]], CREAM = [0.68, 0.63, 0.52];      // canvas that has been in the sun for a few seasons
+/* beach umbrella: eight canvas panels that sag between the ribs, a loose valance, ribs and struts underneath, a wooden pole; it leans a little */
+function beachUmbrella(P, w, l, c) {
+  const N = 8, R = 1.42, H = 2.5, TL = 0.13, ct = Math.cos(TL), st = Math.sin(TL), lean = q => { const y = q[1] - 1.9; return [q[0] * ct + y * st, 1.9 + y * ct - q[0] * st, q[2]]; }, wood = [0.72, 0.52, 0.34], col = CANVAS[c % 6];
+  const rib = (t, a) => { const r = R * Math.sin(t * 1.25) / Math.sin(1.25); return [Math.cos(a) * r, H - 0.56 * Math.pow(t, 1.75), Math.sin(a) * r]; };
+  w.tube([[0, -0.35, 0, 0.027], [0, 1.9, 0, 0.026], [...lean([0, H - 0.03, 0]), 0.02]], 8, 0.5, wood); P.tube([[...lean([0, H - 0.02, 0]), 0.034], [...lean([0, H + 0.03, 0]), 0.03], [...lean([0, H + 0.1, 0]), 0.008]], 8, 1, [0.3, 0.2, 0.12], true); P.tube([[0, 1.7, 0, 0.04], [0, 1.78, 0, 0.04]], 8, 1, [0.25, 0.24, 0.22], true);
+  for (let k = 0; k < N; k++) {
+    const a0 = k / N * TAU, a1 = (k + 1) / N * TAU, tint = k % 2 && c % 3 !== 2 ? CREAM : col, m = [];
+    for (let i = 0; i <= 5; i++) { const q = rib(i / 5, a0); m.push([...lean([q[0] * 0.99, q[1] - 0.018, q[2] * 0.99]), 0.007]); } P.tube(m, 4, 1, [0.3, 0.28, 0.25]);
+    { const q = rib(0.55, a0); P.tube([[0, 1.74, 0, 0.006], [...lean([q[0], q[1] - 0.02, q[2]]), 0.006]], 4, 1, [0.3, 0.28, 0.25]); }
+    const pan = (f, t) => { const A = rib(t, a0), B = rib(t, a1), s = Math.sin(f * Math.PI), dy = -0.075 * s * t * t, k2 = 1 - 0.045 * s * t; return [(A[0] + (B[0] - A[0]) * f) * k2, A[1] + dy, (A[2] + (B[2] - A[2]) * f) * k2]; };      // flat between the ribs, hanging a little
+    const shade = f => 0.86 + 0.14 * Math.min(1, Math.min(f, 1 - f) * 9);                                  // the seam over the rib
+    patch(l, 8, 7, (f, t) => lean(pan(f, t)), (f, t) => tint.map(q => q * shade(f) * (0.9 + 0.1 * t)), -1);
+    patch(l, 12, 2, (f, t) => { const q = pan(f, 1), o = 1 + 0.012 * t * Math.sin(f * TAU * 2 + k); return lean([q[0] * o, q[1] - t * (0.1 + 0.045 * Math.abs(Math.sin(f * Math.PI * 3))), q[2] * o]); }, (f, t) => tint.map(q => q * shade(f) * (0.94 - 0.12 * t)), -1);
+  }
+}
+/* wooden sun lounger: slats on a frame, the back raised on a prop, a stitched cushion that follows the bend, a pillow and on some a towel */
+function sunLounger(w, l, c) {
+  const wood = [0.78, 0.56, 0.38], dark = [0.62, 0.44, 0.3], col = [CANVAS[3], CREAM, CANVAS[2], CANVAS[0]][c % 4], BK = 0.72, cb = Math.cos(BK), sb = Math.sin(BK), HZ = -0.28, Y = 0.33;
+  const along = s => s < 1.24 ? [Y, 0.96 - s] : (() => { const d = s - 1.24, b = Math.min(1, d / 0.16), e = d - 0.08 * b * (2 - b) * 0.6; return [Y + Math.max(0, e) * sb * (0.5 + 0.5 * b), HZ - d * (1 - (1 - cb) * b)]; })();       // height and place s metres from the foot end
+  for (const a of [-0.31, 0.31]) { w.box(a - 0.022, Y - 0.1, HZ - 0.62, a + 0.022, Y - 0.02, 0.98, 1.7, null, wood); for (const z of [-0.78, 0.82]) w.box(a - 0.03, -0.12, z - 0.035, a + 0.03, Y - 0.1, z + 0.035, 1.7, null, dark); w.tube([[a * 0.93, Y - 0.02, HZ, 0.02], [a * 0.93, Y + 0.72 * sb, HZ - 0.72 * cb, 0.02]], 5, 0.8, wood, true); w.tube([[a * 0.8, Y - 0.04, HZ - 0.6, 0.014], [a * 0.8, Y + 0.44 * sb - 0.01, HZ - 0.44 * cb, 0.014]], 5, 0.8, dark); }
+  for (let i = 0; i < 13; i++) { const z = 0.93 - i * 0.098; w.box(-0.32, Y - 0.025, z - 0.034, 0.32, Y - 0.003, z + 0.034, 1.7, null, wood); } for (const z of [-0.78, 0.82]) w.box(-0.29, 0.1, z - 0.018, 0.29, 0.15, z + 0.018, 1.7, null, dark);
+  for (let i = 0; i < 7; i++) { const d = 0.08 + i * 0.1; w.tube([[-0.3, Y + d * sb - 0.012, HZ - d * cb, 0.022], [0.3, Y + d * sb - 0.012, HZ - d * cb, 0.022]], 4, 0.8, wood, true); }
+  /* a cushion between s0 and s1: rounded edges, a stitched line every `st` metres */
+  const cush = (s0, s1, hw, th, lift, st, tint, stripes) => patch(l, 28, Math.round((s1 - s0) / 0.03), (u, v) => {
+    const s = s0 + (s1 - s0) * v, a = u * TAU, ca = Math.cos(a), sa = Math.sin(a), sq = (q, p) => Math.sign(q) * Math.pow(Math.abs(q), p), end = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(v * 2 - 1), 22)), 0.5), pin = st ? 1 - 0.3 * Math.pow(Math.abs(Math.cos(s / st * Math.PI)), 10) : 1;
+    const [y0, z0] = along(s), [y1, z1] = along(s + 0.01), dl = Math.hypot(y1 - y0, z1 - z0) || 1, ny = -(z1 - z0) / dl, nz = (y1 - y0) / dl, h = lift + th + sq(sa, 0.55) * th * end * pin; return [sq(ca, 0.4) * hw * (0.96 + 0.04 * end), y0 + ny * h, z0 + nz * h]; },
+    (u, v) => { const s = s0 + (s1 - s0) * v, x = Math.cos(u * TAU), k = st ? 0.8 + 0.2 * Math.min(1, Math.abs(((s / st) % 1) - 0.5) < 0.42 ? 1 : 0.4) : 1; return (stripes && Math.abs(((s * stripes) % 1) - 0.5) > 0.27 ? CANVAS[3] : tint).map(q => q * k * (Math.sin(u * TAU) < -0.3 ? 0.7 : 1) * (Math.abs(x) > 2 ? 0 : 1)); }, 1);
+  cush(0.02, 1.93, 0.3, 0.036, 0.002, 0.24, col); cush(1.6, 1.88, 0.2, 0.045, 0.07, 0, c % 4 === 1 ? CANVAS[2] : CREAM); if (c % 2) cush(0.25, 1.15, 0.31, 0.007, 0.076, 0, CREAM, 6);
+}
 /* ---- the things of the ghat, the resorts and the beach: made of simple shapes, one model per kind and colour ---- */
 function decor(k, c) {
   const M = {}, A = n => M[n] || (M[n] = new Acc()), P = A('paint'), col = PAPER[c % 6], WH = [0.78, 0.78, 0.74], U0 = [[0, 0], [0, 0], [0, 0], [0, 0]]; seed = 60 + c * 7 + k.length;
@@ -466,8 +507,7 @@ function decor(k, c) {
     for (let i = 0; i < 8; i++) { const x0 = -1.45 + i * 0.3625, x1 = x0 + 0.3625, t = i % 2 ? WH : col, sg = q => 0.09 * Math.sin(Math.PI * (q + 1.45) / 2.9); l.face([[x0, 2.06 - sg(x0), 1.05], [x1, 2.06 - sg(x1), 1.05], [x1, 2.5 - sg(x1), -0.85], [x0, 2.5 - sg(x0), -0.85]], U0, [1, 1, 1, 1], t); l.face([[x0, 1.84 - sg(x0), 1.07], [x1, 1.84 - sg(x1), 1.07], [x1, 2.06 - sg(x1), 1.05], [x0, 2.06 - sg(x0), 1.05]], U0, [0.9, 0.9, 0.9, 0.9], t); }
     if (c % 3 === 0) for (let i = 0; i < 22; i++) ball(P, -0.95 + (i % 7) * 0.31 + rnd(-0.04, 0.04), 1.07 + (i > 13 ? 0.2 : 0), -0.3 + (i % 14 > 6 ? 0.34 : 0) + rnd(-0.03, 0.03), 0.14, i % 5 ? [0.13, 0.27, 0.03] : [0.4, 0.3, 0.05], 1.15); else if (c % 3 === 1) for (let i = 0; i < 18; i++) { const x = -1.1 + (i % 6) * 0.38, z = -0.45 + (i / 6 | 0) * 0.32; P.box(x, 0.95, z, x + rnd(0.16, 0.26), 0.95 + rnd(0.06, 0.2), z + rnd(0.12, 0.2), 1, null, PAPER[(i * 5 + c) % 6].map(q => 0.1 + q * 0.5)); } else { for (let i = 0; i < 9; i++) l.face([[-1.1 + i * 0.25, 1.35 + (i % 2) * 0.05, 0.62], [-0.88 + i * 0.25, 1.35 + (i % 2) * 0.05, 0.62], [-0.88 + i * 0.25, 1.98, 0.62], [-1.1 + i * 0.25, 1.98, 0.62]], U0, [1, 1, 1, 1], PAPER[(i + c) % 6].map(q => 0.08 + q * 0.6)); for (let i = 0; i < 14; i++) ball(P, rnd(-1, 1), 1, rnd(-0.4, 0.35), rnd(0.06, 0.1), [0.75, 0.6, 0.45], 0.7); } }
   else if (k === 'van') { const w = A('w_planks'); w.box(-0.55, 0.62, -0.35, 0.55, 0.68, 1.2, 1.7); for (const a of [-0.53, 0.53]) P.box(a - 0.02, 0.5, -0.35, a + 0.02, 0.63, 1.2, 1, null, col); for (const a of [-0.5, 0.5]) wheel(a, 0.34, 0.75, 0.33); wheel(0, 0.34, -1.1, 0.33); P.tube([[0, 0.34, -1.1, 0.025], [0, 0.95, -0.95, 0.025]], 5, 1, col); P.tube([[0, 0.9, -0.96, 0.022], [0, 0.62, -0.3, 0.022]], 5, 1, col); P.tube([[0, 0.75, -0.92, 0.022], [0, 0.35, -0.3, 0.022], [0, 0.4, 0.7, 0.022]], 5, 1, col); P.tube([[-0.28, 1.02, -0.8, 0.016], [0, 0.98, -0.97, 0.018], [0.28, 1.02, -0.8, 0.016]], 5, 1, [0.35, 0.35, 0.35]); P.box(-0.1, 0.86, -0.5, 0.1, 0.92, -0.22, 1, null, [0.05, 0.03, 0.02]); P.tube([[0, 0.5, -0.36, 0.02], [0, 0.88, -0.36, 0.02]], 5, 1, [0.3, 0.3, 0.3]); }
-  else if (k === 'umbrella') { P.tube([[0, -0.3, 0, 0.03], [0, 2.55, 0, 0.025]], 6, 1, [0.7, 0.68, 0.62], true); const l = A('cloth'); for (let i = 0; i < 10; i++) { const a = i / 10 * TAU, b = (i + 1) / 10 * TAU, q = (w, r, y) => [Math.cos(w) * r, y, Math.sin(w) * r], t = i % 2 ? WH : col; l.face([q(b, 1.45, 2.02), q(a, 1.45, 2.02), q(a, 0.7, 2.38), q(b, 0.7, 2.38)], U0, [0.95, 0.95, 1, 1], t); l.face([q(b, 0.7, 2.38), q(a, 0.7, 2.38), [0, 2.52, 0]], U0, [1, 1, 1], t); l.face([q(b, 1.47, 1.85), q(a, 1.47, 1.85), q(a, 1.45, 2.02), q(b, 1.45, 2.02)], U0, [0.85, 0.85, 0.95, 0.95], t); } }
-  else if (k === 'lounger') { const w = A('w_planks'), l = A('cloth'); for (const a of [-0.3, 0.3]) { w.box(a - 0.03, 0.28, -0.35, a + 0.03, 0.34, 0.95, 1.7); for (const b of [-0.3, 0.85]) w.box(a - 0.03, -0.05, b - 0.03, a + 0.03, 0.3, b + 0.03, 1.7); } l.box(-0.32, 0.34, -0.35, 0.32, 0.4, 0.95, 1, null, col); l.face([[-0.32, 0.4, -0.35], [0.32, 0.4, -0.35], [0.32, 0.86, -0.92], [-0.32, 0.86, -0.92]], U0, [1, 1, 1, 1], col); l.face([[-0.32, 0.84, -0.87], [0.32, 0.84, -0.87], [0.32, 0.97, -0.99], [-0.32, 0.97, -0.99]], U0, [1, 1, 1, 1], WH); }
+  else if (k === 'umbrella') beachUmbrella(P, A('w_planks'), A('cloth'), c); else if (k === 'lounger') sunLounger(A('w_planks'), A('cloth'), c);
   else if (k === 'coconuts') for (const [n, r, y] of [[15, 0.62, 0.13], [10, 0.42, 0.34], [5, 0.2, 0.53], [7, 0.24, 0.13], [1, 0, 0.7]]) for (let i = 0; i < n; i++) { const a = i / n * TAU + y * 9; ball(P, Math.cos(a) * r * 1.15 + rnd(-0.03, 0.03), y, Math.sin(a) * r + rnd(-0.03, 0.03), 0.145, rnd() < 0.8 ? [0.14 * rnd(0.8, 1.3), 0.28 * rnd(0.8, 1.2), 0.03] : [0.42, 0.28, 0.06], 1.12); }
   else if (k === 'drum') P.tube([[0, 0, 0, 0.28], [0, 0.04, 0, 0.3], [0, 0.28, 0, 0.3], [0, 0.31, 0, 0.315], [0, 0.34, 0, 0.3], [0, 0.58, 0, 0.3], [0, 0.61, 0, 0.315], [0, 0.64, 0, 0.3], [0, 0.86, 0, 0.29], [0, 0.9, 0, 0.2]], 16, 1, [0.02, 0.12, 0.42], true);
   else if (k === 'nets') { const l = A('cloth'); for (let i = 0; i < 16; i++) for (let j = 0; j < 5; j++) { const q = (I2, J2) => { const a = I2 / 16 * TAU, u = J2 / 5, n = 1 + 0.16 * Math.sin(I2 * 2.6 + J2 * 1.9) + 0.1 * Math.sin(I2 * 5.1); return [Math.cos(a) * Math.cos(u * 1.57) * 1.05 * n, Math.sin(u * 1.57) * 0.55 * (0.85 + 0.2 * Math.sin(I2 * 1.7)), Math.sin(a) * Math.cos(u * 1.57) * 0.72 * n]; }, t = (i + j) % 3 ? [0.03, 0.16, 0.13] : [0.05, 0.22, 0.2]; l.face([q(i + 1, j), q(i, j), q(i, j + 1), q(i + 1, j + 1)], U0, [0.8, 0.8, 1, 1], t); } for (let i = 0; i < 9; i++) ball(P, rnd(-0.8, 0.8), rnd(0.3, 0.52), rnd(-0.4, 0.4), 0.07, [0.8, 0.25, 0.03]); }
@@ -655,6 +695,8 @@ function makeChute(ally) {
   }
   const [c, l, m1, m2] = chuteG[ally], g = new THREE.Group(), top = new THREE.Mesh(c, m1); top.castShadow = true; g.add(top, new THREE.Mesh(l, m2)); return g;
 }
-const API = { kit: { Acc, cutTex, canvas2, sway, calm, clearView, frontNormals, SKYF, uT, uSun }, low: false, set clear(v) { uClear.value = v; }, init, load, makePlane, makeChute, build, update, SUN, get ready() { return done; }, get env() { return envRT ? envRT.texture : null; }, get sky() { return sky; }, st, sets };
+/* the stems a kind of tree is drawn with, as lists of [x, y, z, radius]: tools/build-shapes.mjs writes them into shapes.js, so that bullets meet the same trunk you see */
+function stems(k, v) { tubeLog = []; try { if (k === 'palm') palmGeo(v, 0); else if (k === 'supari') supariGeo(); else if (k === 'banana') bananaGeo(0); else treeGeo(k, v, 0); return tubeLog; } finally { tubeLog = null; } }
+const API = { stems, kit: { Acc, cutTex, canvas2, sway, calm, clearView, frontNormals, SKYF, uT, uSun }, low: false, set clear(v) { uClear.value = v; }, init, load, makePlane, makeChute, build, update, SUN, get ready() { return done; }, get env() { return envRT ? envRT.texture : null; }, get sky() { return sky; }, st, sets };
 return API;
 })();
