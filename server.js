@@ -186,12 +186,28 @@ function sendInv(e) {
 }
 
 /* ================= BOTS ================= */
+/* Bot levels, so a team is not four times the same player.
+   aim: hit chance · react: reaction time (higher = slower) · turn: how fast it turns (rad/s) · head: headshot chance · cover: how often it takes a fight from cover
+   retreat: runs away below this health · swarm: also runs when outnumbered · lean: how often it peeks a corner by leaning · hide: how long it stays down between peeks
+   moves: peeks from one cover before it goes to another · alert: takes cover already when it only hears an enemy close by */
+const SKILL = [
+  { id: 0, name: 'rookie',  aim: 0.68, react: 1.6,  turn: 4.5, head: 0.03, cover: 0.3,  retreat: 18, swarm: false, lean: 0,    hide: 1.4, moves: 9, alert: false },
+  { id: 1, name: 'regular', aim: 1.0,  react: 1.0,  turn: 7,   head: 0.07, cover: 0.85, retreat: 28, swarm: true,  lean: 0.35, hide: 1.0, moves: 4, alert: false },
+  { id: 2, name: 'pro',     aim: 1.22, react: 0.65, turn: 10,  head: 0.12, cover: 1,    retreat: 35, swarm: true,  lean: 0.75, hide: 0.7, moves: 3, alert: true },
+];
+const SKILL_MIX = [1, 2, 1];                                        // rookies : regulars : pros
+function botSkill(team) {                                           // two-team modes: both teams get the same mix. Classic (many small squads): by chance
+  if (br()) { const r = Math.random() * 4; return SKILL[r < 1 ? 0 : r < 3 ? 1 : 2]; }
+  const have = SKILL.map(s => ents.filter(e => e.bot && e.team === team && e.sk === s).length / SKILL_MIX[s.id]);
+  return (Math.random() < 0.5 ? [1, 2, 0] : [2, 1, 0]).map(i => SKILL[i]).reduce((a, s) => have[s.id] < have[a.id] ? s : a);
+}
 function addBot(team) {
   const used = new Set(ents.map(e => e.name));
   const name = [...(teamSize() === 4 && BOT_NAMES[team] || []), ...BOT_NAMES.flat()].find(n => !used.has(n)) || ('Bot' + nextId);
-  const b = mkEnt(name, team, true);
-  Object.assign(b, { target: null, visible: false, reactT: 0, scanT: rand(0, 0.2), lastKnown: { x: 0, z: 0 }, lastSeen: -99, path: [], pathT: 0, idleT: 0,
-    strafe: 1, strafeT: 0, burstLeft: 0, pauseT: 0, fireCD: 0, nadeCD: rand(8, 20), moloCD: rand(6, 20), stuckT: 0, sx: 0, sz: 0, sT: 0, diff: rand(0.85, 1.15), lootGoal: null, lootT: 0, goKey: '' });
+  const b = mkEnt(name, team, true), sk = botSkill(team);
+  Object.assign(b, { sk, target: null, visible: false, reactT: 0, scanT: rand(0, 0.2), lastKnown: { x: 0, z: 0 }, lastSeen: -99, path: [], pathT: 0, idleT: 0,
+    strafe: 1, strafeT: 0, burstLeft: 0, pauseT: 0, fireCD: 0, nadeCD: rand(8, 20), moloCD: rand(6, 20), stuckT: 0, sx: 0, sz: 0, sT: 0, lootGoal: null, lootT: 0, goKey: '' });
+  b.diff = sk.aim * rand(0.93, 1.07);
   botRole(b); ents.push(b);
   if (tactical() && state === 'playing') { b.alive = false; b.inv = newInv(); botReset(b); }       // a bot that fills a seat in the middle of a Classic round waits for the next round
   else respawn(b);
@@ -209,7 +225,8 @@ function balanceBots() {
     while (bots.length < want) bots.push(addBot(team));
   }
 }
-function botMuzzle(b) { const s = -Math.sin(b.yaw), c = -Math.cos(b.yaw); return [b.x + s * 0.95 + Math.cos(b.yaw) * 0.05, b.y + 1.2, b.z + c * 0.95 - Math.sin(b.yaw) * 0.05]; }
+function botMuzzle(b) { const s = -Math.sin(b.yaw), c = -Math.cos(b.yaw), side = 0.05 + b.lean * LEAN_EYE; return [b.x + s * 0.95 + Math.cos(b.yaw) * side, b.y + eyeH(b) - 0.15, b.z + c * 0.95 - Math.sin(b.yaw) * side]; }
+const leanX = (e, k) => e.x + Math.cos(e.yaw) * e.lean * k, leanZ = (e, k) => e.z - Math.sin(e.yaw) * e.lean * k;      // where a leaning body / eye really is
 /* bots use the same weapons as the match loadout. [near, far, maxFire]: back off under `near`, walk closer beyond `far`, shoot up to `maxFire` metres.
    BOT_HIT: [base, per-metre loss, min, max] hit chance. Bot damage is scaled down so they stay beatable. */
 const SHOT_HEARD = { rifle: 72, ak47: 75, uzi: 52, shotgun: 60, sniper: 100 };                  // how far a shot is heard (metres)
@@ -224,12 +241,15 @@ function botShoot(b, t, d) {
     return;
   }
   if (gunLoot(b)) { if ((b.inv.mag[W.id] | 0) <= 0) return; b.inv.mag[W.id]--; }     // Classic with gun loot: bots count their bullets too
-  const [mx, my, mz] = botMuzzle(b);
+  const ex0 = leanX(b, LEAN_EYE), ey0 = b.y + eyeH(b), ez0 = leanZ(b, LEAN_EYE);       // the line of sight is the one from the eyes (round a corner the muzzle would still be in the wall)
+  let [mx, my, mz] = botMuzzle(b); if (!hasLOS(ex0, ey0, ez0, mx, my, mz)) { mx = ex0; my = ey0 - 0.15; mz = ez0; }
   hearSound(mx, my, mz, b.team, SHOT_HEARD[W.id] || 70, 'shot', b.id, 2);
-  const tx = t.x, ty = t.y + midH(t), tz = t.z;
+  const tx = leanX(t, LEAN_HIT), tz = leanZ(t, LEAN_HIT); let ty = t.y + midH(t);
+  const clear = y => hasLOS(ex0, ey0, ez0, tx, y, tz) && !smokeBlocks(R.smokes, T, ex0, ey0, ez0, tx, y, tz);
+  let open = clear(ty); if (!open && !t.prone && !t.knocked && clear(t.y + t.h - 0.2)) { ty = t.y + t.h - 0.2; open = true; }      // only the head shows over the cover: aim for that
   const moving = Math.hypot(t.vx, t.vz) > 1.5, H = BOT_HIT[W.id] || BOT_HIT.rifle;
-  let p = clamp(H[0] - d * H[1], H[2], H[3]) * b.diff; if (moving) p *= 0.72; if (t.crouch) p *= 0.85; if (t.prone) p *= 0.8; p *= b.speed < 0.6 ? 1.12 : b.speed > 3 ? 0.82 : 1;     // standing still shoots better than running
-  const los = hasLOS(mx, my, mz, tx, ty, tz) && !smokeBlocks(R.smokes, T, mx, my, mz, tx, ty, tz), n = W.pellets || 1, dmgMul = W.id === 'sniper' ? 0.5 : 0.33;
+  let p = clamp(H[0] - d * H[1], H[2], H[3]) * b.diff; if (moving) p *= 0.72; if (t.crouch) p *= 0.85; if (t.prone) p *= 0.8; p *= b.speed < 0.6 ? 1.12 : b.speed > 3 ? 0.82 : 1; p = Math.min(p, 0.9);     // standing still shoots better than running
+  const los = open, n = W.pellets || 1, dmgMul = W.id === 'sniper' ? 0.5 : 0.33;
   let total = 0, anyHead = false;
   for (let i = 0; i < n; i++) {
     const hit = los && Math.random() < p;
@@ -242,7 +262,7 @@ function botShoot(b, t, d) {
     }
     bcast({ type: 'shot', id: b.id, w: wi, n: i, a: [rnd2(mx), rnd2(my), rnd2(mz)], b: [rnd2(ex), rnd2(ey), rnd2(ez)], k: kind });
     if (hit) {
-      const head = Math.random() < 0.07; let mul = 1; if (W.falloff) mul = clamp(1 - (d - W.falloff[0]) / (W.falloff[1] - W.falloff[0]), W.falloff[2], 1);
+      const head = Math.random() < b.sk.head; let mul = 1; if (W.falloff) mul = clamp(1 - (d - W.falloff[0]) / (W.falloff[1] - W.falloff[0]), W.falloff[2], 1);
       total += W.dmg * dmgMul * (head ? W.head : 1) * mul; anyHead = anyHead || head;
     }
   }
@@ -262,7 +282,9 @@ function followPath(b, speed) {
    · Classic: while their team has fewer players than the enemy they HOLD (wait in cover, let the enemy come); once they are ahead (or the round is old) they PUSH.
    · they only know what a person would know: what they see (field of view, walls, smoke) and what they hear (footsteps, shots, blasts through walls). Heard / seen enemies
      become "intel" the whole squad shares (a spot + how unsure it is); with ENEMY MARKERS on they also get the markers' information (enemies within 55 m).
-   · fights: peek-and-hide from cover instead of strafing in the open; low health = more hiding. A teammate goes down: the closest bot throws a smoke on them, then revives. */
+   · levels: rookie / regular / pro (SKILL): aim, reaction, turning, how well they use cover, when they run.
+   · fights: first get behind something, then peek (stand up, lean or step out), shoot, get down, change place. Low on health or outnumbered: run out of sight, through a door or a window.
+   · a teammate goes down: the closest bot throws a smoke on them, waits behind cover for it, then revives. A knocked bot crawls out of sight. */
 const BOT_RUN = 5.2, BOT_SPRINT = 7.4, BOT_WALK = 3.0, BOT_SNEAK = 2.4;           // metres a second (people: 5.3 run, 8.2 sprint, 2.6 crouch-walk)
 const BOT_FOV = 1.25, INTEL_LIFE = 14, HOLD_FIRST = 70, PUSH_AFTER = 130, ASSAULT_W = { rifle: 4, ak47: 3, uzi: 2.2, shotgun: 1.4 }, SIDEARM = ['uzi', 'rifle', 'ak47', 'shotgun'];
 function botRole(b) {                                                   // what this bot plays: sets b.role and b.wpns (primary first, sidearm second)
@@ -279,8 +301,9 @@ function botRelease(b) { if (b.spotI >= 0 && R.claim.get(b.spotI) === b.id) R.cl
 function botReset(b) {                                                  // (re)spawn: forget everything
   botRelease(b);
   Object.assign(b, { target: null, visible: false, path: [], burstLeft: 0, idleT: rand(0.2, 1.5), reactT: 0, stuckT: 0, lootGoal: null, lootT: 0, goKey: '',
-    spot: null, spotI: -1, spotT: 0, spotKey: '', legs: null, legI: 0, legKey: '', legT: 0, regroup: false, cs: 'hide', csT: rand(0.3, 1), cover: null, coverT: -9, coverG: [0, 0], alertT: -9, alertYaw: 0,
-    wphase: rand(0, 6), settleT: 0, wsT: -9, navFail: 0, skipSpots: new Set(), hurtAcc: 0, lastHurtT: -9, fightClose: false, smokeWait: -9, lastSeen: -99 });
+    spot: null, spotI: -1, spotT: 0, spotKey: '', legs: null, legI: 0, legKey: '', legT: 0, regroup: false, cs: 'hide', csT: rand(0.3, 1), cover: null, coverT: -9, 
+    wphase: rand(0, 6), settleT: 0, wsT: -9, navFail: 0, skipSpots: new Set(), hurtAcc: 0, lastHurtT: -9, fightClose: false, lastSeen: -99,
+    peeks: 0, blind: 0, peekT: -9, lean: 0, flee: null, fleeT: 0, fleeCD: 0, fleeN: 0, vault: null, shelter: null, useCover: false, fightT: -9, alertUntil: 0, alertCD: 0, crawlT: 0, hideAt: null });
   botStance(b, 0);
 }
 
@@ -467,41 +490,187 @@ function botStep(b, spd) {                                              // the v
 const botArrived = b => !b.legs || b.legI >= b.legs.length;
 
 /* ---- fighting from cover ---- */
-function botFindCover(b, gx, gz, near, maxFire) {                       // { hx, hz: a hiding place, px, pz: where you step out to shoot }
-  const gy = S.heightAt(gx, gz) + 1.4; let best = null, bs = 1e9;
-  for (let i = 0; i < 14; i++) {
-    const a = Math.random() * Math.PI * 2, r = rand(2.5, 11), hx = b.x + Math.cos(a) * r, hz = b.z + Math.sin(a) * r;
-    if (Math.abs(hx) > S.HALF - 3 || Math.abs(hz) > S.HALF - 3 || S.blockedAt(hx, hz)) continue;
-    const dT = Math.hypot(hx - gx, hz - gz); if (dT < near + 2 || dT > maxFire - 4) continue;
-    const hy = S.heightAt(hx, hz); if (hasLOS(hx, hy + 1.1, hz, gx, gy, gz) || !S.lineClear(b.x, b.z, hx, hz)) continue;           // you must not be seen there
-    const ux = (gx - hx) / dT, uz = (gz - hz) / dT;
-    for (const sg of [1, -1]) {
-      const k = rand(1.4, 2.6) * sg, px = hx - uz * k, pz = hz + ux * k;
-      if (S.blockedAt(px, pz) || !S.lineClear(hx, hz, px, pz) || !hasLOS(px, S.heightAt(px, pz) + 1.6, pz, gx, gy, gz)) continue;   // ...but one step sideways you see them
-      const cost = Math.hypot(hx - b.x, hz - b.z) + Math.abs(dT - 24) * 0.25 + Math.random() * 3; if (cost < bs) { bs = cost; best = { hx, hz, px, pz }; } break;
+const standable = (x, z) => { if (Math.abs(x) > S.HALF - 2 || Math.abs(z) > S.HALF - 2) return false; const y = S.heightAt(x, z), e = { x, z, y: groundAt({ x, y: y + 0.2, z }), h: 1.8, r: 0.4 }; resolve(e); return Math.abs(e.x - x) < 0.05 && Math.abs(e.z - z) < 0.05; };
+const floorY = (x, z) => groundAt({ x, y: S.heightAt(x, z) + 0.2, z });
+function walkable(b, x, z, max) {                                      // can the bot get there without a long way round?
+  const d = Math.hypot(x - b.x, z - b.z); if (d < 2.6 ? hasLOS(b.x, b.y + 0.5, b.z, x, b.y + 0.5, z) : S.lineClear(b.x, b.z, x, z)) return true;
+  const p = findPath(b.x, b.z, x, z, 1500); if (!p.length) return false;
+  let len = 0, px = b.x, pz = b.z; for (const n of p) { len += Math.hypot(n.x - px, n.z - pz); px = n.x; pz = n.z; }
+  return len < max && Math.hypot(px - x, pz - z) < 1.6;
+}
+/* { hx, hz: where you are hidden (crouched), px, pz, lean: where and how you look out again }. (gx, gy, gz) = the enemy's eyes */
+function botFindCover(b, gx, gy, gz, near, maxFire, hideOnly) {      // hideOnly: just somewhere to be out of sight, no need to see out of it
+  const now = Math.hypot(b.x - gx, b.z - gz), minD = Math.min(near, 5), found = [], a0 = Math.random() * 6.283, leans = Math.random() < b.sk.lean;
+  const spots = [[b.x, b.z, 0]];
+  for (const r of [1.3, 2.5, 4, 6, 8.5]) for (let i = 0; i < 12; i++) { const a = a0 + i * 0.5236 + r; spots.push([b.x + Math.cos(a) * r, b.z + Math.sin(a) * r, r]); }
+  for (const [hx, hz, r] of spots) {                                 // nearest first
+    if (found.length && r > found[0].r + 2.5) break;
+    const dT = Math.hypot(hx - gx, hz - gz); if (dT < minD || dT > maxFire - 2 || dT < Math.min(now, 20) - 5) continue;           // (you do not run at the enemy to get to cover)
+    if (!standable(hx, hz)) continue;
+    const hy = floorY(hx, hz), ux = (gx - hx) / dT, uz = (gz - hz) / dT, rx = -uz, rz = ux;                                  // r = to the right when facing the enemy
+    if ([0, 0.33, -0.33].some(k => hasLOS(gx, gy, gz, hx + rx * k, hy + 1.15, hz + rz * k))) continue;                       // hidden: head and both shoulders
+    const sees = (x, z) => hasLOS(x, hy + 1.65, z, gx, gy, gz);
+    let peek = hideOnly ? { px: hx, pz: hz, lean: 0 } : null;
+    if (!peek && sees(hx, hz)) peek = { px: hx, pz: hz, lean: 0 };                                                                    // low cover: just stand up
+    if (!peek) for (const k of [0, 0.4, 0.8, 1.3, 1.9, 2.6]) {                                                                          // else a corner: lean around it, or step out
+      for (const sg of [1, -1]) {
+        if (peek) break;
+        const px = hx + rx * sg * k, pz = hz + rz * sg * k; if (k && (!standable(px, pz) || !hasLOS(hx, hy + 0.6, hz, px, hy + 0.6, pz))) continue;
+        if (leans) { const ex = px + rx * sg * LEAN_EYE, ez = pz + rz * sg * LEAN_EYE; if (hasLOS(px, hy + 1.6, pz, ex, hy + 1.6, ez) && sees(ex, ez)) peek = { px, pz, lean: sg }; }
+        else if (k && sees(px, pz)) peek = { px, pz, lean: 0 };
+      }
+      if (peek) break;
+    }
+    if (!peek || !walkable(b, hx, hz, r * 1.6 + 4)) continue;
+    found.push({ hx, hz, ...peek, r, cost: r + Math.abs(dT - clamp(24, minD, maxFire - 4)) * 0.12 + Math.random() * 1.5 });
+    if (found.length >= 4) break;
+  }
+  return found.sort((p, q) => p.cost - q.cost)[0] || null;
+}
+function botMoveTo(b, x, z, m, spd, key) {                            // the velocity towards (x, z): straight when close, else along a path. false = there
+  const dx = x - b.x, dz = z - b.z, d = Math.hypot(dx, dz); if (d <= 0.3) return false;
+  let v = null; if (d > 2.6 && !S.lineClear(b.x, b.z, x, z)) { botGoTo(b, key, x, z); v = botStep(b, spd); }
+  if (!v) { const s = Math.min(spd, d * 4 + 1); v = [dx / d * s, dz / d * s]; }
+  m.vx = v[0]; m.vz = v[1]; return true;
+}
+/* get behind something, crouch, look out (stand up / lean / step out), shoot, get down again, after a few times change place. false = no cover around */
+function botPeek(b, gx, gy, gz, dt, m, near, maxFire) {
+  if (b.y - S.heightAt(b.x, b.z) > 1.2) return false;
+  const sk = b.sk, low = b.hp < 38;
+  if (T - b.peekT > 2) b.cover = null;                                // a new fight
+  b.peekT = T;
+  let c = b.cover;
+  const moved = c && Math.hypot(gx - c.gx, gz - c.gz) > 6;            // the enemy went somewhere else
+  let seen = false; if (c && b.cs === 'hide' && T >= c.checkT) { c.checkT = T + 0.5; seen = hasLOS(gx, gy, gz, b.x, b.y + 1.15, b.z); }        // ...or can see me although I am down
+  const bad = !c || moved || seen || (b.cs === 'go' && T - c.t > 5);
+  if (bad || b.peeks >= sk.moves) {
+    if (T >= b.coverT) {
+      b.coverT = T + 1; const n = botFindCover(b, gx, gy, gz, near, maxFire);
+      if (n) { c = b.cover = Object.assign(n, { gx, gz, t: T, checkT: 0 }); b.cs = 'go'; b.peeks = 0; }
+      else if (bad) { b.cover = null; return false; }
+      else b.peeks = 0;
+    } else if (!c) return false;
+  }
+  const at = (x, z) => Math.hypot(x - b.x, z - b.z);
+  if (b.cs === 'go') {
+    if (at(c.hx, c.hz) < 0.55) { b.cs = 'hide'; b.csT = rand(0.25, 0.8) * sk.hide * (low ? 2.5 : 1); }
+    else { botMoveTo(b, c.hx, c.hz, m, BOT_RUN, 'v' + Math.round(c.hx) + ',' + Math.round(c.hz)); return true; }          // to cover first, standing and fast
+  }
+  if (b.cs === 'hide') {
+    m.stance = 1; botMoveTo(b, c.hx, c.hz, m, BOT_WALK, 'h'); b.csT -= dt;
+    if (b.csT <= 0) { b.cs = 'peek'; b.csT = rand(1.8, 3.2) * (low ? 0.55 : 1); b.peekHp = b.hp; }
+  } else {
+    const there = !botMoveTo(b, c.px, c.pz, m, BOT_RUN, 'p') || at(c.px, c.pz) < 0.4;
+    m.stance = 0; if (there) m.lean = c.lean;
+    b.csT -= there ? dt : dt * 0.3;
+    if (b.csT <= 0 || b.peekHp - b.hp > (sk.id === 2 ? 25 : 40)) {                                 // hit: down again (a pro at once)
+      b.cs = 'hide'; b.peeks++; b.csT = rand(0.3, 0.9) * sk.hide * (low ? 2.5 : 1);
+      b.blind = T - b.lastSeen > 2 ? b.blind + 1 : 0;                  // nobody to be seen twice in a row: waiting here is no use, go and look
+      if (b.blind >= 2 && !low) { b.blind = 0; b.cover = null; b.useCover = false; b.fightT = T + 3; return false; }
     }
   }
-  return best;
-}
-function botPeek(b, gx, gz, dt, m, near, maxFire) {                    // hide behind cover, step out, shoot a burst, hide again. false = no cover around
-  if (b.y - S.heightAt(b.x, b.z) > 1.2) return false;
-  if (!b.cover || (b.cs === 'hide' && T - b.coverT > 4) || Math.hypot(gx - b.coverG[0], gz - b.coverG[1]) > 10) { b.cover = botFindCover(b, gx, gz, near, maxFire); b.coverT = T; b.coverG = [gx, gz]; }
-  const c = b.cover; if (!c) return false;
-  const low = b.hp < 38; b.csT -= dt; let tx, tz;
-  if (b.cs === 'peek') {
-    tx = c.px; tz = c.pz; m.stance = 0;
-    if (b.csT <= 0 || (b.hurtAcc >= 2 && T - b.lastHurtT < 0.3)) { b.cs = 'hide'; b.csT = low ? rand(2.5, 4.5) : rand(0.8, 2.2); }
-  } else {
-    tx = c.hx; tz = c.hz; m.stance = 1;
-    if (b.csT <= 0 && Math.hypot(c.hx - b.x, c.hz - b.z) < 1.0) { b.cs = 'peek'; b.csT = low ? rand(0.6, 1.2) : rand(1.6, 3.2); b.coverT = T; }
-  }
-  const dx = tx - b.x, dz = tz - b.z, d = Math.hypot(dx, dz);
-  if (d > 0.35) { const s = Math.min(m.stance ? BOT_WALK : BOT_RUN, d * 4 + 1); m.vx = dx / d * s; m.vz = dz / d * s; }
   return true;
+}
+
+/* ---- running away ---- */
+function botThreats(b) {                                               // the enemies this bot knows to be around: seen or heard by the squad in the last seconds
+  const out = []; for (const [k, o] of R.intel[b.team]) if (typeof k === 'number' && !o.clr && T - o.t < 4 && Math.hypot(o.x - b.x, o.z - b.z) < 32) out.push(o);
+  return out;
+}
+const eyesAt = o => [o.x, floorY(o.x, o.z) + 1.6, o.z];
+const hiddenFrom = (th, x, y, z) => !th.some(o => hasLOS(...eyesAt(o), x, y, z));
+const threatDist = (th, x, z) => th.reduce((d, o) => Math.min(d, Math.hypot(o.x - x, o.z - z)), 99);
+function botScared(b, th) {                                            // low on health with enemies about, or more of them than of us
+  if (!th.length) return false;
+  const shot = T - b.lastDamageT < 4;
+  if (b.hp < b.sk.retreat && (shot || b.visible || threatDist(th, b.x, b.z) < 18)) return true;
+  if (!b.sk.swarm || b.hp > 75 || !(shot || b.visible)) return false;
+  const close = th.filter(o => Math.hypot(o.x - b.x, o.z - b.z) < 18).length; if (close < 2) return false;
+  let us = 1; for (const e of ents) if (e !== b && e.team === b.team && e.alive && !e.knocked && !e.away && Math.hypot(e.x - b.x, e.z - b.z) < 18) us++;
+  return close > us;
+}
+/* the windows of the ground floor you can climb through: a spot on either side of the wall (worked out once per map) */
+const windowCache = {};
+function windows() {
+  const id = S.map; if (windowCache[id]) return windowCache[id];
+  const raw = [];
+  for (const bd of S.buildings) if (bd.kind === 'tall') for (const o of bd.ops) if (o.y0 > 0.5 && o.y0 < 1.3) raw.push({ x: o.x, z: o.z, ax: o.alongX, sill: o.y0, fl: 0, off: bd.t / 2 + 0.65 });
+  if (S.island) for (const f of S.island.frames) if (!f.door && f.w >= 1 && f.y1 - f.y0 >= 0.9) raw.push({ x: f.x, z: f.z, ax: f.ax, sill: f.y0, fl: f.fl, off: 0.8 });
+  const out = [];
+  for (const w of raw) {
+    const sides = [1, -1].map(s => { const x = w.x + (w.ax ? 0 : s * w.off), z = w.z + (w.ax ? s * w.off : 0); return { x, z, y: groundAt({ x, y: w.fl + 0.3, z }) }; });
+    if (sides.some(p => { if (Math.abs(p.y - w.fl) > 0.9 || w.sill - p.y > 1.9) return true; const e = { x: p.x, z: p.z, y: p.y, h: 1.8, r: 0.4 }; resolve(e); return Math.hypot(e.x - p.x, e.z - p.z) > 0.05; })) continue;
+    if (!hasLOS(sides[0].x, w.sill + 0.35, sides[0].z, sides[1].x, w.sill + 0.35, sides[1].z)) continue;
+    out.push({ x: w.x, z: w.z, sill: w.sill, sides });
+  }
+  return (windowCache[id] = out);
+}
+/* where to run: away from the enemies and out of their sight, through a door (the path finder's way) or out of / into a window */
+function escapeSpot(b, th) {
+  const now = threatDist(th, b.x, b.z), c = [], zone = br() && R.zone && R.zone.b;
+  const rate = (x, z, run) => threatDist(th, x, z) * 0.6 - run * 0.5 + (hiddenFrom(th, x, floorY(x, z) + 1.15, z) ? 22 : 0);
+  const inZone = (x, z) => !zone || Math.hypot(x - zone.x, z - zone.z) < zone.r;
+  for (let i = 0; i < 36; i++) {
+    const a = rand(0, 6.283), r = rand(6, 26), x = b.x + Math.cos(a) * r, z = b.z + Math.sin(a) * r;
+    if (Math.abs(x) > S.HALF - 3 || Math.abs(z) > S.HALF - 3 || S.blockedAt(x, z) || !inZone(x, z) || threatDist(th, x, z) < now + 3) continue;
+    c.push({ x, z, score: rate(x, z, r) });
+  }
+  if (b.y - S.heightAt(b.x, b.z) < 1.2) for (const w of windows()) {
+    if (Math.abs(w.x - b.x) > 12 || Math.abs(w.z - b.z) > 12) continue;
+    const [p, q] = w.sides, from = Math.hypot(p.x - b.x, p.z - b.z) < Math.hypot(q.x - b.x, q.z - b.z) ? p : q, to = from === p ? q : p;
+    if (!inZone(to.x, to.z) || threatDist(th, from.x, from.z) < 4 || threatDist(th, to.x, to.z) < Math.min(now, 30) - 1) continue;
+    c.push({ x: to.x, z: to.z, win: { from, to, mx: w.x, mz: w.z, sill: w.sill }, score: rate(to.x, to.z, Math.hypot(from.x - b.x, from.z - b.z) + 2) + 9 });
+  }
+  c.sort((p, q) => q.score - p.score);
+  for (const s of c.slice(0, 6)) {
+    const g = s.win ? s.win.from : s, path = findPath(b.x, b.z, g.x, g.z, 4000);
+    if (!path.length && Math.hypot(g.x - b.x, g.z - b.z) > 2) continue;
+    if (path.slice(0, 3).some(n => threatDist(th, n.x, n.z) < Math.min(now, 9) - 1.5)) continue;                        // the way there must not lead past the enemy
+    return s;
+  }
+  return null;
+}
+function botRetreat(b, dt, m) {                                        // true = this is what the bot does now
+  let f = b.flee;
+  if (!f) {
+    if (T < b.fleeCD || T < b.fleeT) return false; b.fleeT = T + 0.3;
+    const th = botThreats(b); if (!botScared(b, th) || (b.visible && b.target && Math.hypot(b.target.x - b.x, b.target.z - b.z) < 6)) return false;       // face to face: fight
+    const s = escapeSpot(b, th); if (!s) { b.fleeCD = T + 2.5; return false; }
+    f = b.flee = { x: s.x, z: s.z, win: s.win || null, t0: T, hid: 0, n: ++b.fleeN }; b.cover = null; botRelease(b);
+  }
+  const done = cd => { b.flee = null; b.fleeCD = T + cd; return false; };
+  if (b.visible && b.target && Math.hypot(b.target.x - b.x, b.target.z - b.z) < (f.hid ? 40 : 5)) return done(f.hid ? 3 : 2);        // found again (or cornered): fight
+  if (T - f.t0 > 20) return done(5);
+  if (b.revive) cancelRevive(b);
+  if (b.heal && !f.hid) cancelHeal(b);
+  const spd = b.sk.id ? BOT_SPRINT * 0.92 : BOT_RUN;
+  const g = f.win ? f.win.from : f;
+  if (!f.hid && Math.hypot(g.x - b.x, g.z - b.z) > (f.win ? 0.55 : 0.9)) {
+    botGoTo(b, 'f' + f.n + (f.win ? 'w' : ''), g.x, g.z); let v = botStep(b, spd);
+    if (!v) { const dx = g.x - b.x, dz = g.z - b.z, d = Math.hypot(dx, dz) || 1; v = [dx / d * 3, dz / d * 3]; }
+    m.vx = v[0]; m.vz = v[1]; m.yaw = Math.atan2(-v[0], -v[1]); return true;
+  }
+  if (f.win) { b.vault = { t: 0, x0: b.x, y0: b.y, z0: b.z, ...f.win }; f.win = null; return true; }
+  if (!f.hid) f.hid = T;                                             // out of sight: stay down, watch where they are, patch up
+  m.stance = 1; const it = bestIntel(b); if (it) m.yaw = Math.atan2(-(it.x - b.x), -(it.z - b.z));
+  if (b.inv && !b.heal && b.hp < 75 && !b.visible && T - b.lastDamageT > 1.2) { const k = b.inv.med ? 'med' : b.inv.band ? 'band' : null; if (k) startHeal(b, k); }
+  if (b.heal) return true;
+  if ((T - f.hid > 2.5 && b.hp >= b.sk.retreat + 25) || T - f.hid > 7) return done(18);
+  return true;
+}
+function botVault(b, dt) {                                             // climbing through a window (the same move a person makes)
+  const v = b.vault; v.t += dt; const u = Math.min(1, v.t / 0.75), up = v.sill + 0.05, A = u < 0.5;
+  const x = A ? v.x0 + (v.mx - v.x0) * u * 2 : v.mx + (v.to.x - v.mx) * (u - 0.5) * 2, z = A ? v.z0 + (v.mz - v.z0) * u * 2 : v.mz + (v.to.z - v.mz) * (u - 0.5) * 2;
+  b.vx = (x - b.x) / dt; b.vz = (z - b.z) / dt; b.x = x; b.z = z; b.speed = Math.min(4, Math.hypot(b.vx, b.vz));
+  b.y = A ? v.y0 + (up - v.y0) * Math.min(1, u * 2.5) : up + (v.to.y - up) * (u - 0.5) * 2;
+  botStance(b, 1); b.lean = 0;
+  if (u >= 1) { b.vault = null; b.y = v.to.y; b.path = []; b.legKey = ''; }
 }
 
 function botCombat(b, t, vis, d, dt, m, sq) {
   if (b.heal) cancelHeal(b); if (b.revive) cancelRevive(b);
+  if (T - b.fightT > 4) b.useCover = Math.random() < b.sk.cover;      // decided once per fight
+  b.fightT = T;
   const gx = vis ? t.x : b.lastKnown.x, gz = vis ? t.z : b.lastKnown.z, dx = gx - b.x, dz = gz - b.z, wantYaw = Math.atan2(-dx, -dz);
   m.yaw = wantYaw;
   if (b.wpns.length > 1 && T >= b.wpnReady && T - b.wsT > 1.5) {          // sniper: sidearm when it gets close, sniper again when it is far
@@ -516,31 +685,41 @@ function botCombat(b, t, vis, d, dt, m, sq) {
     if (b.moloCD <= 0 && b.molos > 0 && d > 9 && d < 26 && !t.knocked) { botNade(b, t, d, 'molo'); b.moloCD = rand(25, 50); R.nadeT[b.team] = T; }
     else if (b.nadeCD <= 0 && d > 12 && d < 28 && (!C || b.nades > 0)) { botNade(b, t, d); b.nadeCD = rand(18, 35); R.nadeT[b.team] = T; }
   }
-  const low = b.hp < 38, push = sq.push || b.role === 'rusher' || W.melee, camper = W.id === 'sniper' && d > 16 && b.hurtAcc < 2;
+  const low = b.hp < 38, push = sq.push || b.role === 'rusher' || W.melee, camper = W.id === 'sniper' && d > 16 && b.hurtAcc < 2 && !!b.spot && botArrived(b);
+  const gy = vis ? t.y + eyeH(t) : floorY(gx, gz) + 1.6, useCover = b.useCover || low;
+  let covering = false;
   m.stance = 0;
   if (camper) { m.stance = 1; }                                          // sniper on its spot: stay put, crouch, take the shot
-  else if (d > far && push && !low && T - b.lastHurtT > 1.5) {            // out of range and the squad is pushing: close in
+  else if (d > far && push && !low && T - b.lastHurtT > 1.5 && !(useCover && d < maxFire - 6)) {            // out of range and the squad is pushing: close in
     if (d > 7) { botGoTo(b, 'c' + Math.round(gx / 6) + ',' + Math.round(gz / 6), gx, gz); const v = botStep(b, spd); if (v) { m.vx = v[0]; m.vz = v[1]; } }
     else { m.vx = dx / d * spd; m.vz = dz / d * spd; }
-  } else if (d < near && !W.melee) { m.vx = -fx * 3 + rx * b.strafe * 1.5; m.vz = -fz * 3 + rz * b.strafe * 1.5; }       // too close for this gun: back off while shooting
+  } else if (d < near && !W.melee && !useCover) { m.vx = -fx * 3 + rx * b.strafe * 1.5; m.vz = -fz * 3 + rz * b.strafe * 1.5; }       // too close for this gun: back off while shooting
   else if (W.melee) { if (d > 2) { botGoTo(b, 'c' + Math.round(gx / 6) + ',' + Math.round(gz / 6), gx, gz); const v = botStep(b, spd); if (v) { m.vx = v[0]; m.vz = v[1]; } } else { m.vx = dx / (d || 1) * 1.4; m.vz = dz / (d || 1) * 1.4; } }
-  else if (!botPeek(b, gx, gz, dt, m, near, maxFire)) { const sm = W.id === 'sniper' ? 0.8 : 2.7; m.vx = rx * b.strafe * sm + fx * 0.4; m.vz = rz * b.strafe * sm + fz * 0.4 }   // no cover near: strafe
-  if (vis && b.reactT <= 0 && Math.abs(angDiff(b.yaw, wantYaw)) < (W.melee ? 0.5 : 0.2) && d < maxFire && state === 'playing' && !b.rl && T >= b.wpnReady && !(W.id === 'sniper' && T < b.settleT)) {
+  else if (useCover && (d > 6 || low) && botPeek(b, gx, gy, gz, dt, m, near, maxFire)) covering = true;
+  else if (d < near) { m.vx = -fx * 3 + rx * b.strafe * 1.5; m.vz = -fz * 3 + rz * b.strafe * 1.5; }
+  else { const sm = W.id === 'sniper' ? 0.8 : 2.7; m.vx = rx * b.strafe * sm + fx * 0.4; m.vz = rz * b.strafe * sm + fz * 0.4 }   // no cover near: strafe
+  if (vis && b.reactT <= 0 && Math.abs(angDiff(b.yaw, wantYaw)) < (W.melee ? 0.5 : 0.2) && d < maxFire && state === 'playing' && !b.rl && T >= b.wpnReady && !(W.id === 'sniper' && T < b.settleT) && !(covering && b.cs === 'go' && d > 12 && b.sk.id)) {      // on the way to cover: run, don't stop to shoot
     if (b.burstLeft <= 0) { b.pauseT -= dt; if (b.pauseT <= 0) b.burstLeft = W.melee ? 2 + ((Math.random() * 2) | 0) : W.auto ? (W.id === 'uzi' ? 5 : 3) + ((Math.random() * 4) | 0) : 1; }
     else if (b.fireCD <= 0) { botShoot(b, t, d); b.fireCD = W.rate * (W.auto ? 1.25 : 1); b.burstLeft--; if (b.burstLeft <= 0) b.pauseT = W.auto ? rand(0.35, 0.9) : rand(0.15, 0.5); }
   }
   if (W.id === 'sniper' && Math.hypot(b.vx, b.vz) > 1.2) b.settleT = T + 0.55;      // a sniper needs a moment to settle after moving
 }
 
-/* ---- Classic: a teammate is down. The closest free bot smokes them, then revives. ---- */
+/* ---- Classic: a teammate is down. The closest free bot smokes them, gets behind cover while the cloud builds up, then walks in and revives. ---- */
+function botShelter(b, m) {
+  const th = botThreats(b), o = th.sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))[0] || bestIntel(b); if (!o) { m.stance = 1; return; }
+  if (!b.shelter || T - b.shelter.t > 3) { const c = botFindCover(b, ...eyesAt(o), 4, 80, true); b.shelter = c ? { x: c.hx, z: c.hz, t: T } : { x: b.x, z: b.z, t: T }; }
+  if (!botMoveTo(b, b.shelter.x, b.shelter.z, m, BOT_RUN, 's' + Math.round(b.shelter.x))) m.stance = 1;
+  m.yaw = Math.atan2(-(o.x - b.x), -(o.z - b.z));
+}
 function botCare(b, m) {
   let kn = null, kd = 45;
   for (const e of ents) if (e !== b && e.team === b.team && e.alive && e.knocked && !e.away && (!e.reviver || e.reviver === b)) { const d = Math.hypot(e.x - b.x, e.z - b.z); if (d < kd) { kd = d; kn = e; } }
   if (!kn) return false;
-  for (const e of ents) if (e !== b && e.bot && e.team === b.team && e.alive && !e.knocked && !e.away && !e.fightClose && !e.revive && Math.hypot(e.x - kn.x, e.z - kn.z) < kd - 2) return false;   // somebody else is closer: they go
-  const smoked = smokeAt(kn.x, kn.z);
-  if (!smoked && threatNear(b.team, kn.x, kn.z, 45)) {
-    if (T - kn.smokeT < 3.2) { if (kd > 7) { botGoTo(b, 'k' + kn.id, kn.x, kn.z); const v = botStep(b, BOT_RUN); if (v) { m.vx = v[0]; m.vz = v[1]; } } return true; }     // the smoke is on its way: get ready
+  for (const e of ents) if (e !== b && e.bot && e.team === b.team && e.alive && !e.knocked && !e.away && !e.fightClose && !e.revive && !e.flee && Math.hypot(e.x - kn.x, e.z - kn.z) < kd - 2) return false;   // somebody else is closer: they go
+  const danger = threatNear(b.team, kn.x, kn.z, 45), open = danger && !hiddenFrom(botThreats(kn), kn.x, kn.y + 0.6, kn.z);     // can they see the one on the ground?
+  if (danger && T - kn.smokeT < SMOKE_FUSE + 1.3 && kd > REVIVE_DIST) { botShelter(b, m); return true; }                        // the smoke is building up: wait behind cover
+  if (open && !smokeAt(kn.x, kn.z)) {
     if (b.smokes > 0 && T - b.lastNade > 0.8) {
       if (kd > 20) { botGoTo(b, 'k' + kn.id, kn.x, kn.z); const v = botStep(b, BOT_RUN); if (v) { m.vx = v[0]; m.vz = v[1]; } return true; }
       m.yaw = Math.atan2(-(kn.x - b.x), -(kn.z - b.z));
@@ -585,7 +764,7 @@ function botPlan(b, dt, m, sq) {
     const v = botStep(b, spd);
     if (v) { m.vx = v[0]; m.vz = v[1]; m.yaw = Math.atan2(-v[0], -v[1]); if (spd < BOT_RUN) m.stance = 1; b.navFail = 0; }
     else {                                                              // there: crouch and watch (towards the last noise, else towards the middle of the map)
-      m.stance = 1; const base = it && T - it.t < 10 ? Math.atan2(-(it.x - b.x), -(it.z - b.z)) : Math.atan2(b.x, b.z);
+      m.stance = spot.k === 'cover' && Math.sin(T * 0.9 + b.wphase) > 0.35 ? 0 : 1; const base = it && T - it.t < 10 ? Math.atan2(-(it.x - b.x), -(it.z - b.z)) : Math.atan2(b.x, b.z);        // (behind cover: up for a look now and then)
       m.yaw = base + Math.sin(T * 0.55 + b.wphase) * 0.85;
     }
     if (T - b.legT > 40 && !botArrived(b)) { b.skipSpots.add(b.spotI); botRelease(b); b.legKey = ''; b.spotT = 0; }          // cannot get there: forget this one
@@ -602,23 +781,36 @@ function botPlan(b, dt, m, sq) {
   m.yaw = base + Math.sin(T * 0.55 + b.wphase) * 0.85;
 }
 
+const outsideZone = b => { if (!br() || !R.zone) return false; const c = zoneCircle(T); return Math.hypot(b.x - c.x, b.z - c.z) > c.r; };      // (then running in comes first)
+function botAlert(b, dt, m) {                                          // an enemy is close but not in sight (heard, or a squad mate saw them): get to cover and wait for them
+  if (!b.sk.alert || b.role === 'rusher' || WBY[b.weapon]?.melee) return false;
+  const it = bestIntel(b), d = it ? Math.hypot(it.x - b.x, it.z - b.z) : 99;
+  if (!it || T - it.t > 3 || d > 18 || d < 5) return false;
+  if (T > b.alertUntil) { if (T < b.alertCD) return false; b.alertUntil = T + 4; b.alertCD = T + 12; }
+  const [gx, gy, gz] = eyesAt(it);
+  if (!botPeek(b, gx, gy, gz, dt, m, 5, 60)) return false;
+  m.yaw = Math.atan2(-(gx - b.x), -(gz - b.z)); return true;
+}
 function updateBot(b, dt) {
   const C = !!b.inv;                                         // Classic: loot, ammo, zone, knock, revive
   if (b.air) { botAir(b, dt); return; }
   if (b.knocked) { botCrawl(b, dt); return; }
+  if (b.vault) { botVault(b, dt); return; }
   const sq = squadInfo(b.team), m = b.m || (b.m = { vx: 0, vz: 0, yaw: null, stance: 0 });
-  m.vx = m.vz = 0; m.yaw = null; m.stance = 0;
+  m.vx = m.vz = 0; m.yaw = null; m.stance = 0; m.lean = 0;
   b.scanT -= dt; if (b.scanT <= 0) { b.scanT = 0.16 + Math.random() * 0.08; botScan(b); }
   if (b.target && !b.target.alive) { b.target = null; b.visible = false; }
   b.reactT -= dt; b.fireCD -= dt; b.strafeT -= dt; b.pathT -= dt; if (C) { b.lootT -= dt; if (br()) botGear(b); }
-  const t = b.target, vis = !!(t && b.visible), engaged = !!t && (vis || T - b.lastSeen < 2.5);
+  const t = b.target, vis = !!(t && b.visible), engaged = !!t && (vis || T - b.lastSeen < (b.cover && T - b.peekT < 0.2 ? 6 : 2.5));      // (behind cover it remembers longer)
   const d = engaged ? Math.hypot((vis ? t.x : b.lastKnown.x) - b.x, (vis ? t.z : b.lastKnown.z) - b.z) : 1e9;
   b.fightClose = vis && d < 14;
   let did = false, mode = 'plan';
   if (b.revive) { if (T - (b.shotT || -9) < 1 && !smokeAt(b.x, b.z)) { cancelRevive(b); b.rvT = T + 1.5; } else did = true; }     // reviving: stand still (unless shot at outside the smoke: deal with that first; the zone does not stop it)
+  if (!did && !outsideZone(b) && botRetreat(b, dt, m)) { did = true; mode = 'flee'; }
   if (!did && C && !b.fightClose && T >= (b.rvT || 0) && botCare(b, m)) { did = true; mode = 'care'; }
   if (!did && engaged && (!C || !br() || botCanFight(b, d))) { botCombat(b, t, vis, d, dt, m, sq); did = true; mode = 'fight'; }
   if (!did && C) { const g = botGoal(b); if (g) { m.vx = g[0]; m.vz = g[1]; if (m.vx || m.vz) m.yaw = Math.atan2(-m.vx, -m.vz); did = true; } }       // Classic chores (heal, zone, loot)
+  if (!did && botAlert(b, dt, m)) { did = true; mode = 'alert'; }
   if (b.mode !== mode) { b.mode = mode; if (mode !== 'care') b.legKey = ''; }        // a new activity: the old walking plan is stale
   if (!did) botPlan(b, dt, m, sq);
   let mvx = m.vx, mvz = m.vz;
@@ -627,7 +819,8 @@ function updateBot(b, dt) {
   if (m.stance && Math.hypot(mvx, mvz) > BOT_SNEAK) { const k = BOT_SNEAK / Math.hypot(mvx, mvz); mvx *= k; mvz *= k; }       // crouched: you creep
   if (S.sea) { const w = S.sea - S.heightAt(b.x, b.z); if (w > 0.45 && b.y < S.sea) { mvx *= 0.6; mvz *= 0.6; m.stance = 0; } }      // wading
   botStance(b, m.stance);
-  if (m.yaw !== null) b.yaw += clamp(angDiff(b.yaw, m.yaw), -7 * dt, 7 * dt);
+  if (m.yaw !== null) b.yaw += clamp(angDiff(b.yaw, m.yaw), -b.sk.turn * dt, b.sk.turn * dt);
+  b.lean += (m.lean - b.lean) * Math.min(1, dt * 10);
   b.pitch = b.target && b.visible ? clamp(Math.atan2(b.target.y + midH(b.target) - (b.y + eyeH(b)), Math.hypot(b.target.x - b.x, b.target.z - b.z) || 1), -0.6, 0.6) : 0;   // for the gun pose and for whoever watches this bot
   b.vx += (mvx - b.vx) * Math.min(1, dt * 9); b.vz += (mvz - b.vz) * Math.min(1, dt * 9);
   b.x += b.vx * dt; b.z += b.vz * dt; resolve(b); b.y = groundAt(b);
@@ -640,17 +833,17 @@ function updateBot(b, dt) {
   }
 }
 function botScan(b) {                                        // look around: who can I see? (field of view, walls and smoke apply)
-  let best = null, bd = 1e9, kn = null, kd = 1e9; const vr = b.role === 'sniper' ? 95 : 78;
+  let best = null, bd = 1e9, kn = null, kd = 1e9; const vr = b.role === 'sniper' ? 95 : 78, bx = leanX(b, LEAN_EYE), by = b.y + eyeH(b), bz = leanZ(b, LEAN_EYE);
   for (const e of ents) {
     if (!e.alive || e.team === b.team || e.away || e.air) continue;
     const dx = e.x - b.x, dz = e.z - b.z, d = Math.hypot(dx, dz); if (d > vr || d >= (e.knocked ? kd : bd)) continue;
     if (d > 8 && Math.abs(angDiff(b.yaw, Math.atan2(-dx, -dz))) > BOT_FOV) continue;           // outside the field of view
-    const ey = e.y + (e.prone ? 0.4 : e.crouch ? 0.9 : 1.3);
-    if (hasLOS(b.x, b.y + 1.6, b.z, e.x, ey, e.z) && !smokeBlocks(R.smokes, T, b.x, b.y + 1.6, b.z, e.x, ey, e.z)) { if (e.knocked) { kn = e; kd = d; } else { best = e; bd = d; } }   // smoke hides you
+    const ex = leanX(e, LEAN_HIT), ez = leanZ(e, LEAN_HIT), ey = e.y + (e.prone ? 0.4 : e.crouch ? 0.9 : 1.3);
+    if (hasLOS(bx, by, bz, ex, ey, ez) && !smokeBlocks(R.smokes, T, bx, by, bz, ex, ey, ez)) { if (e.knocked) { kn = e; kd = d; } else { best = e; bd = d; } }   // smoke hides you
   }
   if (!best && kn && kd < 30) best = kn;                     // a knocked enemy is finished off only when nobody else is in sight
   if (best) {
-    if (b.target !== best || !b.visible) { if (b.target !== best || T - b.lastSeen > 1) b.reactT = (best.knocked ? rand(1.2, 2.4) : rand(0.35, 0.75)) / b.diff; }
+    if (b.target !== best || !b.visible) { if (b.target !== best || T - b.lastSeen > 1) b.reactT = (best.knocked ? rand(1.2, 2.4) : rand(0.35, 0.75)) * b.sk.react * (b.target === best && T - b.lastSeen < 5 ? 0.6 : 1); }      // (quicker when you expect them there)
     b.target = best; b.visible = true; b.lastKnown.x = best.x; b.lastKnown.z = best.z; b.lastSeen = T;
     if (!best.knocked) addIntel(b.team, best.x, best.z, 0, 'seen', best.id);
   } else { b.visible = false; if (b.target && (!b.target.alive || T - b.lastSeen > 6)) b.target = null; }
@@ -675,7 +868,7 @@ function lootValue(b, it) {                                   // how much a bot 
   if (k === 'med') return v.med < 1 ? 30 : v.med < 2 && b.hp < 80 ? 20 : 0;
   if (k === 'band') return v.band < 5 ? 14 : 0;
   if (k === 'nade') return b.nades < 2 ? 16 : 0;
-  if (k === 'smoke' || k === 'molo') return (k === 'smoke' ? b.smokes : b.molos) < 1 ? 12 : 0;
+  if (k === 'smoke' || k === 'molo') return (k === 'smoke' ? b.smokes : b.molos) < 1 ? (k === 'smoke' && R.size > 1 ? 32 : 12) : 0;      // (with squad mates a smoke is what you revive them with)
   if (k === 'vest' || k === 'helm') return v[k] ? 0 : 35;
   return 0;
 }
@@ -723,7 +916,13 @@ function botGoal(b) {                                         // what a Classic 
 function botCrawl(b, dt) {                                    // knocked: crawl toward the nearest teammate who is still up (still while being revived)
   b.prone = b.crouch = true; b.h = POSE_H[2]; b.pitch = 0; b.lean = 0;
   let mvx = 0, mvz = 0;
-  if (!b.reviver) {
+  if (!b.reviver && T >= b.crawlT) {                                 // in somebody's sight: first crawl behind something
+    b.crawlT = T + 2.5; b.hideAt = null;
+    const th = botThreats(b);
+    if (th.length && !hiddenFrom(th, b.x, b.y + 0.6, b.z)) for (let i = 0; i < 24 && !b.hideAt; i++) { const r = 1.5 + i * 0.25, a = i * 2.4, x = b.x + Math.cos(a) * r, z = b.z + Math.sin(a) * r; if (standable(x, z) && S.lineClear(b.x, b.z, x, z) && hiddenFrom(th, x, floorY(x, z) + 0.6, z)) b.hideAt = { x, z }; }
+  }
+  if (!b.reviver && b.hideAt) { const dx = b.hideAt.x - b.x, dz = b.hideAt.z - b.z, d = Math.hypot(dx, dz); if (d > 0.3) { mvx = dx / d * 0.9; mvz = dz / d * 0.9; } }
+  else if (!b.reviver) {
     let best = null, bd = 1e9; for (const e of ents) if (e !== b && e.team === b.team && e.alive && !e.knocked && !e.away) { const d = Math.hypot(e.x - b.x, e.z - b.z); if (d < bd) { bd = d; best = e; } }
     if (best && bd > 1.6) { b.pathT -= dt; if (b.pathT <= 0 || !b.path.length) { b.path = findPath(b.x, b.z, best.x, best.z); b.pathT = 2; } const v = followPath(b, 0.9); if (v) { mvx = v[0]; mvz = v[1]; } }
   }
@@ -773,7 +972,7 @@ function knock(v, att, head, gren) {
   if (v.cook !== null) dropCooking(v);
   v.knocked = true; v.knockN++; v.khp = KNOCK_HP; v.hp = 0; v.knockedBy = att; v.lean = 0; v.prone = v.crouch = true; v.h = POSE_H[2];
   if (v.heal) cancelHeal(v); v.rl = null; cancelRevive(v);
-  if (v.bot) { v.target = null; v.visible = false; v.path = []; v.burstLeft = 0; }
+  if (v.bot) { v.target = null; v.visible = false; v.path = []; v.burstLeft = 0; v.flee = null; v.vault = null; v.cover = null; v.crawlT = 0; }
   for (const b of ents) if (b.bot && b.target === v) { b.reactT = Math.max(b.reactT, rand(1.3, 2.6) / b.diff); b.burstLeft = 0; }   // bots look for someone still standing before they finish a knocked player
   bcast({ type: 'kill', a: att ? att.id : 0, v: v.id, h: head ? 1 : 0, g: gren === 2 ? 2 : gren ? 1 : 0, kn: 1, z: att ? 0 : 1 });
   checkRound();
@@ -1345,8 +1544,8 @@ function tick(dt) {
       if (e.revive) updateRevive(e);
       if (e.knocked && !e.reviver) { e.khp -= KNOCK_HP / BLEED_T * (1 + 0.5 * (e.knockN - 1)) * dt; if (e.khp <= 0) { die(e, e.knockedBy, false, false); continue; } }   // bleeding out (faster every time you go down)
       if (!e.knocked && !e.air && (!C || R.phase === 'live')) stepSound(e, dt);
+      if (!C && T - e.lastDamageT > 6 && e.hp < 100) e.hp = Math.min(100, e.hp + 10 * dt);       // Quick Fight: health comes back by itself (bots too)
       if (e.bot) updateBot(e, dt); else if (tactical()) autoPick(e);
-      else if (!C && T - e.lastDamageT > 6 && e.hp < 100) e.hp = Math.min(100, e.hp + 10 * dt);       // Quick Fight: health comes back by itself
     }
     if (C && R.phase === 'live') updateZone(dt);
     if (R.marks !== false && !BR && (!C || R.phase === 'live')) radar(dt);
@@ -1602,7 +1801,7 @@ function roomMsg(conn, m) {
 }
 
 server.listen(PORT, '0.0.0.0', () => {
-  for (const id of MAP_IDS) { S.setMap(id); lootSpots(); campSpots(); } S.setMap(MAP_IDS[0]);      // work out where Classic loot can lie on every map now (~1 s), not when the first round starts
+  for (const id of MAP_IDS) { S.setMap(id); lootSpots(); campSpots(); windows(); } S.setMap(MAP_IDS[0]);      // work out where Classic loot can lie on every map now (~1 s), not when the first round starts
   console.log('\n  MINI TDM server running\n');
   console.log(`  This computer :  http://localhost:${PORT}`);
   if (httpsServer) httpsServer.listen(HTTPS_PORT, '0.0.0.0');
