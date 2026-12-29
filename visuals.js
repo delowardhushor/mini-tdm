@@ -1079,7 +1079,7 @@ V.decorBuildings = function (group, list) {
     }
   }
   // perimeter wall coping (concrete walls only)
-  if (V.theme.coping) { const cap = (x, z, sx, sz) => box(sx, 0.25, sz, M.conc, x, 6.12, z); cap(0, -60.5, 124, 1.5); cap(0, 60.5, 124, 1.5); cap(-60.5, 0, 1.5, 122); cap(60.5, 0, 1.5, 122); }
+  if (V.theme.coping) { const HL = Shared.HALF, cap = (x, z, sx, sz) => box(sx, 0.25, sz, M.conc, x, 6.12, z); for (const q of [-1, 1]) { cap(0, q * (HL + 0.5), HL * 2 + 4, 1.5); cap(q * (HL + 0.5), 0, 1.5, HL * 2 + 2); } }
 };
 
 const _cd = new THREE.Vector3(), _sd = new THREE.Vector3();

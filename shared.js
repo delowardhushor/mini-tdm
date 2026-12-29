@@ -227,39 +227,38 @@ function buildDepot() {
   cont(-21.5, 10.5, false, 1, 12); cr(-21.5, 17.15); cr(-19.55, 12); cr(-20.95, 6.9, 2.6);
   plank(-20.7, -12.3, 6.2, 7.6, 3.92); two(s => B(s * -22.2, s * 14.7, 1.0, 1.2, 3.08, 'crate', 1.2, 2.6)); plank(-27.7, -21.8, 14.1, 15.3, 3.2);
 
-  // container yard on the left: a gate (one on top of two), a tunnel, a dead end
-  cont(-25, 29, true, 0); cont(-37, 29, true, 3); cont(-31, 29, true, 2, 8, 2.6); cr(-20.35, 29.2); cr(-26.35, 29, 2.6); cr(-41.65, 29.3); cr(-35.65, 29, 2.6);
-  hollow(-25.5, 36.5, true, 4); cont(-36.7, 37, false, 1); cr(-34.8, 35.4); cr(-32.6, 39.4); cr(-27.5, 38.45); hollow(-47.5, 33, false, 0, [1, 0]); cr(-45.55, 34);
-  // container yard on the right: a narrow lane, a stack, a tunnel
-  cont(28, 30, true, 2); cont(28, 34, true, 3); cont(29, 34, true, 0, 6, 2.6); cr(23.35, 30); cr(23.35, 34.2); cr(25.3, 34, 2.6); hollow(39.5, 32, false, 1); cr(41.45, 30); cont(46, 33, false, 4); cr(44.05, 35); cr(46, 28.35);
+  // on the left: a gate (one container on top of two)
+  cont(-25, 28, true, 0); cont(-37, 28, true, 3); cont(-31, 28, true, 2, 8, 2.6); cr(-20.35, 28.2); cr(-26.35, 28, 2.6); cr(-41.65, 28.3); cr(-35.65, 28, 2.6);
+  // on the right: a stack of two, and one next to the booth
+  cont(27, 29, true, 2); cont(28, 29, true, 0, 6, 2.6); cr(22.35, 29.2); cr(24.3, 29, 2.6); cont(-19.5, -20.5, false, 1); cr(-21.45, -19);
   // south of the hall, on both sides of the road
-  cont(-13, 32, false, 4); cr(-11.05, 30); hollow(9.5, 32.5, true, 2); cr(9, 30.5); cont(19.5, 13, true, 0); cr(14.85, 13.2); cr(21, 15);
-  // the roads on the left and right
-  cont(-54, 9, false, 2); cr(-54, 4.35); hollow(-49.5, -9.5, true, 3); cr(-47, -11.5); cont(-19.5, -20.5, false, 1); cr(-21.45, -19);
+  cont(-13, 29, false, 4); cr(-11.05, 27.5); hollow(9.5, 29, true, 2); cr(9, 30.95);
   // in front of the spawns: a row that keeps the roofs from looking in
-  cont(-13.5, 44.5, true, 3); cont(13.5, 44.5, true, 1); cont(-31.5, 44.5, true, 0); cont(31.5, 44.5, true, 4); cr(-13.5, 46.45); cr(15, 46.45); cr(-31.5, 42.55); cr(31.5, 42.55); cont(-22.5, 44.5, true, 2, 6); cont(22.5, 44.5, true, 0, 6); cont(0, 41.5, true, 4, 6); cr(3.65, 41.3); cr(-22.5, 42.55); cr(22.5, 42.55); low(-44, 45, 3, 0.6, 1.5); low(44, 45, 3, 0.6, 1.5);
+  cont(-13.5, 37.5, true, 3); cont(13.5, 37.5, true, 1); cont(-26.5, 37.5, true, 0); cont(26.5, 37.5, true, 4); cont(0, 35, true, 4, 6);
+  cr(-13.5, 39.45); cr(15, 39.45); cr(-26.5, 35.55); cr(26.5, 35.55); cr(3.65, 34.8); low(-37, 38, 3, 0.6, 1.5); low(37, 38, 3, 0.6, 1.5);
 
   // small places to hide: concrete blocks, pipes, corners, booths, drums, cars, rocks (not 'rock1': its scan is not among the files of this map)
-  jersey(-2.6, 25.5); jersey(5, 20.5, false); jersey(-7.5, 17.5); jersey(3.5, 13.2); jersey(-27.2, 1.6, false); jersey(-17, 1.4, false, 1); jersey(-41, 2.6); jersey(-34, 23.6); jersey(-47, 21, false); jersey(17.5, 38.5); jersey(-5, 37.5); jersey(35.5, 26.2); jersey(47, 17, false); jersey(24.5, 21, false); jersey(-53, 40);
-  culvert(-13.8, 21.5, true); culvert(9.5, 25.8, false); culvert(-44.6, 8, false); culvert(-17, 38.6, true); culvert(47.4, 2.4, true);
-  for (const [x, z, a, b] of [[-1.8, 32.5, 1, 1], [17.8, 27, -1, 1], [-50.5, 27, 1, -1], [52, 26, -1, -1], [-32, 4.2, 1, -1]]) { low(x, z, 2.2, 0.4); low(x + a * 0.9, z + b * 0.9, 0.4, 1.4); }          // a corner of low wall
-  booth(13.5, 20.5); booth(-49.5, 15.5);
-  for (const [x, z] of [[-6, 11.8], [8.3, 17.4], [24.5, 5.5], [-39.5, -3.4], [43.5, 24.5], [-20.5, 24.5], [3.6, 38.8]]) { cr(x, z); cr(x + 1.3, z + 0.2); }
+  jersey(-2.6, 25.5); jersey(5, 20.5, false); jersey(-7.5, 17.5); jersey(3.5, 13.2); jersey(20.5, 12.5); jersey(-27.2, 1.6, false); jersey(-17, 1.4, false, 1); jersey(-41, 2.6); jersey(-34, 23.6); jersey(-47, 21, false); jersey(35.5, 26.2); jersey(47, 17, false); jersey(24.5, 21, false); jersey(-46, 34);
+  culvert(-13.8, 21.5, true); culvert(9.5, 23.6, false); culvert(-44.6, 8, false); culvert(47.4, 2.4, true);
+  for (const [x, z, a, b] of [[-1.8, 30, 1, 1], [17.8, 27, -1, 1], [-47, 27.5, 1, -1], [47, 29, -1, -1], [-32, 4.2, 1, -1]]) { low(x, z, 2.2, 0.4); low(x + a * 0.9, z + b * 0.9, 0.4, 1.4); }          // a corner of low wall
+  booth(13.5, 20.5); booth(-47, 15.5);
+  for (const [x, z] of [[-6, 11.8], [8.3, 17.4], [24.5, 5.5], [-39.5, -3.4], [43.5, 24.5], [-20.5, 24.5]]) { cr(x, z); cr(x + 1.3, z + 0.2); }
   cr(-5.4, 11.9, 1.2); cr(44.1, 24.6, 1.2); cr(25.1, 5.6, 1.2);
-  [[-39.3, 34], [-39.6, 34.8], [-29.5, 33.6], [22.3, 26.6], [23.1, 26.2], [14.2, 8.3], [14.9, 8.9], [-43.3, 18.6], [-16.2, 28.4], [33.4, 32.6], [-43.6, -0.6], [-42.8, -1.2], [36.5, 38.4], [-24.4, -2.6], [50.2, 34.4], [-56.8, 15]]
+  [[-30, 32.4], [22.3, 26.6], [23.1, 26.2], [14.2, 8.3], [14.9, 8.9], [-43.3, 18.6], [-16.2, 28.4], [33.4, 31.6], [-43.6, -0.6], [-42.8, -1.2], [-24.4, -2.6], [45.6, 33.4]]
     .forEach(([x, z], i) => two(s => B(s * x, s * z, 0.62, 0.62, 0.95, 'barrel' + (i + (s < 0 ? 1 : 0)) % 4, 1)));
-  two(s => { B(s * -24.6, s * 22.2, 4.4, 1.9, 1.5, s > 0 ? 'car0' : 'car1', 1); B(s * 9.5, s * 38.3, 4.4, 1.9, 1.5, 'car2', 1); B(s * 55.5, s * 15, 1.9, 4.4, 1.5, s > 0 ? 'car1' : 'car0', 1); });
-  [[-55.5, 32, 2.4, 2.2, 1.7, 0], [55, 40, 2.6, 2.4, 1.8, 3], [-55, 21.5, 2.0, 2.2, 1.5, 2], [54.5, 20.5, 2.2, 2.0, 1.6, 3], [-41, 40.5, 2.2, 2.0, 1.5, 0]].forEach(([x, z, sx, sz, h, v]) => two(s => B(s * x, s * z, sx, sz, h, 'rock' + v, 3)));
+  two(s => { B(s * -24.6, s * 22.2, 4.4, 1.9, 1.5, s > 0 ? 'car0' : 'car1', 1); B(s * 18, s * 33, 4.4, 1.9, 1.5, 'car2', 1); B(s * 49.6, s * 11.5, 1.9, 4.4, 1.5, s > 0 ? 'car1' : 'car0', 1); });
+  [[-49.2, 32, 2.4, 2.2, 1.7, 0], [48.6, 38, 2.6, 2.4, 1.8, 3], [-49.6, 9.5, 2.0, 2.2, 1.5, 2], [49.4, 22.5, 2.2, 2.0, 1.6, 3], [-38.5, 34, 2.2, 2.0, 1.5, 0]].forEach(([x, z, sx, sz, h, v]) => two(s => B(s * x, s * z, sx, sz, h, 'rock' + v, 3)));
 
   // where the bots like to go (in the middle of a square of the grid)
-  for (const [x, z] of [[1.5, 15.5], [-17.5, 4.5], [-29.5, 25.5], [-31.5, 32.5], [-45.5, 12.5], [-24.5, 3.5], [32.5, 25.5], [34.5, 39.5], [23.5, 17.5], [44.5, 20.5], [1.5, 34.5], [-19.5, 40.5], [20.5, 40.5], [-52.5, 0.5], [-47.5, 41.5], [11.5, 11.5], [-8.5, 28.5], [-35.5, 17.5], [35.5, 19.5]]) two(s => POIS.push([s * x, s * z])); POIS.push([0, 0]);
+  for (const [x, z] of [[1.5, 15.5], [-17.5, 4.5], [-29.5, 25.5], [-31.5, 31.5], [-45.5, 12.5], [-24.5, 3.5], [32.5, 24.5], [34.5, 34.5], [23.5, 17.5], [44.5, 20.5], [2.5, 31.5], [-19.5, 34.5], [20.5, 35.5], [-47.5, 0.5], [-42.5, 37.5], [11.5, 11.5], [-8.5, 26.5], [-35.5, 17.5], [35.5, 19.5]]) two(s => POIS.push([s * x, s * z])); POIS.push([0, 0]);
 
-  // trees (deterministic, also in pairs)
-  let n = 0, tries = 0;
-  while (n < 34 && tries++ < 6000) {
-    const x = (srand() - .5) * 114, z = (srand() - .5) * 84; let ok = Math.hypot(x, z) > 6 && !POIS.some(q => Math.hypot(q[0] - x, q[1] - z) < 2.5);
-    for (const b of boxes) { const m = b.top > 3 ? 3.2 : 2; if (x > b.minX - m && x < b.maxX + m && z > b.minZ - m && z < b.maxZ + m) { ok = false; break; } }
-    if (!ok) continue; const sc = 0.8 + srand() * 0.7;
+  // trees (deterministic, also in pairs): two pairs in the middle, the others along the edges. None on the two roads that cross in the middle: there they hid the fight around the hall
+  let n = 0, mid = 0;
+  for (let tries = 0; n < 12 && tries < 6000; tries++) {
+    const x = (srand() - .5) * (HALF * 2 - 6), z = (srand() - .5) * (HALF * 2 - 30), inner = Math.abs(x) < 40 && Math.abs(z) < 27;
+    if ((inner && mid > 1) || Math.abs(x) < 11 || Math.abs(z) < 7.5 || POIS.some(q => Math.hypot(q[0] - x, q[1] - z) < 2.5) || trees.some(t => Math.hypot(t.x - x, t.z - z) < 9)) continue;
+    if (boxes.some(b => { const m = b.top > 3 ? 3.2 : 2; return x > b.minX - m && x < b.maxX + m && z > b.minZ - m && z < b.maxZ + m; })) continue;
+    const sc = 0.8 + srand() * 0.7; if (inner) mid++;
     for (const s of [1, -1]) { n++; trees.push({ x: s * x, z: s * z, y: 0, sc, n }); B(s * x, s * z, 0.5 * sc, 0.5 * sc, 3, null, 1, 0, false); }
   }
 }
@@ -362,7 +361,7 @@ function buildSnow() {
 }
 
 const MAPS = {
-  depot: { build: buildDepot, height: null, flood: true, half: 60, spawnZ: 52, bg: 'rgba(60,80,50,.5)' },
+  depot: { build: buildDepot, height: null, flood: true, half: 52, spawnZ: 45, bg: 'rgba(60,80,50,.5)' },
   snow: { build: buildSnow, height: SNOW.full, half: SNOW_HALF, spawnZ: SNOW_HALF - 8, bg: 'rgba(214,226,238,.55)' },
 };
 if (StMartin) MAPS.stmartin = StMartin({ fbm2, sstep, clamp, srand, reseed: v => { seed = v; }, B, boxes, buildings, trees, POIS, hAt }); else { delete MAP_INFO.stmartin; MAP_IDS.splice(MAP_IDS.indexOf('stmartin'), 1); }
