@@ -20,7 +20,7 @@ const srand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 21
    script that destructured `boxes` - keeps working on whichever map is active. The server calls setMap for the room it is handling. */
 const boxes = [], trees = [], buildings = [], POIS = [];
 const MAP_INFO = {
-  depot: { name: 'DEPOT', tag: 'Warehouse yard: containers, a big hall, parked cars' },
+  depot: { name: 'DEPOT', tag: 'Warehouse yard: 3-storey houses, container stacks, planks from roof to roof' },
   snow: { name: 'SNOW VALLEY', tag: 'Frozen lake, log cabins, watchtowers, pine forest and snowy hills', lake: [0, 0, 22, 15] },
   stmartin: { name: 'SAINT MARTIN', tag: 'Coral island: coconut palms, bazar, jetty and Chera Dip. 24 players, one squad left', br: true },
 };
@@ -83,61 +83,185 @@ function building(cx, cz, w, d, o = {}) {
   const h = o.h || 3.6, t = 0.7, x0 = cx - w / 2, x1 = cx + w / 2, z0 = cz - d / 2, z1 = cz + d / 2, mat = o.mat || 'brick';
   wall(x0 - t / 2, z0, x1 + t / 2, z0, t, h, mat, o.N || []); wall(x0 - t / 2, z1, x1 + t / 2, z1, t, h, mat, o.S || []);
   wall(x0, z0, x0, z1, t, h, mat, o.W || []); wall(x1, z0, x1, z1, t, h, mat, o.E || []);
-  B(cx, cz, w + t, d + t, h + 0.4, o.roof || 'roof', 3, h);
+  if (o.hatch) {                                                    // holes in the roof: [x0, x1, z0, z1], one per half (left and right of the middle)
+    const X0 = x0 - t / 2, X1 = x1 + t / 2, Z0 = z0 - t / 2, Z1 = z1 + t / 2, R = (a, b, c, e) => B((a + b) / 2, (c + e) / 2, b - a, e - c, h + 0.4, o.roof || 'roof', 3, h);
+    for (const [a, b, H] of [[X0, cx, o.hatch.find(q => q[0] < cx)], [cx, X1, o.hatch.find(q => q[0] > cx)]]) { if (!H) { R(a, b, Z0, Z1); continue; } R(a, b, Z0, H[2]); R(a, b, H[3], Z1); R(a, H[0], H[2], H[3]); R(H[1], b, H[2], H[3]); }
+  } else B(cx, cz, w + t, d + t, h + 0.4, o.roof || 'roof', 3, h);
   if (o.parapet) {
     const ph = h + 1.4, pm = h + 0.4, e = x1 + t / 2 - 0.15, wx = x0 - t / 2 + 0.15, n = z0 - t / 2 + 0.15, s = z1 + t / 2 - 0.15;
     wall(wx, n, e, n, 0.3, ph, 'conc', [], 2, pm); wall(wx, s, e, s, 0.3, ph, 'conc', [], 2, pm);
-    wall(wx, n, wx, s, 0.3, ph, 'conc', [], 2, pm); wall(e, n, e, s, 0.3, ph, 'conc', o.parapet.E || [], 2, pm);
+    wall(wx, n, wx, s, 0.3, ph, 'conc', o.parapet.W || [], 2, pm); wall(e, n, e, s, 0.3, ph, 'conc', o.parapet.E || [], 2, pm);
   }
 }
 const crate = (x, z, s = 1.2, base = 0) => B(x, z, s, s, base + s, 'crate', s, base);
 
-/* ---- DEPOT: the original flat warehouse yard ---- */
+/* a house with several floors: walls with real window openings (sill + lintel), slabs, and switch-back stairs (10 steps of 0.32 m per flight: you walk up, no jumping)
+   inside along one wall. Every flight has a hole in the slab above it. The roof is walkable (low parapet). Everything is given relative to the centre of the building
+   (doors: { N|S|E|W: [centres along that wall] } on the ground floor, crates: [x, z, floor]); rot = -1 builds it turned by 180 degrees. */
+function tall(cx, cz, w, d, o, rot = 1) {
+  const F = o.floors || 2, fh = 3.2, t = 0.7, mat = o.mat || 'log', slab = o.slab || 'wood', doors = o.doors || {}, x0 = -w / 2, x1 = w / 2, z0 = -d / 2, z1 = d / 2;
+  const X = lx => cx + rot * lx, Z = lz => cz + rot * lz;
+  const lB = (lx, lz, sx, sz, top, m, tile, minY) => B(X(lx), Z(lz), sx, sz, top, m, tile, minY);
+  const lWall = (a1, b1, a2, b2, th, top, m, gaps, tile, minY) => {
+    const alongX = Math.abs(b2 - b1) < 1e-6, wg = gaps.map(([p, q]) => { const P = alongX ? X(p) : Z(p), Q = alongX ? X(q) : Z(q); return [Math.min(P, Q), Math.max(P, Q)]; });
+    wall(X(a1), Z(b1), X(a2), Z(b2), th, top, m, wg, tile, minY);
+  };
+  const wins = (a, b, ds) => { const r = []; for (let c = a + 2.2; c <= b - 2.2; c += 4.0) if (!ds.some(q => Math.abs(q - c) < 2.6)) r.push(c); return r; };
+  const ops = [], op = (alongX, fixed, c, ow, y0, y1) => ops.push({ alongX, x: alongX ? X(c) : X(fixed), z: alongX ? Z(fixed) : Z(c), w: ow, y0, y1 });   // window / door openings (for the frames drawn by visuals.js)
+  const rails = [];                                                   // railings to draw: { x1, z1, y1, x2, z2, y2 } = both ends of the handrail (world), see visuals.js
+  const bld = { kind: 'tall', cx, cz, w, d, F, fh, t, ops, rails, rot }; buildings.push(bld);      // (bld.entry / route / roofHole are filled in below: they are only for the bots)
+  const land = w >= 12 ? 1.9 : 1.0;                                // free floor in front of the bottom step (so you can walk up to the stairs), also the landing at the top of the 2nd flight
+  const xi0 = x0 + t / 2, xi1 = x1 - t / 2, zi0 = z0 + t / 2, zi1 = z1 - t / 2, L = Math.min(w - t - land - 1.2, 6.4), n = 10, rise = fh / n, run = L / n, xa = xi0 + land, xb = xa + L;
+  for (let f = 0; f < F; f++) {
+    const base = f * fh, top = base + fh;
+    for (const [side, ax1, az1, ax2, az2, a, b] of [['N', x0 - t / 2, z0, x1 + t / 2, z0, x0, x1], ['S', x0 - t / 2, z1, x1 + t / 2, z1, x0, x1], ['W', x0, z0, x0, z1, z0, z1], ['E', x1, z0, x1, z1, z0, z1]]) {
+      const alongX = side === 'N' || side === 'S', fixed = alongX ? az1 : ax1, ds = f === 0 ? (doors[side] || []) : [], ws = wins(a, b, doors[side] || []).filter(c => side === 'N' ? c - 0.9 > xb + 0.3 : side === 'W' || side === 'E' ? c - 0.9 > z0 + 4.4 + 0.5 : true);
+      lWall(ax1, az1, ax2, az2, t, top, mat, ds.map(c => gap(c, 3)).concat(ws.map(c => gap(c, 1.8))), 2, base);
+      const piece = (c, len, yt, yb) => alongX ? lB(c, fixed, len, t, yt, mat, 2, yb) : lB(fixed, c, t, len, yt, mat, 2, yb);
+      for (const c of ws) { piece(c, 1.8, base + 0.95, base); piece(c, 1.8, top, base + 2.3); }    // window: sill below, lintel above
+      for (const c of ds) piece(c, 3, top, base + 2.4);                                            // door lintel
+      for (const c of ws) op(alongX, fixed, c, 1.8, base + 0.95, base + 2.3); for (const c of ds) op(alongX, fixed, c, 3, base, base + 2.4);
+    }
+  }
+  const hd = 3 * run - 0.5;                                         // the slab above a flight ends here: low enough that your head clears it (the underside is 2.9 m up) while you are still under it, going up and going down
+  const lane = k => (k % 2 === 0 ? [z0 + 0.4, z0 + 2.4] : [z0 + 2.4, z0 + 4.4]);
+  const rect = (ax, bx, az, bz, top, minY, m) => { if (bx - ax > 0.01 && bz - az > 0.01) lB((ax + bx) / 2, (az + bz) / 2, bx - ax, bz - az, top, m, 1.6, minY); };
+  for (let k = 1; k <= F; k++) {                                   // slab at level k*fh with the hole above flight k-1
+    const k0 = k - 1, dir = k0 % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k0), hx0 = dir > 0 ? xa + hd : xa, hx1 = dir > 0 ? xb : xb - hd, lvl = k * fh;
+    const roof = k === F, m = roof ? (o.roof || 'snowroof') : slab, ax0 = roof ? x0 - t / 2 : xi0, ax1 = roof ? x1 + t / 2 : xi1, az0 = roof ? z0 - t / 2 : zi0, az1 = roof ? z1 + t / 2 : zi1;
+    rect(ax0, hx0, az0, az1, lvl, lvl - 0.3, m); rect(hx1, ax1, az0, az1, lvl, lvl - 0.3, m); rect(hx0, hx1, az0, lz0, lvl, lvl - 0.3, m); rect(hx0, hx1, lz1, az1, lvl, lvl - 0.3, m);
+  }
+  {                                                               // where the bots walk: the foot of the stairs, then up every flight, off the last one onto the roof (world coordinates; y = floor level there)
+    const zc = k => (lane(k)[0] + lane(k)[1]) / 2, route = [];
+    for (let k = 0; k < F; k++) {
+      const dir = k % 2 === 0 ? 1 : -1, xs = dir > 0 ? xa : xb, xe = dir > 0 ? xb : xa;
+      route.push({ x: X(xs + dir * 0.15), z: Z(zc(k)), y: k * fh }, { x: X(xe - dir * 0.25), z: Z(zc(k)), y: (k + 1) * fh });
+      if (k < F - 1) route.push({ x: X(xe + dir * 0.7), z: Z(zc(k)), y: (k + 1) * fh }, { x: X(xe + dir * 0.7), z: Z(zc(k + 1)), y: (k + 1) * fh });          // walk past the end of the flight, turn into the next lane, back onto the next flight
+    }
+    const kl = F - 1, dl = kl % 2 === 0 ? 1 : -1, xl = dl > 0 ? xb : xa, [lz0l, lz1l] = lane(kl);
+    route.push({ x: X(xl + dl * 0.9), z: Z(zc(kl)), y: F * fh }, { x: X(xl + dl * 0.9), z: Z(0), y: F * fh });          // off the stairs, then to the middle of the roof (away from the stair well)
+    bld.route = route; bld.entry = { x: X(xa - land / 2), z: Z(z0 + 1.4) };
+    bld.doorIn = []; for (const [side, c] of Object.entries(doors).flatMap(([sd, l]) => l.map(c => [sd, c]))) bld.doorIn.push(side === 'N' ? { x: X(c), z: Z(z0 + 1.7) } : side === 'S' ? { x: X(c), z: Z(z1 - 1.7) } : side === 'W' ? { x: X(x0 + 1.7), z: Z(c) } : { x: X(x1 - 1.7), z: Z(c) });    // just inside every ground-floor door
+    const hx0l = dl > 0 ? xa + hd : xa, hx1l = dl > 0 ? xb : xb - hd, qa = X(hx0l - 0.6), qb = X(hx1l + 0.6), qc = Z(lz0l - 0.6), qd = Z(lz1l + 0.6);
+    bld.roofHole = { minX: Math.min(qa, qb), maxX: Math.max(qa, qb), minZ: Math.min(qc, qd), maxZ: Math.max(qc, qd) };     // the stair well in the roof (+ a margin)
+  }
+  for (let k = 0; k < F; k++) {                                    // stairs
+    const dir = k % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k), base = k * fh;
+    for (let i = 1; i <= n; i++) { const sx0 = dir > 0 ? xa + (i - 1) * run : xb - i * run; lB(sx0 + run / 2, (lz0 + lz1) / 2, run, lz1 - lz0, base + i * rise, slab, 2, base); }
+  }
+  /* railings: a 1 m guard along every open side of a flight (not on the wall side) and around the stair well in the floor above, so you can't walk or fall off the stairs.
+     They are solid for movement (b.rail: you can't vault them) and a thin wooden panel to look at. */
+  const RH = 1.0, RT = 0.1;
+  const rail = (ax, bx, az, bz, top, minY) => { if (bx - ax < 0.01 || bz - az < 0.01) return; B(X((ax + bx) / 2), Z((az + bz) / 2), bx - ax, bz - az, top, null, 1, minY, false); boxes[boxes.length - 1].rail = true; };
+  const drawRail = (xa1, za1, ya, xb1, zb1, yb) => rails.push({ x1: X(xa1), z1: Z(za1), y1: ya, x2: X(xb1), z2: Z(zb1), y2: yb });
+  for (let k = 0; k < F; k++) {
+    const dir = k % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k), base = k * fh, wallN = lz0 - zi0 < 0.2;
+    for (let i = 2; i <= n; i++) {                                 // along the flight (the first step is the way on, from the 2nd on the drop gets real)
+      const sx0 = dir > 0 ? xa + (i - 1) * run : xb - i * run, st = base + i * rise, mn = base + (i - 1) * rise;
+      if (!wallN) rail(sx0, sx0 + run, lz0, lz0 + RT, st + RH, mn);
+      rail(sx0, sx0 + run, lz1 - RT, lz1, st + RH, mn);
+    }
+    const hy = x => base + rise + (dir > 0 ? x - xa : xb - x) / run * rise + RH, xs = dir > 0 ? xa + run : xb - run, xe = dir > 0 ? xb : xa;       // handrail: parallel to the nosings of the steps
+    if (!wallN) drawRail(xs, lz0 + RT / 2, hy(xs), xe, lz0 + RT / 2, hy(xe));
+    drawRail(xs, lz1 - RT / 2, hy(xs), xe, lz1 - RT / 2, hy(xe));
+    /* the stair well in the slab above this flight: a guard on the end where you could walk into it (the other end is where you step off) and on the long sides that don't
+       have a wall or the next flight next to them */
+    const lvl = (k + 1) * fh, hx0 = dir > 0 ? xa + hd : xa, hx1 = dir > 0 ? xb : xb - hd, last = k + 1 >= F;
+    const hz = lvl + RH;
+    if (dir > 0) { rail(hx0 - RT, hx0, lz0, lz1, hz, lvl); drawRail(hx0 - RT / 2, lz0, hz, hx0 - RT / 2, lz1 + RT / 2, hz); } else { rail(hx1, hx1 + RT, lz0, lz1, hz, lvl); drawRail(hx1 + RT / 2, lz0, hz, hx1 + RT / 2, lz1 + RT / 2, hz); }
+    if (dir > 0 && last) { rail(hx0, hx1, lz1, lz1 + RT, hz, lvl); drawRail(hx0, lz1 + RT / 2, hz, hx1, lz1 + RT / 2, hz); }
+    if (dir < 0) { rail(hx0, hx1, lz1, lz1 + RT, hz, lvl); drawRail(hx0, lz1 + RT / 2, hz, hx1, lz1 + RT / 2, hz); if (last) { rail(hx0, hx1, lz0 - RT, lz0, hz, lvl); drawRail(hx0, lz0 - RT / 2, hz, hx1, lz0 - RT / 2, hz); } }
+  }
+  if (o.parapet !== false) { const ph = F * fh + 1.0, pm = F * fh, e = x1 + t / 2 - 0.15, wx = x0 - t / 2 + 0.15, nn = z0 - t / 2 + 0.15, s = z1 + t / 2 - 0.15;
+    lWall(wx, nn, e, nn, 0.3, ph, mat, [], 2, pm); lWall(wx, s, e, s, 0.3, ph, mat, [], 2, pm); lWall(wx, nn, wx, s, 0.3, ph, mat, [], 2, pm); lWall(e, nn, e, s, 0.3, ph, mat, [], 2, pm); }
+  for (const [x, z, fl] of o.crates || []) { const b0 = fl * fh; lB(x, z, 1.2, 1.2, b0 + 1.2, 'crate', 1.2, b0); }
+}
+
+/* ---- DEPOT: a flat, crowded warehouse yard ----
+   Point-symmetric like Snow Valley: everything is given once, for s = 1, and stands there a second time turned by 180 degrees, (x,z) -> (-x,-z).
+   Ways up: a crate next to a container (jump: 1.2 m), a crate on top of it to the second one (5.2 m), the stairs of the hall, a plank from the hall's roof to the long container and one
+   from there into a window on the first floor of the 3-storey house. Everything that can be climbed is climbed in steps of 2 m at most (findMantle in client.js). ---- */
 function buildDepot() {
-  // perimeter
+  const two = f => { f(1); f(-1); };
+  const cr = (x, z, base = 0, size = 1.2) => two(s => crate(s * x, s * z, size, base));
+  const cont = (x, z, ax, c, len = 8, base = 0) => two(s => B(s * x, s * z, ax ? len : 2.6, ax ? 2.6 : len, base + 2.6, 'cont' + (s > 0 ? c : (c + 2) % 5), 2.6, base));      // ax: its long side runs along x
+  /* an open container you can walk through (or into: ends = [the end on the negative side is open, the other one]): thin walls and a roof. The roof carries the picture of the whole thing (real.js) */
+  const hollow = (x, z, ax, c, ends = [1, 1], len = 8) => two(s => {
+    const X = s * x, Z = s * z, k = s > 0 ? c : (c + 2) % 5, t = 0.1, h = 2.48, e = s > 0 ? ends : [ends[1], ends[0]], b = (u, v, su, sv, top, m, y) => ax ? B(X + u, Z + v, su, sv, top, m + k, 2.6, y) : B(X + v, Z + u, sv, su, top, m + k, 2.6, y);
+    for (const q of [-1, 1]) { b(0, q * (1.3 - t / 2), len, t, h, 'cside', 0); if (!e[q > 0 ? 1 : 0]) b(q * (len / 2 - t / 2), 0, t, 2.6 - 2 * t, h, 'cside', 0); }
+    const r = b(0, 0, len, 2.6, 2.6, 'copen', h); r.open = { ax, len, ends: e }; r.pad = true;
+  });
+  const jersey = (x, z, ax = true, n = 2) => two(s => B(s * x, s * z, ax ? n * 1.67 : 0.7, ax ? 0.7 : n * 1.67, 1.0, 'jersey', 2));                          // n = blocks of 1.67 m
+  const low = (x, z, sx, sz, h = 1.15) => two(s => B(s * x, s * z, sx, sz, h, 'conc', 2));
+  const culvert = (x, z, ax, len = 4) => two(s => {                    // a square concrete pipe: crouch and you fit in
+    for (const q of [-1, 1]) B(s * x + (ax ? 0 : q * 0.8), s * z + (ax ? q * 0.8 : 0), ax ? len : 0.2, ax ? 0.2 : len, 1.4, 'conc', 2); B(s * x, s * z, ax ? len : 1.8, ax ? 1.8 : len, 1.6, 'conc', 2, 1.4).pad = true;
+  });
+  const booth = (x, z) => two(s => {                                   // a guard's booth, 3 x 3 m: a door towards the middle of the map, a window on the three other sides
+    const X = s * x, Z = s * z, t = 0.2, r = 1.4, H = 2.4; wall(X - r, Z - s * r, X + r, Z - s * r, t, H, 'conc', [gap(X, 2)]);
+    const win = (ax, u, v) => { const w = (m, y0, y1, l, o = 0) => ax ? B(u + o, v, l, t, y1, m, 2, y0) : B(u, v + o, t, l, y1, m, 2, y0); w('conc', 0, 1.0, 2 * r); w('conc', 2.0, H, 2 * r); for (const q of [-1, 1]) w('conc', 1.0, 2.0, 0.6, q * (r - 0.3)); };
+    win(true, X, Z + s * r); win(false, X - r, Z); win(false, X + r, Z); B(X, Z, 3.4, 3.4, H + 0.15, 'conc', 2, H).pad = true;
+  });
+  const plank = (x0, x1, z0, z1, top) => two(s => B(s * (x0 + x1) / 2, s * (z0 + z1) / 2, x1 - x0, z1 - z0, top, 'plank', 2, top - 0.12));
+
+  // the wall around it
   B(0, -HALF - 0.5, HALF * 2 + 2, 1, 6, 'conc', 4); B(0, HALF + 0.5, HALF * 2 + 2, 1, 6, 'conc', 4);
   B(-HALF - 0.5, 0, 1, HALF * 2, 6, 'conc', 4); B(HALF + 0.5, 0, 1, HALF * 2, 6, 'conc', 4);
-  // main building
-  building(0, 0, 24, 16, { h: 3.6, parapet: { E: [gap(4.5, 3.4)] },
-    N: [gap(0, 4), gap(8, 3)], S: [gap(0, 4), gap(-9, 3)], W: [gap(0, 4)], E: [gap(-3, 3)] });
-  wall(-4, -8, -4, -3, 0.4, 3.6, 'conc'); wall(4, 8, 4, 3, 0.4, 3.6, 'conc'); wall(-12, -5, -6, -5, 0.4, 3.6, 'conc', [gap(-9, 2)]);
-  crate(-9, 3); crate(-9, 4.3); crate(-9.0, 3.65, 1.2, 1.2); crate(8, -4); crate(9.3, -4); crate(7, 5.5);
-  // stairs up to roof (1m steps)
-  B(12.35 + 0.9, 4.5, 1.8, 3.4, 3, 'conc', 2); B(12.35 + 2.7, 4.5, 1.8, 3.4, 2, 'conc', 2); B(12.35 + 4.5, 4.5, 1.8, 3.4, 1, 'conc', 2);
-  // small buildings
-  building(-34, 14, 12, 10, { h: 3.2, N: [gap(-34, 3)], S: [gap(-36, 4)], E: [gap(14, 4)], W: [] });
-  building(34, -16, 12, 10, { h: 3.2, S: [gap(34, 3)], N: [gap(36, 4)], W: [gap(-16, 4)], E: [] });
-  crate(-37, 11); crate(37, -19); crate(-31.5, 16.5); crate(31.5, -13.5);
-  // containers
-  [[-28, -30, 8, 2.6, 0], [-28, -26, 8, 2.6, 1], [28, 30, 8, 2.6, 2], [28, 34, 8, 2.6, 3], [-14, 32, 2.6, 8, 4], [16, -32, 2.6, 8, 0],
-   [44, 6, 2.6, 8, 1], [-44, -8, 2.6, 8, 2], [-44, 30, 8, 2.6, 3], [44, -36, 8, 2.6, 4], [-20, -12, 2.6, 6, 1], [20, 12, 2.6, 6, 2]]
-    .forEach(([x, z, sx, sz, c]) => B(x, z, sx, sz, 2.6, 'cont' + c, 2.6));
-  // barriers
-  [[-18, 14], [18, -14], [-12, -22], [12, 22], [0, 26], [0, -26], [-26, 0], [26, 0], [-8, 40], [8, -40]].forEach(([x, z]) => B(x, z, 5, 0.7, 1.0, 'jersey', 2));
-  // crate clusters
-  [[-8, -22], [8, 22], [22, -6], [-22, 6], [-40, -20], [40, 20], [-6, 12], [6, -12]].forEach(([x, z]) => { crate(x, z); crate(x + 1.3, z + 0.2); crate(x + 0.6, z + 0.1, 1.2, 1.2); });
-  // spawn cover
-  [[-16, 44], [16, 44], [-16, -44], [16, -44]].forEach(([x, z]) => B(x, z, 9, 0.6, 1.5, 'conc', 2));
-  [[-30, 44], [30, 44], [-30, -44], [30, -44]].forEach(([x, z]) => { crate(x, z); crate(x + 1.3, z); });
-  // oil drums (small solid props)
-  [[-34, -28], [-34.8, -27.1], [-33.6, -26.8], [-42, 16], [-42.7, 17], [25.3, -5.5], [26, -6.4], [36, 22], [36.9, 22.8], [36.3, 23.8], [-6.5, -13], [-7.3, -12.4]]
-    .forEach(([x, z], i) => B(x, z, 0.62, 0.62, 0.95, 'barrel' + (i % 4), 1));
-  // parked cars
-  B(-22, 22, 1.9, 4.4, 1.5, 'car0', 1); B(23, -22, 4.4, 1.9, 1.5, 'car1', 1); B(6, 38, 4.4, 1.9, 1.5, 'car2', 1);
-  // rooftop AC units on the main building (walkable roof is at y=4.0)
-  B(-8, -3.5, 1.4, 1.0, 4.9, 'ac', 1, 4.0); B(-3, 4.5, 1.4, 1.0, 4.9, 'ac', 1, 4.0); B(5, -4.5, 1.4, 1.0, 4.9, 'ac', 1, 4.0);
-  // trees (deterministic)
+
+  // the hall in the middle: stairs up to the roof on two sides, a hatch over a stack of crates in either half
+  building(0, 0, 24, 16, { h: 3.6, parapet: { E: [gap(4.5, 3.4), gap(-6.9, 1.6)], W: [gap(-4.5, 3.4), gap(6.9, 1.6)] }, hatch: [[-9.95, -8.05, 2.1, 5.4], [8.05, 9.95, -5.4, -2.1]],
+    N: [gap(0, 4), gap(8, 3)], S: [gap(0, 4), gap(-8, 3)], W: [gap(2.5, 3)], E: [gap(-2.5, 3)] });
+  two(s => {
+    wall(s * -4, s * -8, s * -4, s * -3, 0.4, 3.6, 'conc'); wall(s * -12, s * -5, s * -6, s * -5, 0.4, 3.6, 'conc', [gap(s * -8.5, 2.2)]);
+    for (let i = 1; i <= 11; i++) B(s * (17.85 - (i - 0.5) * 0.5), s * 4.5, 0.5, 3.4, i * 4 / 11, 'conc', 2);           // stairs you can walk up
+    B(s * -4, s * 5.4, 1.4, 1.0, 4.9, 'ac', 1, 4.0); B(s * 6.5, s * -2, 1.0, 1.4, 4.9, 'ac', 1, 4.0);
+  });
+  cr(-9, 2.95, 0, 1.3); cr(-9, 4.3, 0, 1.3); cr(-9, 4.3, 1.3, 1.3); cr(1.5, 5.8); cr(4.2, 2.6); cr(1.2, 2.2, 4.0);
+
+  // the houses at the sides: 3 storeys on the left of either team, 2 on the right
+  const office = { floors: 3, mat: 'brick', slab: 'conc', roof: 'roof', doors: { S: [0], N: [4.5], W: [2.5] }, crates: [[-5.2, 4.2, 0], [5.3, 4.3, 0], [-5.4, 0.6, 1], [1.5, 4.3, 1], [5.3, 4.2, 2], [-5.4, 3.4, 2]] };
+  tall(-35, 14, 14, 11, office, 1); tall(35, -14, 14, 11, office, -1);
+  const store = { floors: 2, mat: 'brick', slab: 'conc', roof: 'roof', doors: { S: [0], W: [2], E: [2] }, crates: [[-4.4, 3.6, 0], [4.5, 3.8, 1], [-4.5, 1.2, 1]] };
+  tall(35, 17, 12, 10, store, 1); tall(-35, -17, 12, 10, store, -1);
+
+  // the way over the yard: hall roof - plank - crate - long container - plank - window of the 3-storey house
+  cont(-21.5, 10.5, false, 1, 12); cr(-21.5, 17.15); cr(-19.55, 12); cr(-20.95, 6.9, 2.6);
+  plank(-20.7, -12.3, 6.2, 7.6, 3.92); two(s => B(s * -22.2, s * 14.7, 1.0, 1.2, 3.08, 'crate', 1.2, 2.6)); plank(-27.7, -21.8, 14.1, 15.3, 3.2);
+
+  // container yard on the left: a gate (one on top of two), a tunnel, a dead end
+  cont(-25, 29, true, 0); cont(-37, 29, true, 3); cont(-31, 29, true, 2, 8, 2.6); cr(-20.35, 29.2); cr(-26.35, 29, 2.6); cr(-41.65, 29.3); cr(-35.65, 29, 2.6);
+  hollow(-25.5, 36.5, true, 4); cont(-36.7, 37, false, 1); cr(-34.8, 35.4); cr(-32.6, 39.4); cr(-27.5, 38.45); hollow(-47.5, 33, false, 0, [1, 0]); cr(-45.55, 34);
+  // container yard on the right: a narrow lane, a stack, a tunnel
+  cont(28, 30, true, 2); cont(28, 34, true, 3); cont(29, 34, true, 0, 6, 2.6); cr(23.35, 30); cr(23.35, 34.2); cr(25.3, 34, 2.6); hollow(39.5, 32, false, 1); cr(41.45, 30); cont(46, 33, false, 4); cr(44.05, 35); cr(46, 28.35);
+  // south of the hall, on both sides of the road
+  cont(-13, 32, false, 4); cr(-11.05, 30); hollow(9.5, 32.5, true, 2); cr(9, 30.5); cont(19.5, 13, true, 0); cr(14.85, 13.2); cr(21, 15);
+  // the roads on the left and right
+  cont(-54, 9, false, 2); cr(-54, 4.35); hollow(-49.5, -9.5, true, 3); cr(-47, -11.5); cont(-19.5, -20.5, false, 1); cr(-21.45, -19);
+  // in front of the spawns: a row that keeps the roofs from looking in
+  cont(-13.5, 44.5, true, 3); cont(13.5, 44.5, true, 1); cont(-31.5, 44.5, true, 0); cont(31.5, 44.5, true, 4); cr(-13.5, 46.45); cr(15, 46.45); cr(-31.5, 42.55); cr(31.5, 42.55); cont(-22.5, 44.5, true, 2, 6); cont(22.5, 44.5, true, 0, 6); cont(0, 41.5, true, 4, 6); cr(3.65, 41.3); cr(-22.5, 42.55); cr(22.5, 42.55); low(-44, 45, 3, 0.6, 1.5); low(44, 45, 3, 0.6, 1.5);
+
+  // small places to hide: concrete blocks, pipes, corners, booths, drums, cars, rocks (not 'rock1': its scan is not among the files of this map)
+  jersey(-2.6, 25.5); jersey(5, 20.5, false); jersey(-7.5, 17.5); jersey(3.5, 13.2); jersey(-27.2, 1.6, false); jersey(-17, 1.4, false, 1); jersey(-41, 2.6); jersey(-34, 23.6); jersey(-47, 21, false); jersey(17.5, 38.5); jersey(-5, 37.5); jersey(35.5, 26.2); jersey(47, 17, false); jersey(24.5, 21, false); jersey(-53, 40);
+  culvert(-13.8, 21.5, true); culvert(9.5, 25.8, false); culvert(-44.6, 8, false); culvert(-17, 38.6, true); culvert(47.4, 2.4, true);
+  for (const [x, z, a, b] of [[-1.8, 32.5, 1, 1], [17.8, 27, -1, 1], [-50.5, 27, 1, -1], [52, 26, -1, -1], [-32, 4.2, 1, -1]]) { low(x, z, 2.2, 0.4); low(x + a * 0.9, z + b * 0.9, 0.4, 1.4); }          // a corner of low wall
+  booth(13.5, 20.5); booth(-49.5, 15.5);
+  for (const [x, z] of [[-6, 11.8], [8.3, 17.4], [24.5, 5.5], [-39.5, -3.4], [43.5, 24.5], [-20.5, 24.5], [3.6, 38.8]]) { cr(x, z); cr(x + 1.3, z + 0.2); }
+  cr(-5.4, 11.9, 1.2); cr(44.1, 24.6, 1.2); cr(25.1, 5.6, 1.2);
+  [[-39.3, 34], [-39.6, 34.8], [-29.5, 33.6], [22.3, 26.6], [23.1, 26.2], [14.2, 8.3], [14.9, 8.9], [-43.3, 18.6], [-16.2, 28.4], [33.4, 32.6], [-43.6, -0.6], [-42.8, -1.2], [36.5, 38.4], [-24.4, -2.6], [50.2, 34.4], [-56.8, 15]]
+    .forEach(([x, z], i) => two(s => B(s * x, s * z, 0.62, 0.62, 0.95, 'barrel' + (i + (s < 0 ? 1 : 0)) % 4, 1)));
+  two(s => { B(s * -24.6, s * 22.2, 4.4, 1.9, 1.5, s > 0 ? 'car0' : 'car1', 1); B(s * 9.5, s * 38.3, 4.4, 1.9, 1.5, 'car2', 1); B(s * 55.5, s * 15, 1.9, 4.4, 1.5, s > 0 ? 'car1' : 'car0', 1); });
+  [[-55.5, 32, 2.4, 2.2, 1.7, 0], [55, 40, 2.6, 2.4, 1.8, 3], [-55, 21.5, 2.0, 2.2, 1.5, 2], [54.5, 20.5, 2.2, 2.0, 1.6, 3], [-41, 40.5, 2.2, 2.0, 1.5, 0]].forEach(([x, z, sx, sz, h, v]) => two(s => B(s * x, s * z, sx, sz, h, 'rock' + v, 3)));
+
+  // where the bots like to go (in the middle of a square of the grid)
+  for (const [x, z] of [[1.5, 15.5], [-17.5, 4.5], [-29.5, 25.5], [-31.5, 32.5], [-45.5, 12.5], [-24.5, 3.5], [32.5, 25.5], [34.5, 39.5], [23.5, 17.5], [44.5, 20.5], [1.5, 34.5], [-19.5, 40.5], [20.5, 40.5], [-52.5, 0.5], [-47.5, 41.5], [11.5, 11.5], [-8.5, 28.5], [-35.5, 17.5], [35.5, 19.5]]) two(s => POIS.push([s * x, s * z])); POIS.push([0, 0]);
+
+  // trees (deterministic, also in pairs)
   let n = 0, tries = 0;
-  while (n < 42 && tries++ < 2000) {
-    const x = (srand() - .5) * 112, z = (srand() - .5) * 84;
-    let ok = true;
-    for (const b of boxes) { if (x > b.minX - 3 && x < b.maxX + 3 && z > b.minZ - 3 && z < b.maxZ + 3) { ok = false; break; } }
-    if (!ok) continue; n++;
-    const sc = 0.8 + srand() * 0.7;
-    trees.push({ x, z, y: 0, sc, n });
-    B(x, z, 0.5 * sc, 0.5 * sc, 3, null, 1, 0, false);
+  while (n < 34 && tries++ < 6000) {
+    const x = (srand() - .5) * 114, z = (srand() - .5) * 84; let ok = Math.hypot(x, z) > 6 && !POIS.some(q => Math.hypot(q[0] - x, q[1] - z) < 2.5);
+    for (const b of boxes) { const m = b.top > 3 ? 3.2 : 2; if (x > b.minX - m && x < b.maxX + m && z > b.minZ - m && z < b.maxZ + m) { ok = false; break; } }
+    if (!ok) continue; const sc = 0.8 + srand() * 0.7;
+    for (const s of [1, -1]) { n++; trees.push({ x: s * x, z: s * z, y: 0, sc, n }); B(s * x, s * z, 0.5 * sc, 0.5 * sc, 3, null, 1, 0, false); }
   }
-  POIS.push([0, 14], [0, -14], [-17, 0], [17, 0], [-34, 24], [-34, 4], [34, -6], [34, -26], [26, 24], [-26, -24], [0, 0], [-20, -34], [20, 34], [-24, 30], [24, -30], [0, 32], [0, -32], [-45, 0], [45, 0], [-10, 20], [10, -20]);
 }
 
 /* ---- SNOW VALLEY: a big walled-in valley (180 x 180 m) with real hills, a frozen lake, cabins, 2-3 storey buildings with stairs and windows, lookout towers.
@@ -180,88 +304,6 @@ function buildSnow() {
   const two = f => { f(1); f(-1); };                                // every feature twice, rotated 180 degrees around the middle
   const neg = l => l.map(([a, b]) => [-b, -a]);
   const cabin = (cx, cz, w, d, o) => { building(cx, cz, w, d, o); building(-cx, -cz, w, d, Object.assign({}, o, { N: neg(o.S || []), S: neg(o.N || []), E: neg(o.W || []), W: neg(o.E || []) })); };
-
-  /* a house with several floors: walls with real window openings (sill + lintel), slabs, and switch-back stairs (10 steps of 0.32 m per flight: you walk up, no jumping)
-     inside along one wall. Every flight has a hole in the slab above it. The roof is walkable (low parapet). Everything is given relative to the centre of the building
-     (doors: { N|S|E|W: [centres along that wall] } on the ground floor, crates: [x, z, floor]); rot = -1 builds it turned by 180 degrees. */
-  function tall(cx, cz, w, d, o, rot = 1) {
-    const F = o.floors || 2, fh = 3.2, t = 0.7, mat = o.mat || 'log', doors = o.doors || {}, x0 = -w / 2, x1 = w / 2, z0 = -d / 2, z1 = d / 2;
-    const X = lx => cx + rot * lx, Z = lz => cz + rot * lz;
-    const lB = (lx, lz, sx, sz, top, m, tile, minY) => B(X(lx), Z(lz), sx, sz, top, m, tile, minY);
-    const lWall = (a1, b1, a2, b2, th, top, m, gaps, tile, minY) => {
-      const alongX = Math.abs(b2 - b1) < 1e-6, wg = gaps.map(([p, q]) => { const P = alongX ? X(p) : Z(p), Q = alongX ? X(q) : Z(q); return [Math.min(P, Q), Math.max(P, Q)]; });
-      wall(X(a1), Z(b1), X(a2), Z(b2), th, top, m, wg, tile, minY);
-    };
-    const wins = (a, b, ds) => { const r = []; for (let c = a + 2.2; c <= b - 2.2; c += 4.0) if (!ds.some(q => Math.abs(q - c) < 2.6)) r.push(c); return r; };
-    const ops = [], op = (alongX, fixed, c, ow, y0, y1) => ops.push({ alongX, x: alongX ? X(c) : X(fixed), z: alongX ? Z(fixed) : Z(c), w: ow, y0, y1 });   // window / door openings (for the frames drawn by visuals.js)
-    const rails = [];                                                   // railings to draw: { x1, z1, y1, x2, z2, y2 } = both ends of the handrail (world), see visuals.js
-    const bld = { kind: 'tall', cx, cz, w, d, F, fh, t, ops, rails, rot }; buildings.push(bld);      // (bld.entry / route / roofHole are filled in below: they are only for the bots)
-    const land = w >= 12 ? 1.9 : 1.0;                                // free floor in front of the bottom step (so you can walk up to the stairs), also the landing at the top of the 2nd flight
-    const xi0 = x0 + t / 2, xi1 = x1 - t / 2, zi0 = z0 + t / 2, zi1 = z1 - t / 2, L = Math.min(w - t - land - 1.2, 6.4), n = 10, rise = fh / n, run = L / n, xa = xi0 + land, xb = xa + L;
-    for (let f = 0; f < F; f++) {
-      const base = f * fh, top = base + fh;
-      for (const [side, ax1, az1, ax2, az2, a, b] of [['N', x0 - t / 2, z0, x1 + t / 2, z0, x0, x1], ['S', x0 - t / 2, z1, x1 + t / 2, z1, x0, x1], ['W', x0, z0, x0, z1, z0, z1], ['E', x1, z0, x1, z1, z0, z1]]) {
-        const alongX = side === 'N' || side === 'S', fixed = alongX ? az1 : ax1, ds = f === 0 ? (doors[side] || []) : [], ws = wins(a, b, doors[side] || []).filter(c => side === 'N' ? c - 0.9 > xb + 0.3 : side === 'W' || side === 'E' ? c - 0.9 > z0 + 4.4 + 0.5 : true);
-        lWall(ax1, az1, ax2, az2, t, top, mat, ds.map(c => gap(c, 3)).concat(ws.map(c => gap(c, 1.8))), 2, base);
-        const piece = (c, len, yt, yb) => alongX ? lB(c, fixed, len, t, yt, mat, 2, yb) : lB(fixed, c, t, len, yt, mat, 2, yb);
-        for (const c of ws) { piece(c, 1.8, base + 0.95, base); piece(c, 1.8, top, base + 2.3); }    // window: sill below, lintel above
-        for (const c of ds) piece(c, 3, top, base + 2.4);                                            // door lintel
-        for (const c of ws) op(alongX, fixed, c, 1.8, base + 0.95, base + 2.3); for (const c of ds) op(alongX, fixed, c, 3, base, base + 2.4);
-      }
-    }
-    const hd = 3 * run - 0.5;                                         // the slab above a flight ends here: low enough that your head clears it (the underside is 2.9 m up) while you are still under it, going up and going down
-    const lane = k => (k % 2 === 0 ? [z0 + 0.4, z0 + 2.4] : [z0 + 2.4, z0 + 4.4]);
-    const rect = (ax, bx, az, bz, top, minY, m) => { if (bx - ax > 0.01 && bz - az > 0.01) lB((ax + bx) / 2, (az + bz) / 2, bx - ax, bz - az, top, m, 1.6, minY); };
-    for (let k = 1; k <= F; k++) {                                   // slab at level k*fh with the hole above flight k-1
-      const k0 = k - 1, dir = k0 % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k0), hx0 = dir > 0 ? xa + hd : xa, hx1 = dir > 0 ? xb : xb - hd, lvl = k * fh;
-      const roof = k === F, m = roof ? (o.roof || 'snowroof') : 'wood', ax0 = roof ? x0 - t / 2 : xi0, ax1 = roof ? x1 + t / 2 : xi1, az0 = roof ? z0 - t / 2 : zi0, az1 = roof ? z1 + t / 2 : zi1;
-      rect(ax0, hx0, az0, az1, lvl, lvl - 0.3, m); rect(hx1, ax1, az0, az1, lvl, lvl - 0.3, m); rect(hx0, hx1, az0, lz0, lvl, lvl - 0.3, m); rect(hx0, hx1, lz1, az1, lvl, lvl - 0.3, m);
-    }
-    {                                                               // where the bots walk: the foot of the stairs, then up every flight, off the last one onto the roof (world coordinates; y = floor level there)
-      const zc = k => (lane(k)[0] + lane(k)[1]) / 2, route = [];
-      for (let k = 0; k < F; k++) {
-        const dir = k % 2 === 0 ? 1 : -1, xs = dir > 0 ? xa : xb, xe = dir > 0 ? xb : xa;
-        route.push({ x: X(xs + dir * 0.15), z: Z(zc(k)), y: k * fh }, { x: X(xe - dir * 0.25), z: Z(zc(k)), y: (k + 1) * fh });
-        if (k < F - 1) route.push({ x: X(xe + dir * 0.7), z: Z(zc(k)), y: (k + 1) * fh }, { x: X(xe + dir * 0.7), z: Z(zc(k + 1)), y: (k + 1) * fh });          // walk past the end of the flight, turn into the next lane, back onto the next flight
-      }
-      const kl = F - 1, dl = kl % 2 === 0 ? 1 : -1, xl = dl > 0 ? xb : xa, [lz0l, lz1l] = lane(kl);
-      route.push({ x: X(xl + dl * 0.9), z: Z(zc(kl)), y: F * fh }, { x: X(xl + dl * 0.9), z: Z(0), y: F * fh });          // off the stairs, then to the middle of the roof (away from the stair well)
-      bld.route = route; bld.entry = { x: X(xa - land / 2), z: Z(z0 + 1.4) };
-      bld.doorIn = []; for (const [side, c] of Object.entries(doors).flatMap(([sd, l]) => l.map(c => [sd, c]))) bld.doorIn.push(side === 'N' ? { x: X(c), z: Z(z0 + 1.7) } : side === 'S' ? { x: X(c), z: Z(z1 - 1.7) } : side === 'W' ? { x: X(x0 + 1.7), z: Z(c) } : { x: X(x1 - 1.7), z: Z(c) });    // just inside every ground-floor door
-      const hx0l = dl > 0 ? xa + hd : xa, hx1l = dl > 0 ? xb : xb - hd, qa = X(hx0l - 0.6), qb = X(hx1l + 0.6), qc = Z(lz0l - 0.6), qd = Z(lz1l + 0.6);
-      bld.roofHole = { minX: Math.min(qa, qb), maxX: Math.max(qa, qb), minZ: Math.min(qc, qd), maxZ: Math.max(qc, qd) };     // the stair well in the roof (+ a margin)
-    }
-    for (let k = 0; k < F; k++) {                                    // stairs
-      const dir = k % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k), base = k * fh;
-      for (let i = 1; i <= n; i++) { const sx0 = dir > 0 ? xa + (i - 1) * run : xb - i * run; lB(sx0 + run / 2, (lz0 + lz1) / 2, run, lz1 - lz0, base + i * rise, 'wood', 2, base); }
-    }
-    /* railings: a 1 m guard along every open side of a flight (not on the wall side) and around the stair well in the floor above, so you can't walk or fall off the stairs.
-       They are solid for movement (b.rail: you can't vault them) and a thin wooden panel to look at. */
-    const RH = 1.0, RT = 0.1;
-    const rail = (ax, bx, az, bz, top, minY) => { if (bx - ax < 0.01 || bz - az < 0.01) return; B(X((ax + bx) / 2), Z((az + bz) / 2), bx - ax, bz - az, top, null, 1, minY, false); boxes[boxes.length - 1].rail = true; };
-    const drawRail = (xa1, za1, ya, xb1, zb1, yb) => rails.push({ x1: X(xa1), z1: Z(za1), y1: ya, x2: X(xb1), z2: Z(zb1), y2: yb });
-    for (let k = 0; k < F; k++) {
-      const dir = k % 2 === 0 ? 1 : -1, [lz0, lz1] = lane(k), base = k * fh, wallN = lz0 - zi0 < 0.2;
-      for (let i = 2; i <= n; i++) {                                 // along the flight (the first step is the way on, from the 2nd on the drop gets real)
-        const sx0 = dir > 0 ? xa + (i - 1) * run : xb - i * run, st = base + i * rise, mn = base + (i - 1) * rise;
-        if (!wallN) rail(sx0, sx0 + run, lz0, lz0 + RT, st + RH, mn);
-        rail(sx0, sx0 + run, lz1 - RT, lz1, st + RH, mn);
-      }
-      const hy = x => base + rise + (dir > 0 ? x - xa : xb - x) / run * rise + RH, xs = dir > 0 ? xa + run : xb - run, xe = dir > 0 ? xb : xa;       // handrail: parallel to the nosings of the steps
-      if (!wallN) drawRail(xs, lz0 + RT / 2, hy(xs), xe, lz0 + RT / 2, hy(xe));
-      drawRail(xs, lz1 - RT / 2, hy(xs), xe, lz1 - RT / 2, hy(xe));
-      /* the stair well in the slab above this flight: a guard on the end where you could walk into it (the other end is where you step off) and on the long sides that don't
-         have a wall or the next flight next to them */
-      const lvl = (k + 1) * fh, hx0 = dir > 0 ? xa + hd : xa, hx1 = dir > 0 ? xb : xb - hd, last = k + 1 >= F;
-      const hz = lvl + RH;
-      if (dir > 0) { rail(hx0 - RT, hx0, lz0, lz1, hz, lvl); drawRail(hx0 - RT / 2, lz0, hz, hx0 - RT / 2, lz1 + RT / 2, hz); } else { rail(hx1, hx1 + RT, lz0, lz1, hz, lvl); drawRail(hx1 + RT / 2, lz0, hz, hx1 + RT / 2, lz1 + RT / 2, hz); }
-      if (dir > 0 && last) { rail(hx0, hx1, lz1, lz1 + RT, hz, lvl); drawRail(hx0, lz1 + RT / 2, hz, hx1, lz1 + RT / 2, hz); }
-      if (dir < 0) { rail(hx0, hx1, lz1, lz1 + RT, hz, lvl); drawRail(hx0, lz1 + RT / 2, hz, hx1, lz1 + RT / 2, hz); if (last) { rail(hx0, hx1, lz0 - RT, lz0, hz, lvl); drawRail(hx0, lz0 - RT / 2, hz, hx1, lz0 - RT / 2, hz); } }
-    }
-    if (o.parapet !== false) { const ph = F * fh + 1.0, pm = F * fh, e = x1 + t / 2 - 0.15, wx = x0 - t / 2 + 0.15, nn = z0 - t / 2 + 0.15, s = z1 + t / 2 - 0.15;
-      lWall(wx, nn, e, nn, 0.3, ph, mat, [], 2, pm); lWall(wx, s, e, s, 0.3, ph, mat, [], 2, pm); lWall(wx, nn, wx, s, 0.3, ph, mat, [], 2, pm); lWall(e, nn, e, s, 0.3, ph, mat, [], 2, pm); }
-    for (const [x, z, fl] of o.crates || []) { const b0 = fl * fh; lB(x, z, 1.2, 1.2, b0 + 1.2, 'crate', 1.2, b0); }
-  }
 
   // rock cliffs around the valley
   B(0, -HL - 0.5, HL * 2 + 2, 1, 12, 'cliff', 12); B(0, HL + 0.5, HL * 2 + 2, 1, 12, 'cliff', 12);
@@ -320,7 +362,7 @@ function buildSnow() {
 }
 
 const MAPS = {
-  depot: { build: buildDepot, height: null, half: 60, spawnZ: 52, bg: 'rgba(60,80,50,.5)' },
+  depot: { build: buildDepot, height: null, flood: true, half: 60, spawnZ: 52, bg: 'rgba(60,80,50,.5)' },
   snow: { build: buildSnow, height: SNOW.full, half: SNOW_HALF, spawnZ: SNOW_HALF - 8, bg: 'rgba(214,226,238,.55)' },
 };
 if (StMartin) MAPS.stmartin = StMartin({ fbm2, sstep, clamp, srand, reseed: v => { seed = v; }, B, boxes, buildings, trees, POIS, hAt }); else { delete MAP_INFO.stmartin; MAP_IDS.splice(MAP_IDS.indexOf('stmartin'), 1); }
@@ -342,7 +384,7 @@ function makeFineGrid(def, list) {
   for (let i = 0; i < g.length; i++) g[i] = g[i] === 2 ? 0 : 1;
   return { g, n, o };
 }
-function makeGrid(list) {
+function makeGrid(list, from) {
   const GN = 204, GO = 102, g = new Uint8Array(GN * GN);
   for (const b of list) {
     const gh = hAt(b.cx, b.cz);
@@ -350,6 +392,9 @@ function makeGrid(list) {
     const x0 = clamp(Math.floor(b.minX - 0.45 + GO), 0, GN - 1), x1 = clamp(Math.floor(b.maxX + 0.45 + GO), 0, GN - 1);
     const z0 = clamp(Math.floor(b.minZ - 0.45 + GO), 0, GN - 1), z1 = clamp(Math.floor(b.maxZ + 0.45 + GO), 0, GN - 1);
     for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) g[z * GN + x] = 1;
+  }
+  if (from) {                                                       // only squares you can walk to from the spawn count as free (no closed-in pockets: a search for one would look at the whole map)
+    const st = [(from + GO) * GN + GO]; g[st[0]] = 2; while (st.length) { const i = st.pop(); for (const d of [1, -1, GN, -GN]) if (g[i + d] === 0) { g[i + d] = 2; st.push(i + d); } } for (let i = 0; i < g.length; i++) g[i] = g[i] === 2 ? 0 : 1;
   }
   return g;
 }
@@ -457,7 +502,7 @@ function mapData(id) {                                              // built onc
   hf = nhf; hfMax = nmax;                                           // the builder may ask about the ground
   def.build();
   const shapes = addShapes(boxes, def.island); addTrunks(id, boxes, trees, def.island);
-  const ng = def.fineNav ? makeFineGrid(def, boxes) : { g: makeGrid(boxes), n: 204, o: 102 };
+  const ng = def.fineNav ? makeFineGrid(def, boxes) : { g: makeGrid(boxes, def.flood && def.spawnZ), n: 204, o: 102 };
   const m = { id, boxes: boxes.slice(), trees: trees.slice(), buildings: buildings.slice(), pois: POIS.slice(), grid: ng.g, gn: ng.n, go: ng.o, hash: makeHash(boxes, shapes), shapes, hf: nhf, hfMax: nmax, half: def.half, spawnZ: def.spawnZ, bg: def.bg, sea: def.sea || 0, island: def.island || null };
   mapCache[id] = m;
   // put back whatever was active

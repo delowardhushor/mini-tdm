@@ -219,7 +219,7 @@ V.init = function (opts) {
     dark: new THREE.MeshStandardMaterial({ color: lin(0x1b1c1f), roughness: 0.8 }),
     rubber: new THREE.MeshStandardMaterial({ color: lin(0x141414), roughness: 0.95 }),
   };
-  ['#a8392b', '#2f5f8f', '#3d7a4a', '#c88a2b', '#6d6d72'].forEach((c, i) => { const t = containerTex(c, i); M['cont' + i] = std(t, { roughness: 0.7, metalness: 0.05, bumpScale: 0.6 }); });
+  ['#a8392b', '#2f5f8f', '#3d7a4a', '#c88a2b', '#6d6d72'].forEach((c, i) => { const t = containerTex(c, i); M['cont' + i] = std(t, { roughness: 0.7, metalness: 0.05, bumpScale: 0.6 }); M['cside' + i] = M['copen' + i] = M['cont' + i]; }); M.plank = std(T.crate, { bumpScale: 0.4, roughness: 0.9 });      // cside / copen: the walls and the roof of an open container
   // jersey barrier: extruded profile gets world-unit UVs, so use a coarser tiling of the concrete maps
   const jm = std(T.conc, { bumpScale: 0.2 }); jm.map = T.conc.map.clone(); jm.bumpMap = T.conc.bump.clone();
   for (const t of [jm.map, jm.bumpMap]) { t.repeat.set(0.35, 0.35); t.needsUpdate = true; } M.jersey = jm;
@@ -810,6 +810,7 @@ function jerseyMesh(b) {
 function boulderMesh(b, v) {
   const g = new THREE.Group(), H = b.top - b.minY, geo = new THREE.IcosahedronGeometry(1, 2); jitter(geo, 0.2, v * 13 + 5, false);
   const rock = new THREE.Mesh(geo, V.M.rock); rock.scale.set(b.sx * 0.56, H * 0.56, b.sz * 0.56); rock.position.y = H * 0.44; rock.rotation.y = hash2(b.cx, b.cz) * 6; g.add(rock);
+  if (!V.theme.snow) return shadowed(g);
   const cap = new THREE.Mesh(geo, V.M.snowb); cap.scale.set(b.sx * 0.4, H * 0.2, b.sz * 0.4); cap.position.y = H * 0.84; cap.rotation.y = rock.rotation.y; g.add(cap);
   return shadowed(g);
 }
@@ -1013,9 +1014,9 @@ function railing(trim, iron, bx, r) {
     bx(trim, p[0], (top + bot) / 2, p[2], 0.1, top - bot, 0.1, 1); bx(trim, p[0], top + 0.025, p[2], 0.15, 0.05, 0.15, 1);
   }
 }
-/* trims of the log houses: frames around every window / door (both faces), a plank band at every floor line and a cornice under the roof, a stone plinth at the bottom */
-function houseDecor(group, list) {
-  logMats();
+/* trims of the houses with floors (and the log cabins of Snow Valley; `own` = other materials, for the brick houses of Depot): frames around every window / door (both faces), a plank band at every floor line and a cornice under the roof, a stone plinth at the bottom */
+function houseDecor(group, list, own) {
+  if (!own) logMats();
   const trim = [], stone = [], floor = [], iron = [];
   const bx = (arr, cx, cy, cz, sx, sy, sz, tile) => { const g = new THREE.BoxGeometry(sx, sy, sz); scaleUV(g, sx, sy, sz, tile); g.translate(cx, cy, cz); arr.push({ geo: g }); };
   const sideBox = (arr, alongX, line, a, e, out, y, h, dep, tile) => { const c = (a + e) / 2, l = e - a; if (l < 0.05) return; if (alongX) bx(arr, c, y, line + out, l, h, dep, tile); else bx(arr, line + out, y, c, dep, h, l, tile); };
@@ -1023,7 +1024,7 @@ function houseDecor(group, list) {
     const tall = b.kind === 'tall', t = b.t, x0 = b.cx - b.w / 2, x1 = b.cx + b.w / 2, z0 = b.cz - b.d / 2, z1 = b.cz + b.d / 2;
     const sides = [[true, z0, -1, x0, x1], [true, z1, 1, x0, x1], [false, x0, -1, z0, z1], [false, x1, 1, z0, z1]];
     const doors = [];
-    bx(floor, b.cx, 0.012, b.cz, b.w - t, 0.03, b.d - t, 1.5);                  // wooden floor inside
+    if (!own) bx(floor, b.cx, 0.012, b.cz, b.w - t, 0.03, b.d - t, 1.5);                  // wooden floor inside
     for (const r of b.rails || []) railing(trim, iron, bx, r);                   // stair / stair-well railings (the collision boxes of them are invisible)
     if (tall) {
       for (const o of b.ops) {
@@ -1035,9 +1036,10 @@ function houseDecor(group, list) {
           if (!door) P(0, o.y0 - 0.05, o.w + 0.4, 0.1, 0.26, 0.08);
         }
       }
-      for (let k = 1; k <= b.F; k++) {                              // floor bands + cornice (stop short of the corners, where the log ends cross)
+      for (let k = 1; k <= b.F; k++) {                              // floor bands + cornice (log houses: stop short of the corners, where the log ends cross)
         const y = k * b.fh - 0.04, h = k === b.F ? 0.36 : 0.24;
-        for (const [ax, line, sg, a, e] of sides) sideBox(trim, ax, line, a + t / 2, e - t / 2, sg * (t / 2 + 0.05), y, h, 0.1, 1);
+        const m = own ? 0 : t, c = own ? 0.1 : 0;                    // (brick: right round the corner)
+        for (const [ax, line, sg, a, e] of sides) sideBox(trim, ax, line, a - t / 2 + m - (ax ? c : 0), e + t / 2 - m + (ax ? c : 0), sg * (t / 2 + 0.05), y, h, 0.1, 1);
       }
     } else for (const [ax, line, , ,] of sides) { const gs = ax ? (line === z0 ? b.N : b.S) : (line === x0 ? b.W : b.E); for (const gp of gs) doors.push({ alongX: ax, x: ax ? (gp[0] + gp[1]) / 2 : line, z: ax ? line : (gp[0] + gp[1]) / 2, w: gp[1] - gp[0] }); }
     for (const [ax, line, sg, a, e] of sides) {                     // stone plinth, open at the doors
@@ -1047,10 +1049,10 @@ function houseDecor(group, list) {
       sideBox(stone, ax, line, cur, end, sg * (t / 2 + 0.05), 0.1, 0.7, 0.2, 1.2);
     }
   }
-  for (const [arr, m] of [[trim, V.M.trim], [stone, V.M.stone], [floor, V.M.wood], [iron, V.M.dark]]) if (arr.length) { const me = new THREE.Mesh(merge(arr), m); me.castShadow = me.receiveShadow = true; group.add(me); }
+  const Q = own || { trim: V.M.trim, stone: V.M.stone, iron: V.M.dark }; for (const [arr, m] of [[trim, Q.trim], [stone, Q.stone], [floor, V.M.wood], [iron, Q.iron]]) if (arr.length) { const me = new THREE.Mesh(merge(arr), m); me.castShadow = me.receiveShadow = true; group.add(me); }
 }
 V.decorBuildings = function (group, list) {
-  if (V.theme.snow) houseDecor(group, list);
+  if (V.theme.snow) houseDecor(group, list); else if (list.some(b => b.kind === 'tall')) houseDecor(group, list.filter(b => b.kind === 'tall'), { trim: V.M.frame, stone: V.M.conc, iron: V.M.metal });
   list = list.filter(b => b.kind !== 'tall');
   const M = V.M, g = new THREE.BoxGeometry(1, 1, 1), FR = V.theme.snow ? (logMats(), M.trim) : M.frame;
   const box = (w, h, d, m, x, y, z) => { const me = new THREE.Mesh(g, m); me.scale.set(w, h, d); me.position.set(x, y, z); me.castShadow = true; me.receiveShadow = true; group.add(me); };
