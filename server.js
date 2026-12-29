@@ -1053,6 +1053,7 @@ function throwNade(e, dir, speed, fuse = NADE_FUSE, kind = 'frag') {
   let sx = ox + dir.x * 0.55, sy = oy - 0.1 + dir.y * 0.55, sz = oz + dir.z * 0.55;
   if (!hasLOS(ox, oy, oz, sx, sy, sz)) { sx = ox; sy = oy; sz = oz; }       // thrown from right at a wall: start from the eye
   grenades.push({ id: nextGid++, owner: e, kind, x: sx, y: sy, z: sz, vx: dir.x * speed + e.vx * 0.5, vy: dir.y * speed + 2.5, vz: dir.z * speed + e.vz * 0.5, fuse });
+  bcast({ type: 'toss', id: e.id });                                        // everybody sees the arm swing
 }
 /* PUBG-style grenade: G pulls the pin (the 5 s fuse starts), a second G puts it back, a throw uses up whatever fuse is left.
    Not thrown within NADE_TOTAL seconds -> it goes off in your hand. Smoke grenades (T) have no cooking: they pop SMOKE_FUSE s after the throw. */

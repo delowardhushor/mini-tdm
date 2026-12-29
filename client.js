@@ -389,10 +389,6 @@ function makeWeapon(id, shadow = true) {
   const g = Arms.build(id, shadow), u = g.userData;
   const flash = FX.makeFlash(id === 'shotgun' || id === 'sniper' ? 0.06 : 0.045);
   flash.position.set(0, 0.004, u.muzzle); flash.visible = false; g.add(flash); u.flash = flash;
-  const gren = new THREE.Group();                      // shown instead of the weapon while the grenade is held (third person)
-  gren.add(new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), rm(0x3b4a2c, 0.2, 0.7)));
-  { const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.035, 8), rm(0x777a80, 0.5, 0.4)); cap.position.y = 0.06; gren.add(cap); }
-  gren.position.set(u.grip.r.x, u.grip.r.y + 0.03, u.grip.r.z + 0.02); gren.visible = false; g.add(gren); u.gren = gren;
   return Post.fast(g);
 }
 /* melee swing animation: raise, chop down, recover. p = 0..1 -> pitch offset (positive = pointing down) */
@@ -420,8 +416,8 @@ function makeSoldier(team) {
   root.add(model);
   // rifle is held at the right shoulder and follows the aim pitch; both arms are solved with two-bone IK onto its grips (see ch.aim)
   const pivot = new THREE.Group(); pivot.rotation.order = 'YXZ'; pivot.position.set(0.17, 1.38, 0); root.add(pivot);
-  let wg = null, curW = '', held = false, pose = 0, downed = false;
-  const applyHeld = () => { if (!wg) return; for (const c of wg.children) { if (c === wg.userData.flash) continue; c.visible = c === wg.userData.gren ? held : !held; } };
+  let wg = null, curW = '', held = 0, pose = 0, downed = false;
+  const applyHeld = () => { if (!wg) return; const off = (cast > 0.3 || (held && !OV.throw)) && !(OV.throw && wg.userData.grip.l); for (const c of wg.children) if (c !== wg.userData.flash) c.visible = !off; };      // a gun stays in the left hand while the right one throws; a knife or a pan is put away
   const tcol = team === 0 ? 0x2f7bff : 0xff3322, bandM = new THREE.MeshBasicMaterial({ color: tcol, fog: false });
   for (const bn of ['mixamorigLeftArm', 'mixamorigRightArm']) {       // bright team armbands (geometry in cm: bone space)
     const arm = model.getObjectByName(bn); if (!arm) continue;
@@ -436,14 +432,44 @@ function makeSoldier(team) {
   /* a short move of the upper body (punch, grab) laid over whatever the legs do: the bones are put back before the next frame of the normal animation */
   const OV = {}, ovSave = []; let ov = null;
   const hipB = model.getObjectByName('mixamorigHips'), ovHip = {}, _oq = new THREE.Quaternion();
-  for (const n of ['punch', 'pickup']) if (act[n]) { ovHip[n] = act[n].getClip().tracks.find(t => t.name === 'mixamorigHips.quaternion').createInterpolant(); OV[n] = act[n].getClip().tracks.filter(t => /(Spine\d?|Neck|Head|Shoulder|Arm|Hand)\.quaternion$/.test(t.name)).map(t => ({ b: model.getObjectByName(t.name.slice(0, -11)), f: t.createInterpolant(), low: /Spine\.q/.test(t.name), arm: /(Shoulder|Arm|Hand)\.q/.test(t.name) })).filter(q => q.b); }
+  for (const n of ['punch', 'pickup', 'throw', 'prone_throw']) if (act[n]) { ovHip[n] = act[n].getClip().tracks.find(t => t.name === 'mixamorigHips.quaternion').createInterpolant(); OV[n] = act[n].getClip().tracks.filter(t => /(Spine\d?|Neck|Head|Shoulder|Arm|Hand)\.quaternion$/.test(t.name) || (/throw/.test(n) && /RightHand/.test(t.name))).map(t => ({ b: model.getObjectByName(t.name.slice(0, -11)), f: t.createInterpolant(), low: /Spine\.q/.test(t.name), arm: /(Shoulder|Arm|Hand\w*)\.q/.test(t.name) })).filter(q => q.b); }
   const ovUndo = () => { for (let i = ovSave.length - 1; i >= 0; i--) ovSave[i][0].quaternion.copy(ovSave[i][1]); ovSave.length = 0; };      // backwards: a bone can be in the list twice
   const ovPose = (n, t, w, armsOnly) => { for (const o of OV[n]) { if (armsOnly && !o.arm) continue; ovSave.push([o.b, o.b.quaternion.clone()]); _oq.fromArray(o.f.evaluate(t)); if (o.low) _oq.premultiply(_q1.fromArray(ovHip[n].evaluate(t))).premultiply(_q1.copy(hipB.quaternion).invert()); o.b.quaternion.slerp(_oq, w); } };      // (the lean of the clip's hips goes into the spine: the real hips belong to the legs)
+  /* The clips only know straight ahead, back, left and right (walking: ahead and back; crouched: ahead, back and left). To go any way in between, the hips and legs are turned
+     to where the body really goes, and the spine turns back by the same angle, a third in each of its three joints, so chest and gun keep pointing ahead. Without this the
+     feet slide over the ground. */
+  const spineB = ['Spine', 'Spine1', 'Spine2'].map(n => model.getObjectByName('mixamorig' + n)).filter(Boolean), hipsFrame = new THREE.Quaternion(), _sr = new THREE.Quaternion(), _st1 = new THREE.Quaternion(), _sax = new THREE.Vector3();
+  const RUNS = { [RUN]: 0, run_right: Math.PI / 2, run_back: Math.PI, run_left: -Math.PI / 2 };                  // where the legs of a clip go, seen from the chest (right = +)
+  const WAYS = { ...RUNS, Walk: 0, walk_back: Math.PI, crouch_walk: 0, crouch_walk_back: Math.PI, crouch_strafe_left: -Math.PI / 2 }, wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
+  const runClip = a => Math.abs(a) < 1.4 ? RUN : a > 0 && a < 1.95 ? 'run_right' : a < 0 && a > -2.75 ? 'run_left' : 'run_back';      // (not even: in the clips to the side the hips are already turned to the right)
+  let steer = 0, steerT = 0, way = 0, backing = false, still = 9, slow = 9, going = 0, bodyYaw = 0;
+  if (hipB) { root.updateMatrixWorld(true); hipB.parent.getWorldQuaternion(hipsFrame).premultiply(root.getWorldQuaternion(_st1).invert()); }
+  const turnBone = (b, ang) => { ovSave.push([b, b.quaternion.clone()]); _sax.set(0, 1, 0).applyQuaternion(_st1.copy(_sr).invert()); b.quaternion.premultiply(_st1.setFromAxisAngle(_sax, ang)); _sr.multiply(b.quaternion); };
+  const steerLegs = dt => {
+    const y = root.rotation.y, d = Math.atan2(Math.sin(y - bodyYaw), Math.cos(y - bodyYaw)); bodyYaw = y; if (steerT && Math.abs(d) < 0.5) steer = clamp(steer + d, -2, 2);      // the body turns, the legs go on to where they were going
+    steer += (steerT - steer) * Math.min(1, dt * 14); if (Math.abs(steer) < 0.01 || !hipB || spineB.length < 3) return; _sr.copy(hipsFrame); turnBone(hipB, -steer); for (const b of spineB) turnBone(b, steer / 3); };
   /* empty hands: the fists are up in front of the chin, the way the punch starts, instead of holding a gun that is not there */
   let guard = 0; const guarding = () => curW === 'fists' && !!OV.punch && !!OV.punch.length && !downed && pose !== 2 && !ch.loose;
   const ovDraw = dt => { if (!ov) return; ov.t += dt; const u = ov.t / ov.d; if (u >= 1) { ov = null; return; } ovPose(ov.n, ov.a + (ov.b - ov.a) * u, Math.min(1, u / 0.18, (1 - u) / 0.25), false); };
+  /* grenades: while the pin is pulled (held: 1 frag, 2 smoke, 3 molotov) the right arm goes back with it, toss() swings it out. step: 0-1 arm goes back, 1-2 swing, 2-3 follow through; cast = how much of the body follows the clip */
+  let cast = 0, step = 0, tossing = false; const handB = model.getObjectByName('mixamorigRightHand'), inHand = [];
+  const showNade = k => {
+    if (k && !inHand[k] && handB) { const g = nadeModel(k), u = 1 / handB.getWorldScale(_v1).x; g.scale.setScalar(u * NADE_HAND[k][0]); g.position.set(NADE_HAND[k][1] * u, NADE_HAND[k][2] * u, NADE_HAND[k][3] * u); g.rotation.set(NADE_HAND[k][4], 0, NADE_HAND[k][5]); g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } }); handB.add(g); inHand[k] = g; }
+    inHand.forEach((g, i) => { g.visible = i === k; });
+  };
+  const throwDraw = (dt, alive) => {
+    if (!alive || downed || ch.loose || ch.force || !OV.throw) { if (cast || tossing) { cast = step = 0; tossing = false; applyHeld(); } showNade(alive && !downed && !ch.loose ? held : 0); return; }
+    if (tossing) { step += dt / (step < 2 ? 0.1 : 0.45); if (step >= 3) { tossing = false; step = 0; } } else if (held) step = Math.min(1, step + dt / 0.3);
+    const on = tossing ? step < 2.5 : held > 0, was = cast; cast = clamp(cast + (on ? tossing ? 20 : 7 : -5) * dt, 0, 1); if (!cast && !(held && !tossing)) { step = 0; tossing = false; }
+    if (cast !== was) applyHeld(); showNade(tossing ? 0 : held);
+    if (cast > 0) { const n = pose === 2 && OV.prone_throw ? 'prone_throw' : 'throw', C = THROW[n], i = Math.min(2, step | 0); ovPose(n, C[i] + (C[i + 1] - C[i]) * (step - i), cast * cast * (3 - 2 * cast), false); }
+  };
   let cur = null, curName = '', clock = 0, runStartAt = -9, gunDown = false, gunV = 0;
-  const play = (n, fade = 0.2) => { const nx = act[n]; if (!nx || nx === cur) return; nx.reset().fadeIn(fade).play(); if (cur) cur.fadeOut(fade); cur = nx; curName = n; };
+  const play = (n, fade = 0.2) => {
+    const nx = act[n]; if (!nx || nx === cur) return; nx.reset().fadeIn(fade).play();
+    if (cur && WAYS[n] !== undefined && WAYS[curName] !== undefined) { const u = cur.time / cur.getClip().duration; nx.time = (Math.abs(wrapA(WAYS[n] - WAYS[curName])) > 1.8 ? 1 - u : u) * nx.getClip().duration; }      // go on with the same foot: in all of these the left one is on the ground halfway (the other way round: the same step, backwards)
+    if (cur) cur.fadeOut(fade); cur = nx; curName = n;
+  };
   play(rich ? 'idle' : 'Idle'); if (cur && (cur.getClip().userData || {}).loop !== false) cur.time = Math.random() * cur.getClip().duration;
   const spine = model.getObjectByName('mixamorigSpine2'), pOff = new THREE.Vector3();
   if (rich && spine) { mixer.update(0); root.updateMatrixWorld(true); spine.getWorldPosition(_v1); root.worldToLocal(_v1); pOff.set(0, 1.38 - _v1.y, 0 - _v1.z); }   // keeps the rifle pivot where it was when standing, and moves it with the chest when crouching / lying
@@ -457,7 +483,8 @@ function makeSoldier(team) {
       for (const a of arms) a.local = a.side > 0 ? wg.userData.grip.r : wg.userData.grip.l;
       applyHeld();
     },
-    setHeld(on) { if (on === held) return; held = on; applyHeld(); },
+    setHeld(k) { if (k === held) return; held = k; applyHeld(); },               // the grenade in the hand (0 = none)
+    toss() { tossing = true; step = 1; },
     setKnocked(on) { if (on === downed) return; downed = on; pivot.visible = !on; },   // knocked down: no weapon, the arms are left to the crawl animation
     hit(f) { for (const m of bodyMats) m.emissive.copy(m.userData.base).lerp(HIT_C, f); },      // f 1 -> white flash, 0 -> normal
     rich, get anim() { return curName; }, force: '',
@@ -476,28 +503,39 @@ function makeSoldier(team) {
         gunV += 12 * dt; pivot.position.y = Math.max(0.07, pivot.position.y - gunV * dt);
         pivot.rotation.z += (1.45 - pivot.rotation.z) * Math.min(1, dt * 8); pivot.rotation.x *= Math.max(0, 1 - dt * 8);
       } else gunDown = false;
-      let w;
+      still = speed < 0.3 ? still + dt : 0; slow = speed < 2.5 ? slow + dt : 0;            // (changing direction passes through 0 for a moment: that is not standing still, and not walking)
+      let w, rev = false; steerT = 0;                                       // rev = the clip runs backwards
       if (ch.force && alive && act[ch.force]) w = ch.force;                // (falling from the plane)
       else if (!alive) w = pose === 2 ? 'prone_idle' : 'death';                 // someone who died lying down just stays down
       else if (air && pose === 0) w = 'jump';
-      else if (downed && act.knock_crawl) w = 'knock_crawl';               // knocked: on hands and knees (held still when not moving)
+      else if (downed && act.knock_crawl) { w = 'knock_crawl'; rev = fwd < -0.2; }               // knocked: on hands and knees (held still when not moving)
       else if (reloadT > 0 && speed < 1 && !air && act[pose === 2 ? 'prone_reload' : pose === 1 ? 'crouch_reload' : 'reload']) w = pose === 2 ? 'prone_reload' : pose === 1 ? 'crouch_reload' : 'reload';   // standing still: the reload animation (moving: just the walk)
-      else if (speed < 0.3) w = pose === 2 ? 'prone_idle' : pose === 1 ? 'crouch_idle' : 'idle';
-      else if (pose === 2) w = 'prone_crawl';
+      else if (still > 0.1 || (speed < 0.3 && /idle$/.test(curName))) w = pose === 2 ? 'prone_idle' : pose === 1 ? 'crouch_idle' : 'idle';
+      else if (pose === 2) { w = 'prone_crawl'; rev = fwd < -0.2 && -fwd > Math.abs(side); }
       else {
-        const a = Math.atan2(side, fwd), ad = Math.abs(a), dir = ad < 1.05 ? 'f' : ad > 2.1 ? 'b' : a > 0 ? 'r' : 'l';       // 60 deg either side of forward = forward, behind = backwards, between = sideways
-        if (pose === 1) w = dir === 'f' ? 'crouch_walk' : dir === 'b' ? 'crouch_walk_back' : dir === 'r' ? 'crouch_strafe_right' : 'crouch_strafe_left';
-        else w = dir === 'b' ? 'walk_back' : speed < 2.8 ? 'Walk' : RUN;                                                     // (no standing strafe clip: sideways uses the forward gait)
-        if (w === RUN && act.run_start) {                                                                                   // breaking into a sprint: the "idle to running" start, then the run loop
+        if (speed >= 0.3) going = Math.atan2(side, fwd); const a = going, ad = Math.abs(a), from = q => Math.atan2(Math.sin(a - q), Math.cos(a - q)); let to = 0;      // a = where the body goes, seen from where it looks (right = +); to = where the clip goes
+        if (pose === 1) {                                                                                                   // 60 deg either side of forward = forward, behind = backwards, between = sideways (to the right: the clip to the left, backwards; the one to the right is far too slow)
+          if (ad < 1.05) w = 'crouch_walk'; else if (ad > 2.1) { w = 'crouch_walk_back'; to = Math.PI; } else { w = 'crouch_strafe_left'; rev = a > 0; to = a > 0 ? Math.PI / 2 : -Math.PI / 2; }
+        } else {
+          if (RUNS[curName] !== undefined || curName === 'run_start' ? slow < 0.15 : speed > 3) { w = runClip(a); if (w !== curName && (runClip(wrapA(a + 0.15)) === curName || runClip(wrapA(a - 0.15)) === curName)) w = curName; to = RUNS[w]; }      // running: a clip for each side (kept a little longer, so it does not flicker between two)
+          else {
+            backing = ad > 2.0 || (ad > 1.15 && Math.abs(from(Math.PI) - steer) < Math.abs(a - steer) - (backing ? -0.3 : 0.3));      // walking sideways: forwards or backwards, whichever needs the smaller turn of the hips (left, right, left: the legs just change direction)
+            w = 'Walk'; if (backing) { to = Math.PI; if (ad < 2.2) rev = true; else w = 'walk_back'; }      // the same clip played backwards: going left, right, left it never has to change to another one
+          }
+        }
+        { const d = wrapA(to - way), k = Math.abs(d) > 1.8 || WAYS[curName] === undefined ? d : clamp(d, -8 * dt, 8 * dt); way += k; if (k !== d) steer = wrapA(steer - k); }      // from one clip to the next one beside it: the hips turn along while the clips fade into each other (0.2 s)
+        steerT = wrapA(a - way);
+        if (w === RUN && !rev && act.run_start) {                                                                                   // breaking into a sprint: the "idle to running" start, then the run loop
           if (curName === 'run_start') { if (cur.time < cur.getClip().duration - 0.05) w = 'run_start'; }
-          else if (curName !== RUN && speed > 3.6 && clock > runStartAt + 3) { w = 'run_start'; runStartAt = clock; }
+          else if (RUNS[curName] === undefined && speed > 3.6 && clock > runStartAt + 3) { w = 'run_start'; runStartAt = clock; }
         }
       }
       clock += dt; play(w, w === 'death' ? 0.08 : 0.2);
-      if (cur) { const sp = (cur.getClip().userData || {}).speed; cur.timeScale = !alive ? (w === 'prone_idle' ? 0 : 1.7) : w === 'fly' ? 1 : w === 'knock_crawl' ? (speed < 0.2 ? 0 : clamp(speed / sp, 0.5, 2.4)) : reloadT > 0 && /reload$/.test(w) ? clamp(cur.getClip().duration / reloadT, 0.5, 4) : sp > 0.2 ? clamp(speed / sp, 0.5, 2.4) : w === 'Walk' ? clamp(speed / 1.6, 0.6, 1.8) : w === 'Run' ? clamp(speed / 4.4, 0.7, 1.6) : 1; }
-      ovUndo(); mixer.update(dt);
+      if (cur) { const sp = (cur.getClip().userData || {}).speed; cur.timeScale = !alive ? (w === 'prone_idle' ? 0 : 1.7) : w === 'fly' ? 1 : w === 'knock_crawl' ? (speed < 0.2 ? 0 : clamp(speed / sp, 0.5, 2.4)) : reloadT > 0 && /reload$/.test(w) ? clamp(cur.getClip().duration / reloadT, 0.5, 4) : sp > 0.2 ? clamp(speed / sp, RUNS[w] !== undefined ? 0.4 : 0.5, w === 'walk_back' ? 2.8 : 2.4) : w === 'Walk' ? clamp(speed / 1.6, 0.6, 1.9) : w === 'Run' ? clamp(speed / 4.4, 0.7, 1.6) : 1; if (rev && alive) cur.timeScale = -cur.timeScale; }
+      ovUndo(); mixer.update(dt); steerLegs(dt);
       guard = alive ? clamp(guard + (guarding() ? dt : -dt) * 6, 0, 1) : 0; if (guard > 0) ovPose('punch', MOVES.guard, guard, pose !== 0);
       if (alive && pose === 0) ovDraw(dt); else ov = null;
+      throwDraw(dt, alive);
     },
     setPose(p) {                                   // 0 standing, 1 crouching, 2 prone: the body lies flat on its belly with the head pointing forward (-Z), centred on the root
       if (p === pose) return; pose = p;
@@ -512,14 +550,18 @@ function makeSoldier(team) {
       let rx = -pitch + (swing > 0 && curW !== 'fists' ? swingAng(swing) : 0);
       const reach = wg ? wg.userData.muzzle - wg.position.z : 0;
       if (room < reach) rx = Math.max(rx, Math.acos(clamp(room / reach, 0, 1)));
+      const free = cast * cast * (3 - 2 * cast); if (free > 0) rx += (GUN_LOW - rx) * free;                 // throwing: the gun hangs in the left hand
       pivot.rotation.set(rx, 0, 0); root.updateMatrixWorld(true);
+      if (free > 0 && wg && wg.userData.grip.l && curW !== 'fists') { const L = arms.find(a => a.side < 0); if (L) { root.worldToLocal(L.hand.getWorldPosition(_v1)); root.worldToLocal(wg.localToWorld(_v2.copy(L.local))); pivot.position.addScaledVector(_v1.sub(_v2), free); pivot.updateMatrixWorld(true); } }
       root.getWorldQuaternion(_rq);
       for (const arm of arms) {
         if (ov && (ov.n === 'punch' || curW === 'fists' || arm.side === MOVES.pickup[3])) continue;          // this arm belongs to the punch / the grab
         if (guarding()) continue;                                                   // empty hands: nothing to hold on to
         if (!arm.local || (freeHand && arm.side < 0 && curName.endsWith('reload'))) continue;
+        const own = arm.side > 0 ? free : 0; if (own >= 1) continue; if (own > 0) { _t1.copy(arm.up.quaternion); _t2.copy(arm.fore.quaternion); }      // (the right arm throws)
         arm.grip.copy(arm.local); wg.localToWorld(arm.grip);
         solveArm(arm, _pole.set(arm.side * 0.7, -1, 0.3).applyQuaternion(_rq));
+        if (own > 0) { arm.up.quaternion.slerp(_t1, own); arm.fore.quaternion.slerp(_t2, own); }
       }
     },
   };
@@ -531,10 +573,16 @@ function makeSoldier(team) {
   root.userData.char = ch; return ch;
 }
 const MOVES = { guard: 0.2, punch: [0.1, 0.9, 0.5], pickup: [0.12, 1.1, 0.8, 1] };          // part of the clip [from, to], how long it takes, the arm that lets go of the gun
+const THROW = { throw: [0.1, 0.55, 0.8, 1.25], prone_throw: [0.1, 0.52, 0.75, 1.25] }, GUN_LOW = -0.55;      // moments in the clip: arm starts to go back, is back, lets go, follow through ends
+const NADE_HAND = [0, [1, 0, 0.09, 0.03, 0, 0], [0.8, 0, 0.09, 0.03, 0, 0], [0.8, 0, 0.09, 0.03, 0, 0]];           // size, place in the hand, turn
+function nadeModel(k) {
+  if (k === 2) return smokeCan(); if (k === 3) return moloBottle();
+  const g = new THREE.Group(), cap = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.035, 8), rm(0x777a80, 0.5, 0.4)); cap.position.y = 0.05; g.add(new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), rm(0x3b4a2c, 0.2, 0.7)), cap); return g;
+}
 const RIFLE = { pitch: -0.06, fwd: 0.34, up: -0.12, fx: 0.1 };
 /* two-bone IK: bend `arm` so the hand reaches arm.grip, elbow pushed toward `pole` */
 const _A = new THREE.Vector3(), _B = new THREE.Vector3(), _C = new THREE.Vector3(), _E = new THREE.Vector3(), _dir = new THREE.Vector3(), _perp = new THREE.Vector3(), _pole = new THREE.Vector3();
-const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _rq = new THREE.Quaternion(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
+const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _t1 = new THREE.Quaternion(), _t2 = new THREE.Quaternion(), _rq = new THREE.Quaternion(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
 function swingBone(bone, from, to) {              // rotate a bone (world space) so direction `from` becomes `to`
   _q1.setFromUnitVectors(from, to); bone.getWorldQuaternion(_q2); _q2.premultiply(_q1);
   bone.parent.getWorldQuaternion(_q1).invert(); bone.quaternion.copy(_q1.multiply(_q2)); bone.updateMatrixWorld(true);
@@ -563,7 +611,7 @@ function makeBlocky(team) {
   add(0.08, 0.13, 0.72, gunC, 0.05, 1.18, -0.55);
   const flash = FX.makeFlash(0.06); flash.rotation.y = Math.PI; flash.position.set(0.05, 1.2, -0.98); g.add(flash);
   let ph = 0;
-  const ch = { root, flash, aim() {}, setWeapon() {}, setHeld() {}, setKnocked() {}, update(dt, speed, alive) { if (!alive) return; ph += speed * dt * 2.4; const sw = Math.sin(ph) * 0.75 * Math.min(1, speed / 3); legs[0].rotation.x = sw; legs[1].rotation.x = -sw; }, setCrouch(c) { g.scale.y = c ? 0.7 : 1; }, setPose(p) { g.scale.y = p === 2 ? 0.35 : p === 1 ? 0.7 : 1; } };
+  const ch = { root, flash, aim() {}, setWeapon() {}, setHeld() {}, toss() {}, setKnocked() {}, update(dt, speed, alive) { if (!alive) return; ph += speed * dt * 2.4; const sw = Math.sin(ph) * 0.75 * Math.min(1, speed / 3); legs[0].rotation.x = sw; legs[1].rotation.x = -sw; }, setCrouch(c) { g.scale.y = c ? 0.7 : 1; }, setPose(p) { g.scale.y = p === 2 ? 0.35 : p === 1 ? 0.7 : 1; } };
   root.userData.char = ch; return ch;
 }
 const look = team => br() ? (team === myTeam ? 0 : 1) : team === 0 ? 0 : 1;          // which uniform / colour a team has on your screen (Classic: your squad blue, every other squad red)
@@ -697,7 +745,7 @@ function updateSelf(dt) {
   { const sy = Math.sin(P.yaw), cy = Math.cos(P.yaw); ch.update(dt, Math.hypot(P.vx, P.vz), true, -P.vx * sy - P.vz * cy, P.vx * cy - P.vz * sy, !P.onGround, gun.reloading > 0 ? gun.reloadT : 0); }
   m.rotation.set(0, P.yaw, -P.lean * LEAN_TILT);
   m.position.set(P.x + Math.cos(P.yaw) * P.lean * LEAN_BODY, P.y, P.z - Math.sin(P.yaw) * P.lean * LEAN_BODY);
-  ch.setWeapon(curId); ch.setHeld(cooking); ch.aim(P.pitch, swingT > 0 ? clamp(1 - swingT / swingDur, 0, 1) : 0, true); ch.flash.visible = flashT > 0 && !cur.melee;
+  ch.setWeapon(curId); ch.setHeld(cooking ? cookKind === 'frag' ? 1 : cookKind === 'smoke' ? 2 : 3 : 0); ch.aim(P.pitch, swingT > 0 ? clamp(1 - swingT / swingDur, 0, 1) : 0, true); ch.flash.visible = flashT > 0 && !cur.melee;
 }
 let SIGHT = { y: 0.086, z: 0.03 }, STOCK = [];
 const vm = new THREE.Group(); vm.scale.setScalar(0.8); camera.add(vm);
@@ -1050,6 +1098,7 @@ function onMsg(m) {
       break;
     case 'inv': applyInv(m); break;
     case 'grab': { const r = remotes.get(m.id), c = m.id === myId ? selfChar : r && r.mesh.userData.char; if (c && c.move) c.move('pickup'); break; }
+    case 'toss': { const r = remotes.get(m.id), c = r && r.mesh.userData.char; if (c && c.toss) c.toss(); break; }          // (your own: throwNadeLocal)
     case 'loot': if (m.box) addCrate(m.box); if (m.all) setLoot(m.all); for (const r of m.add || []) addLoot(r); for (const id of m.rm || []) rmLoot(id); break;
     case 'picked': sfxPick(); pickNote(`${m.n > 1 && !WB[m.k] ? m.n + ' × ' : ''}${itemName(m.k)}`); break;
     case 'zone': zone = { a: m.a, b: m.b, s: m.s, e: m.e, dps: m.dps, ph: m.ph }; if (m.ph > 0 && P.alive) showMsg('⚠ THE NEXT ZONE IS MARKED ON THE MAP', '#9fc4ff', 2500); break;
@@ -1233,7 +1282,7 @@ function updateRemotes(dt) {
     r.x = tx + r.ox; r.y = ty; r.z = tz + r.oz;
     r.yaw = a.yaw + angDiff(a.yaw, b.yaw) * f; r.lean = (a.lean || 0) + ((b.lean || 0) - (a.lean || 0)) * f; r.pitch = (a.pitch || 0) + ((b.pitch || 0) - (a.pitch || 0)) * f;
     if (r.pvx === undefined || a.ep !== b.ep || Math.hypot(r.x - r.px, r.z - r.pz) > 2) { r.mvx = r.mvz = r.mvy = 0; }                       // first frame / respawn: no velocity
-    else if (dt > 0) { const k = Math.min(1, dt * 9); r.mvx += ((r.x - r.px) / dt - r.mvx) * k; r.mvz += ((r.z - r.pz) / dt - r.mvz) * k; r.mvy += ((r.y - r.py) / dt - r.mvy) * k; }
+    else if (dt > 0) { const k = Math.min(1, dt * 9), kh = Math.min(1, dt * 18); r.mvx += ((r.x - r.px) / dt - r.mvx) * kh; r.mvz += ((r.z - r.pz) / dt - r.mvz) * kh; r.mvy += ((r.y - r.py) / dt - r.mvy) * k; }
     r.pvx = 1; r.px = r.x; r.py = r.y; r.pz = r.z;
     const c = f >= 0.5 ? b : a; r.alive = c.alive; r.crouch = c.crouch; r.prone = c.pose === 2; r.speed = b.speed; r.h = POSE_H[c.pose | 0]; r.kn = r.alive && !!(c.fl & 1); r.rvd = r.kn && !!(c.fl & 2); r.hp = c.hp; r.view = c.view; r.am = c.am; r.fl = c.fl; r.pose = c.pose;
     r.air = c.alive ? c.air : 0; const m = r.mesh, ch = m.userData.char;
@@ -1256,9 +1305,10 @@ function updateRemotes(dt) {
     } else {
       r.deadT = r.goneT = 0; r.deadFx = false; if (ch.hit) { const hf = r.hitT > 0 ? (r.hitT -= dt, Math.max(0, r.hitT) / 0.12) : 0; if (hf > 0 || r.hitOn) { ch.hit(hf); r.hitOn = hf > 0; } }
       ch.setPose(r.prone ? 2 : r.crouch ? 1 : 0);
-      { const sy = Math.sin(r.yaw), cy = Math.cos(r.yaw); ch.update(dt, r.speed, true, -r.mvx * sy - r.mvz * cy, r.mvx * cy - r.mvz * sy, r.mvy > 3.2 || r.mvy < -4.5, r.rlLeft > 0 ? r.rlTot : 0); }
+      /* the speed you SEE, not r.speed: that one is the newest from the server, while the body is drawn a little in the past (the feet would stop before the body does) */
+      { const sy = Math.sin(r.yaw), cy = Math.cos(r.yaw); ch.update(dt, Math.hypot(r.mvx, r.mvz), true, -r.mvx * sy - r.mvz * cy, r.mvx * cy - r.mvz * sy, r.mvy > 3.2 || r.mvy < -4.5, r.rlLeft > 0 ? r.rlTot : 0); }
       if (r.rlLeft > 0) r.rlLeft -= dt;
-      ch.setHeld((r.view >> 2 & 3) > 0); ch.setWeapon(r.wid = (WEAPONS[c.wi | 0] || WEAPONS[0]).id);
+      ch.setHeld(r.view >> 2 & 3); ch.setWeapon(r.wid = (WEAPONS[c.wi | 0] || WEAPONS[0]).id);
       if (r.speed > 1.5 && !r.crouch) { r.stepT = (r.stepT || 0) - dt * (r.speed / 5); if (r.stepT <= 0) { r.stepT = 0.42; sfxStep((r.speed > 6 ? 2.6 : 1.7) * (r.team === myTeam ? 0.3 : 1), { x: r.x, y: r.y + 0.1, z: r.z }, r.speed > 6); if (r.team !== myTeam) soundPing(r.id + 's', r.x, r.z, 'step', r.speed > 6 ? 34 : 24); } }   // other players' footsteps, in 3D
       m.rotation.set(0, r.yaw, -r.lean * LEAN_TILT); m.position.set(r.x + Math.cos(r.yaw) * r.lean * LEAN_BODY, r.y, r.z - Math.sin(r.yaw) * r.lean * LEAN_BODY); { const sw = r.swing0 ? (nowS() - r.swing0) / 0.45 : 1; 
         if (r.far) { } else { const o = { x: m.position.x, y: r.y + (r.prone ? 0.3 : r.crouch ? 0.95 : 1.35), z: m.position.z }, room = rayWorld(o, { x: -Math.sin(r.yaw), y: 0, z: -Math.cos(r.yaw) }, 2) - 0.08;
@@ -1347,7 +1397,7 @@ function throwNadeLocal() {
   if (cookKind === 'frag' && nowS() - cook0 >= NADE_TOTAL) { cooking = false; return; }
   const L = nadeLaunch();
   net({ type: 'nade', d: L.d.map(v => +v.toFixed(4)), k: cookKind === 'frag' ? undefined : cookKind });
-  cooking = false; if (cookKind === 'smoke') gun.smokes--; else if (cookKind === 'molo') gun.molos--; else gun.nades--; nadeCD = 0.8; sfxThrow(); vmKick = 1; ads = false;
+  cooking = false; if (selfChar && selfChar.toss) selfChar.toss(); if (cookKind === 'smoke') gun.smokes--; else if (cookKind === 'molo') gun.molos--; else gun.nades--; nadeCD = 0.8; sfxThrow(); vmKick = 1; ads = false;
 }
 const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); g.arc(16, 16, 14, 0, TAU); g.fill(); return new THREE.CanvasTexture(c); })();
 const NP = 160, trajPos = new Float32Array(NP * 3), trajGeo = new THREE.BufferGeometry(), endPos = new Float32Array(3), endGeo = new THREE.BufferGeometry();
@@ -2497,6 +2547,6 @@ const _lf = new THREE.Vector3(), _lu = new THREE.Vector3();
 P.x = 0; P.z = S.spawnZ; P.alive = false;
 requestAnimationFrame(frame);
 window.__g = { lobbyAt: LOBBY_AT, FIST, get vmHands() { return vmHands; }, set swingT(v) { swingT = v; }, NET, Island, renderer, sun, hemi, get world() { return world; }, get res() { return prNow; }, setMapId, useWorld, freeCam: null, get rClock() { return rClock; }, P, camera, S, V, scene, get mapId() { return mapId; }, get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play,
-  onMsg, loot, crates, inv, get near() { return near; }, get tpView() { return tpView; }, get tp() { return tp; }, set tp(v) { tp = v; }, findWindow, get vault() { return vault; }, MOVES, TP, get plane() { return plane; }, bigMap, get mode() { return mode; }, get zone() { return zone; }, zoneNow, doUse, useHeal, findUse, get useTgt() { return useTgt; }, get healing() { return healing; }, get reviving() { return reviving; }, get revivedBy() { return revivedBy; }, set adsHeld(v) { adsHeld = v; }, keys, get sprintT() { return sprintT; }, nextSpec, get specId() { return specId; }, E, get specFP() { return specFP; }, get vm() { return vm; }, FX, net: m => net(m) };
+  onMsg, loot, crates, inv, get near() { return near; }, get tpView() { return tpView; }, get tp() { return tp; }, set tp(v) { tp = v; }, findWindow, get vault() { return vault; }, MOVES, THROW, NADE_HAND, TP, get plane() { return plane; }, bigMap, get mode() { return mode; }, get zone() { return zone; }, zoneNow, doUse, useHeal, findUse, get useTgt() { return useTgt; }, get healing() { return healing; }, get reviving() { return reviving; }, get revivedBy() { return revivedBy; }, set adsHeld(v) { adsHeld = v; }, keys, get sprintT() { return sprintT; }, nextSpec, get specId() { return specId; }, E, get specFP() { return specFP; }, get vm() { return vm; }, FX, net: m => net(m) };
 if (AUTO) { $('name').value = 'Tester'; play(); }
 })();
