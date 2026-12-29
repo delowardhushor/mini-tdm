@@ -403,7 +403,8 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
   <div class="mn-right">
     <h3>Settings</h3>
     <div class="sens"><span>Aim sensitivity</span><input id="sens" type="range" min="0.3" max="3" step="0.05" value="1" aria-label="Sensitivity"></div>
-    <div class="sens" id="gfxRow"><span>Graphics</span><select id="gfx" aria-label="Graphics"><option value="high">High</option><option value="low">Low (faster)</option></select></div>
+    <div class="sens" id="gfxRow"><span>Graphics</span><select id="gfx" aria-label="Graphics"><option value="high">High</option><option value="medium">Medium (cooler)</option><option value="low">Low (faster)</option></select></div>
+    <div class="sens"><span>Frame rate</span><select id="fps" aria-label="Frame rate"><option value="60">60 fps</option><option value="30">30 fps (saves battery)</option></select></div>
     <div class="sens"><span>Volume</span><input id="vol" type="range" min="0" max="1" step="0.05" value="0.55" aria-label="Volume"></div>
     <div class="sens"><span>Sound</span><select id="amode" aria-label="Sound"><option value="hrtf">Headphones (3D)</option><option value="stereo">Speakers (stereo)</option></select></div>
     <div class="sens"><span>Voice chat volume</span><input id="vvol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Voice chat volume"></div>
@@ -427,6 +428,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 <script src="map-stmartin.js"></script>
 <script src="shapes.js"></script>
 <script src="shared.js"></script>
+<script src="assets.js"></script>
 <script src="visuals.js"></script>
 <script src="island.js"></script>
 <script src="real.js"></script>

@@ -22,11 +22,11 @@ function init(o) { V = o.V; renderer = o.renderer; touch = o.touch; K = Island.k
 function load(id, progress) {
   if (wait[id]) return wait[id]; const N = NEED[id]; let n = 0, tot = 0; const l = [], step = p => { tot++; l.push(p.then(r => { n++; if (progress) progress(n / tot); return r; })); };
   const TL = new THREE.TextureLoader(), GL = new THREE.GLTFLoader(); GL.setMeshoptDecoder(THREE.MeshoptDecoder);
-  const tex = (dir, k, m) => step(get(dir + k + m, () => TL.loadAsync(`${dir}${k}_${m}.jpg`).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = touch ? 2 : 8; if (m === 'c') t.colorSpace = THREE.SRGBColorSpace; (T[k] || (T[k] = {}))[m] = t; })));
+  const tex = (dir, k, m) => step(get(dir + k + m, () => Assets.load(TL, `${dir}${k}_${m}.jpg`).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = touch ? 2 : 8; if (m === 'c') t.colorSpace = THREE.SRGBColorSpace; (T[k] || (T[k] = {}))[m] = t; })));
   for (const k of N.tex) { tex(DIR, k, 'c'); tex(DIR, k, 'n'); if (N.arm.includes(k)) tex(DIR, k, 'r'); } for (const k of N.isl) { tex(ISL, k, 'c'); tex(ISL, k, 'n'); }
-  for (const k of [...N.glb, ...N.tree]) step(get(k, () => GL.loadAsync(DIR + k + '.glb').then(g => { G[k] = g; })));
-  for (const k of N.tree) step(get(k + 'cards', () => Promise.all([fetch(DIR + k + '.json').then(r => r.json()), TL.loadAsync(DIR + k + '.webp')]).then(([c, t]) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = touch ? 2 : 8; TREE[k] = { c, t }; })));
-  step(get(N.sky, () => Promise.all([fetch(DIR + N.sky + '.json').then(r => r.json()), TL.loadAsync(DIR + N.sky + '.jpg'), new THREE.HDRLoader().loadAsync(DIR + N.sky + '.hdr')]).then(([j, t, hdr]) => { t.wrapS = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; SKY[id] = { sun: new THREE.Vector3(...j.sun), t, env: makeEnv(hdr) }; })));
+  for (const k of [...N.glb, ...N.tree]) step(get(k, () => Assets.load(GL, DIR + k + '.glb').then(g => { G[k] = g; })));
+  for (const k of N.tree) step(get(k + 'cards', () => Promise.all([Assets.get(DIR + k + '.json').then(r => r.json()), Assets.load(TL, DIR + k + '.webp')]).then(([c, t]) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = touch ? 2 : 8; TREE[k] = { c, t }; })));
+  step(get(N.sky, () => Promise.all([Assets.get(DIR + N.sky + '.json').then(r => r.json()), Assets.load(TL, DIR + N.sky + '.jpg'), Assets.load(new THREE.HDRLoader(), DIR + N.sky + '.hdr')]).then(([j, t, hdr]) => { t.wrapS = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; SKY[id] = { sun: new THREE.Vector3(...j.sun), t, env: makeEnv(hdr) }; })));
   return (wait[id] = Promise.all(l).then(() => { done[id] = true; }));
 }
 /* the light of the whole sky without the sun itself (that is the directional light's job) */
@@ -291,12 +291,35 @@ function snowDecor(group) {                                            // drifts
   const g = new THREE.ConeGeometry(0.035, 1, 5); g.translate(0, -0.5, 0); const im = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ color: rgb(0.55, 0.72, 0.8), roughness: 0.08, envMapIntensity: 1.4 }), ic.length); ic.forEach(([x, y, z, l], i) => im.setMatrixAt(i, _m.compose(_p.set(x, y, z), _q.identity(), _s.set(0.6 + l, l, 0.6 + l)))); im.frustumCulled = false; group.add(im);
 }
 
+/* ================= JOINING ================= */
+/* every wall piece, crate and barrier is a mesh of its own, and each one costs a draw call (twice: picture and shadow). Those that never move and share a material
+   are joined into one per 30 m square (not one per map: what is behind you must still be left out). Looks the same. */
+const CELL = 30;
+function join(group) {
+  group.updateMatrixWorld(true); const by = new Map(), box = new THREE.Box3(), c = new THREE.Vector3();
+  group.traverse(o => {
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || !o.visible || Array.isArray(o.material) || o.material.transparent || o.renderOrder || o.customDepthMaterial || !o.frustumCulled || o.matrixWorld.determinant() <= 0) return;
+    const g = o.geometry; if (Object.keys(g.morphAttributes).length) return;
+    if (!g.boundingBox) g.computeBoundingBox(); box.copy(g.boundingBox).applyMatrix4(o.matrixWorld).getCenter(c);
+    const key = [o.material.uuid, +o.castShadow, +o.receiveShadow, g.index ? 1 : 0, Object.keys(g.attributes).sort().map(a => a + g.attributes[a].itemSize), Math.floor(c.x / CELL), Math.floor(c.z / CELL)].join('|');
+    (by.get(key) || by.set(key, []).get(key)).push(o);
+  });
+  for (const list of by.values()) {
+    if (list.length < 2) continue;
+    const parts = list.map(o => { const g = o.geometry.clone(); for (const a of Object.keys(g.attributes)) { const q = g.attributes[a], f = new Float32Array(q.count * q.itemSize); for (let i = 0; i < q.count; i++) for (let j = 0; j < q.itemSize; j++) f[i * q.itemSize + j] = q.getComponent(i, j); g.setAttribute(a, new THREE.BufferAttribute(f, q.itemSize)); } return g.applyMatrix4(o.matrixWorld); });
+    const all = THREE.mergeGeometries(parts); parts.forEach(g => g.dispose()); if (!all) continue;
+    const me = new THREE.Mesh(all, list[0].material); me.castShadow = list[0].castShadow; me.receiveShadow = list[0].receiveShadow; group.add(me);
+    for (const o of list) o.removeFromParent();
+  }
+}
+
 /* ================= WORLD ================= */
 function build(group, id) {
   materials(id); const snow = id === 'snow', boxes = Shared.boxes, g = st[id] = { map: groundMap(id) }, terr = V.makeTerrain(); terr.material = snow ? snowGround(g.map) : depotGround(g.map); group.add(terr);
   const logs = snow ? V.addLogs(group, boxes) : null; if (snow) { makeLake(group); V.addCliffs(group); }
   for (const b of boxes) if (b.visual && !(logs && logs.has(b)) && !(snow && b.mat === 'cliff')) group.add(V.mesh(b));
   trees(group); V.decorBuildings(group, Shared.buildings); scatter(group, id, g.map); if (snow) snowDecor(group); else { depotDecor(group); makeGrass(group, g.map); }
+  join(group);
 }
 /* the sky picture of the current map (one dome, its picture is exchanged) */
 function use(id, scene, bright = 1) {

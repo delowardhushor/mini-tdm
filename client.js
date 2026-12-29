@@ -17,7 +17,6 @@ THREE.ColorManagement.enabled = false;               // colours in this code are
 { const C = THREE.ShaderChunk; C.bumpmap_pars_fragment = C.bumpmap_pars_fragment.replace('normalize( dFdx( surf_pos.xyz ) )', 'dFdx( surf_pos.xyz )').replace('normalize( dFdy( surf_pos.xyz ) )', 'dFdy( surf_pos.xyz )'); }   // bump strength in metres (as the two old maps were tuned), not per screen pixel
 const LK = Math.PI;                                  // light strength: three used to multiply by pi itself, the current version does not
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(IS_TOUCH ? 1 : Math.min(devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
@@ -28,8 +27,15 @@ scene.fog = new THREE.Fog(V.fogColor.clone(), 60, 340);
 const camera = new THREE.PerspectiveCamera(78, 1, 0.05, 900); Island.init({ V, renderer, touch: IS_TOUCH }); Real.init({ V, renderer, touch: IS_TOUCH }); V.real = Real; Arms.init({ lin, renderer });
  camera.rotation.order = 'YXZ'; scene.add(camera);
 FX.init({ scene, camera, renderer, touch: IS_TOUCH });
-/* graphics setting: 'high' = post-processing (bloom, vignette, MSAA; see post.js), 'low' = plain rendering. Phones always use low. */
-let gfx = IS_TOUCH ? 'low' : 'high'; try { const g = localStorage.getItem('tdm_gfx'); if (!IS_TOUCH && (g === 'low' || g === 'high')) gfx = g; } catch (e) {}
+/* graphics setting: 'high' = post-processing (bloom, vignette, MSAA; see post.js), 'medium' = plain rendering at a lower resolution (much cooler), 'low' = for weak computers
+   (lower resolution still, no grass, smaller and rarer shadows). Phones always use low. */
+let gfx = IS_TOUCH ? 'low' : 'medium'; try { const g = localStorage.getItem('tdm_gfx'); if (!IS_TOUCH && (g === 'low' || g === 'medium' || g === 'high')) gfx = g; } catch (e) {}
+let fpsCap = 60;                                     // the other setting: 60 or 30 frames a second
+const prMax = () => IS_TOUCH ? 1 : Math.min(devicePixelRatio, gfx === 'high' ? 1.5 : gfx === 'medium' ? 1.25 : 0.9);
+renderer.setPixelRatio(prMax());
+/* the shadow picture is not drawn anew for every frame (it is about a third of all the drawing): on High every frame, on Medium and phones every 2nd, on Low every 3rd */
+renderer.shadowMap.autoUpdate = false; let shadowN = 0;
+function shadowTick() { if (++shadowN >= (IS_TOUCH || gfx === 'medium' ? 2 : gfx === 'low' ? 3 : 1)) { shadowN = 0; renderer.shadowMap.needsUpdate = true; } }
 Post.init(renderer, scene, camera, innerWidth, innerHeight, renderer.getPixelRatio());
 const worlds = {};
 const hemi = new THREE.HemisphereLight(lin(0xb9d2f0), lin(0x56603f), 0.9 * LK); scene.add(hemi);
@@ -56,10 +62,11 @@ function applyTheme(id) {
   scene.fog.color.copy(V.fogColor); scene.fog.near = (re || t).fog[3]; scene.fog.far = (re || t).fog[4];
   hemi.color.copy(lin(t.hemi[0])); hemi.groundColor.copy(lin(t.hemi[1])); hemi.intensity = (re ? re.hemi : t.hemi[2]) * LK;
   sun.color.copy(lin((re ? re.sun : t.sunLight)[0])); sun.intensity = (re ? re.sun : t.sunLight)[1] * LK;
-  const isl = !!t.island || !!re, SN = re ? Real.sun(id) : Island.SUN, R = isl ? (IS_TOUCH ? 45 : 75) : 72, ms = IS_TOUCH ? 1024 : isl && gfx === 'high' ? 4096 : 2048, sc = sun.shadow.camera;
+  const isl = !!t.island || !!re, SN = re ? Real.sun(id) : Island.SUN, R = isl ? (IS_TOUCH ? 45 : 75) : 72, ms = IS_TOUCH || gfx === 'low' ? 1024 : isl && gfx === 'high' ? 4096 : 2048, sc = sun.shadow.camera;
   V.SUN.copy(isl ? SN : oldSun); if (isl) V.SUN.multiplyScalar(100); sun.position.copy(V.SUN).multiplyScalar(1.4); sun.target.position.set(0, 0, 0); V.rays = re ? re.rays : isl ? t.rays : 0.8; V.glowBase = isl ? 0 : 0.6; if (V.skyU) V.skyU.sunDir.value.copy(V.SUN).normalize();
   Object.assign(sc, { left: -R, right: R, top: R, bottom: -R, near: 10, far: 260 }); sc.updateProjectionMatrix(); sun.castShadow = true; sun.shadow.normalBias = isl ? 0.05 : 0.03;
   if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+  renderer.shadowMap.needsUpdate = true;
   camera.near = isl ? 0.08 : 0.05; camera.far = t.island ? 14000 : 900; camera.updateProjectionMatrix();
   Post.setLook(re ? re.post : isl ? { bloom: [0.22, 0.55, 2.6], vig: 0.2, sat: 1.1, con: 0.12, steady: true } : {});
   islandLook();
@@ -71,6 +78,7 @@ function islandLook() { const on = !!V.theme.island && Island.ready && worlds.st
 const raysEl = $('rays'), _rp = new THREE.Vector3(), _rd = new THREE.Vector3(), _rs = new THREE.Vector3(); let raysA = 0, raysRot = 0;
 function updateRays(dt, on) {
   if (IS_TOUCH || !raysEl) return;
+  if (gfx !== 'high') { raysA = 0; if (raysEl.style.opacity !== '0') raysEl.style.opacity = '0'; return; }          // a full-window CSS layer redrawn every frame: High only
   let target = 0;
   if (on && V.rays > 0) {
     _rs.copy(V.SUN).normalize(); camera.getWorldDirection(_rd); camera.getWorldPosition(_rp);
@@ -87,7 +95,7 @@ function updateRays(dt, on) {
   raysRot += dt * 2; raysEl.style.setProperty('--rot', raysRot.toFixed(1) + 'deg'); raysEl.style.opacity = raysA.toFixed(3);
 }
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); Post.resize(innerWidth, innerHeight, renderer.getPixelRatio()); }
-addEventListener('resize', resize); resize(); Post.enable(gfx === 'high'); Island.low = gfx !== 'high';
+addEventListener('resize', resize); resize(); Post.enable(gfx === 'high'); Island.low = gfx === 'low';
 
 /* ================= WORLD ================= */
 /* One group per map, built the first time that map is played (Shared and the theme must already be switched to it: setMapId). `world` is the group of the current map. */
@@ -117,7 +125,7 @@ function useWorld(id) {
 let wantWorld = false, islLoading = false;
 /* ---- loading screen: the picture of the map over the whole window while its files come, the world is built and drawn once (so START does not stall later).
    Seen in the lobby and in a match; on the start page the first map loads quietly in the background. ---- */
-const TIPS = ['Teammates always have a badge on the screen, even through walls.', 'Hold a grenade to cook it: it blows up sooner after the throw.', 'Lean around a corner and you show much less of yourself.', 'Smoke hides you: nobody sees your name through it.', 'Stand close to a window and jump to climb through.',
+const TIPS = ['Teammates always have a badge on the screen, even through walls.', 'Hold a grenade to cook it: it blows up sooner after the throw.', 'Lean around a corner and you show much less of yourself.', 'Smoke hides you: nobody sees your name through it.', 'Stand close to a window and jump to climb through.', 'On Saint Martin you can jump over the railing of a balcony.',
   'Shots to the head hurt most.', 'Middle click marks a place or an enemy for your team.', 'Stand still before you shoot: moving spreads your shots.', 'A knocked teammate can be revived: stay next to them and hold the use key.'];
 let loadId = null, warm = 0, warmDone = null, tipN = Math.random() * TIPS.length | 0;
 const pic = (id, small) => `vendor/ui/${id}${small ? '-s' : ''}.webp`;
@@ -193,9 +201,9 @@ function initAudio() {
   try {
     AC = new (window.AudioContext || window.webkitAudioContext)(); Aud.init(AC); applyAudioPrefs();
     Aud.setOcclusion(w => !hasLOS(camera.position.x, camera.position.y, camera.position.z, w.x, w.y, w.z));   // a wall between you and a sound muffles it
-    fetch('vendor/sound/ping.mp3').then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => AC.decodeAudioData(b, res, rej))).then(b => { pingBuf = b; }).catch(() => {});   // the voice line for a ping (until it is loaded the chime plays)
+    Assets.get('vendor/sound/ping.mp3').then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => AC.decodeAudioData(b, res, rej))).then(b => { pingBuf = b; }).catch(() => {});   // the voice line for a ping (until it is loaded the chime plays)
     noiseBuf = AC.createBuffer(1, AC.sampleRate * 0.6, AC.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    Promise.all([fetch('vendor/sound/sfx.json').then(r => r.json()), fetch('vendor/sound/sfx.mp3').then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => AC.decodeAudioData(b, res, rej)))]).then(([man, buf]) => {
+    Promise.all([Assets.get('vendor/sound/sfx.json').then(r => r.json()), Assets.get('vendor/sound/sfx.mp3').then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => AC.decodeAudioData(b, res, rej)))]).then(([man, buf]) => {
       const d = buf.getChannelData(0); let k = 0; while (k < d.length && Math.abs(d[k]) < 0.4) k++;          // every decoder shifts mp3 audio a little: the click at the start tells how much
       man.d = k < d.length ? Math.max(0, k / buf.sampleRate - man.marker) : 0; SFX = man; sfxBuf = buf;
     }).catch(() => {});                                                      // until it is loaded (or if it is missing) the synthesised sounds play
@@ -365,12 +373,12 @@ function buildClips(A) {
 }
 const modelReady = new Promise(res => {
   try {
-    new THREE.GLTFLoader().load('vendor/Soldier.glb', g => {
+    Assets.load(new THREE.GLTFLoader(), 'vendor/Soldier.glb').then(g => {
       soldier = g;
-      const swat = new Promise(ok => new THREE.GLTFLoader().load('vendor/Swat.glb', m => { teamModel[0] = teamModel[1] = m; ok(); }, undefined, () => ok()));
-      const an = fetch('vendor/anims.json').then(r => r.json()).then(A => { extraClips = buildClips(A); }).catch(() => {});      // without the file the soldier still works (old Idle/Walk/Run)
+      const swat = Assets.load(new THREE.GLTFLoader(), 'vendor/Swat.glb').then(m => { teamModel[0] = teamModel[1] = m; }, () => {});
+      const an = Assets.get('vendor/anims.json').then(r => r.json()).then(A => { extraClips = buildClips(A); }).catch(() => {});      // without the file the soldier still works (old Idle/Walk/Run)
       Promise.all([swat, an]).then(() => res(true));
-    }, undefined, () => res(false));
+    }, () => res(false));
   } catch (e) { res(false); }
 });
 const rmCache = {};
@@ -1579,7 +1587,7 @@ function updatePlayer(dt, ctl) {
 }
 let specT = 0, healF = 0;
 /* Mantle: pressing jump with a ledge in front of you (a crate, a low wall, a window sill, a stair side, a 1 m watchtower step ...) boosts the jump just high enough to get over it and pushes you
-   forward, so you climb onto it (or vault it, if it is thin). Ledges must be between a step and ~2 m above your feet, with room for your head on top. Railings are not climbable. */
+   forward, so you climb onto it (or vault it, if it is thin). Ledges must be between a step and ~2 m above your feet, with room for your head on top. Railings are not climbable this way (those of the island: findWindow). */
 let mantleT = 0, mantleX = 0, mantleZ = 0;
 const MANTLE_MAX = 2.0, MANTLE_REACH = 0.3;
 function findMantle(mx, mz) {
@@ -1617,6 +1625,16 @@ function findWindow(mx, mz) {
     if (Math.abs(d) > P.r + 0.95 || Math.abs(lat) > f.w / 2 + 0.25 || Math.abs(d) >= bd || !dirs.some(([dx, dz]) => dx * wx + dz * wz > 0.6)) continue;
     const m = Math.max(0, f.w / 2 - 0.45), l = clamp(lat, -m, m); bd = Math.abs(d);
     best = { t: 0, dur: 0.7, x0: P.x, y0: P.y, z0: P.z, dx: wx, dz: wz, ys: f.y0 + 0.05, kx: f.ax ? f.x + l : f.x, kz: f.ax ? f.z : f.z + l, ex: 0, ez: 0 }; const land = vaultLand(best); if (land > 0.25) { best = null; bd = 1e9; }                      // the next wall is right behind it: no way through
+  }
+  if (S.island) for (const b of S.near(P.x, P.z)) {                           // the railings of the island (galleries of the resorts, look-outs, ship, jetty): over the top and down on the other side
+    if (b.mat !== 'rail' || P.y > b.minY + 0.6 || P.y < b.minY - 0.35) continue;
+    const ax = b.sx > b.sz, cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2, L = (ax ? b.sx : b.sz) / 2, d = ax ? P.z - cz : P.x - cx, lat = ax ? P.x - cx : P.z - cz, wx = ax ? 0 : d >= 0 ? -1 : 1, wz = ax ? d >= 0 ? -1 : 1 : 0;
+    if (Math.abs(d) > P.r + 0.6 || Math.abs(lat) > L + 0.1 || Math.abs(d) >= bd || !dirs.some(([dx, dz]) => dx * wx + dz * wz > 0.6)) continue;
+    for (const o of [0, 0.45, -0.45]) {                                      // a pillar in the way: a bit to the side of it
+      const m = Math.max(0, L - 0.35), l = clamp(lat + o, -m, m), v = { t: 0, dur: 0.65, rail: true, x0: P.x, y0: P.y, z0: P.z, dx: wx, dz: wz, ys: b.top + 0.05, kx: ax ? cx + l : cx, kz: ax ? cz : cz + l, ex: 0, ez: 0 };
+      if ([-0.25, 0, 0.25].some(s => [0.2, 1].some(h => !hasLOS(v.kx - wx * 0.4 - wz * s, v.ys + h, v.kz - wz * 0.4 + wx * s, v.kx + wx * 0.85 - wz * s, v.ys + h, v.kz + wz * 0.85 + wx * s))) || vaultLand(v) > 0.25) continue;
+      best = v; bd = Math.abs(d); break;
+    }
   }
   for (const b of S.buildings) {
     if (b.kind !== 'tall' || Math.abs(P.x - b.cx) > b.w / 2 + 3 || Math.abs(P.z - b.cz) > b.d / 2 + 3) continue;
@@ -1951,9 +1969,9 @@ function updateClassic(dt, inGame) {                   // per frame: zone wall +
     u.style.display = 'block';
     const k = Binds.key('use');
     setHtml(u, `<b>${esc(k)}</b>HOLD TO REVIVE ${esc(((info.get(useTgt.rev) || {}).name || '').toUpperCase())}`);
-  } else {                                             // nothing to do here, but a window you could climb through
-    if ((winT -= dt) <= 0) { winT = 0.2; winAt = inGame && state === 'playing' && P.alive && !P.air && !P.knocked && P.onGround && !vault && !near.length && !!findWindow(0, 0); }
-    u.style.display = winAt ? 'block' : 'none'; if (winAt) setHtml(u, IS_TOUCH ? '<b>JUMP</b>CLIMB THROUGH' : `<b>${esc(Binds.key('jump'))}</b>CLIMB THROUGH`);
+  } else {                                             // nothing to do here, but a window or a railing you could climb over
+    if ((winT -= dt) <= 0) { winT = 0.2; winAt = inGame && state === 'playing' && P.alive && !P.air && !P.knocked && P.onGround && !vault && !near.length && findWindow(0, 0); }
+    u.style.display = winAt ? 'block' : 'none'; if (winAt) setHtml(u, `<b>${IS_TOUCH ? 'JUMP' : esc(Binds.key('jump'))}</b>${winAt.rail ? 'OVER THE RAILING' : 'CLIMB THROUGH'}`);
   }
   drawNear();
   // progress bar: healing / reviving someone / being revived
@@ -2220,7 +2238,15 @@ function showEnd(e) {
   $('stats').innerHTML = `Kills <b>${me.kills}</b> &nbsp;·&nbsp; Deaths <b>${me.deaths}</b> &nbsp;·&nbsp; Headshots <b>${P.hs}</b> &nbsp;·&nbsp; Accuracy <b>${acc}%</b>`;
   $('end').classList.add('on'); el.board.style.display = 'none';
 }
-function lockPointer() { if (AUTO || IS_TOUCH) return; try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {} }
+/* The browser may refuse to give us the mouse (for about a second after Esc, or while another tab is in front). So the pause menu only goes away once we really have it
+   (pointerlockchange), a refused request is tried again for a moment, and pauseGuard brings the menu back if a match is running without mouse and without menu. */
+let lockT = 0, freeT = 0;
+function lockPointer(n = 0) {
+  if (AUTO || IS_TOUCH) return; clearTimeout(lockT);
+  const again = () => { if (n < 3) lockT = setTimeout(() => { if (!locked && state === 'playing' && document.hasFocus() && !$('controls').classList.contains('on')) lockPointer(n + 1); }, 500); };
+  try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(again); } catch (e) { again(); }
+}
+function pauseGuard(dt) { if (AUTO || IS_TOUCH || locked || state !== 'playing') { freeT = 0; return; } if ((freeT += dt) > 0.5) { freeT = 0; $('pause').classList.add('on'); } }
 
 addEventListener('keydown', e => {
   if (e.target && e.target.tagName === 'INPUT') return;
@@ -2251,7 +2277,7 @@ addEventListener('keyup', e => {
   if (e.code === kc.use) doUse(false);
   if (e.code === Binds.map.board) { showBoard = false; el.board.style.display = 'none'; } });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseDown = false; adsOff(); cancelCook(true); doUse(false); });
-canvas.addEventListener('mousedown', e => { if (!locked) return; if (e.button === 1) { e.preventDefault(); if (state === 'playing') doPing(); return; } if (e.button === 0 && !P.alive && tac() && state === 'playing') { nextSpec(); return; } if (e.button === 0) { if (cooking) { throwNadeLocal(); return; } mouseDown = true; } if (e.button === 2) adsHeld = true; });
+canvas.addEventListener('mousedown', e => { if (!locked) { if (state === 'playing') lockPointer(); return; } if (e.button === 1) { e.preventDefault(); if (state === 'playing') doPing(); return; } if (e.button === 0 && !P.alive && tac() && state === 'playing') { nextSpec(); return; } if (e.button === 0) { if (cooking) { throwNadeLocal(); return; } mouseDown = true; } if (e.button === 2) adsHeld = true; });
 addEventListener('wheel', e => { if (!locked || state !== 'playing') return;
   if (near.length > 1 && useTgt && useTgt.it) { const t = nowS(); if (t < pickRest) return; pickRest = t + 0.09; pickSel = near[(near.indexOf(useTgt.it) + (e.deltaY > 0 ? 1 : -1) + near.length) % near.length].id; return; }      // several things in reach: the wheel moves through the list
   if (loadoutIds.length < 2) return; const i = loadoutIds.indexOf(curId); selectWeapon(loadoutIds[(i + (e.deltaY > 0 ? 1 : -1) + loadoutIds.length) % loadoutIds.length]); }, { passive: true });
@@ -2267,7 +2293,9 @@ document.addEventListener('pointerlockchange', () => {
   else $('pause').classList.remove('on');
 });
 $('sens').addEventListener('input', e => sens = parseFloat(e.target.value));
-if (IS_TOUCH) $('gfxRow').style.display = 'none'; else { $('gfx').value = Post.on ? 'high' : 'low'; $('gfx').addEventListener('change', e => { gfx = e.target.value; Post.enable(gfx === 'high'); Island.low = gfx !== 'high'; applyTheme(mapId); try { localStorage.setItem('tdm_gfx', gfx); } catch (er) {} }); }
+if (IS_TOUCH) $('gfxRow').style.display = 'none'; else { $('gfx').value = gfx === 'high' && !Post.on ? 'medium' : gfx; $('gfx').addEventListener('change', e => { gfx = e.target.value; Post.enable(gfx === 'high'); Island.low = gfx === 'low'; prNow = prMax(); renderer.setPixelRatio(prNow); resize(); applyTheme(mapId); try { localStorage.setItem('tdm_gfx', gfx); } catch (er) {} }); }
+try { if (localStorage.getItem('tdm_fps') === '30') fpsCap = 30; } catch (e) {}
+$('fps').value = fpsCap; $('fps').addEventListener('change', e => { fpsCap = +e.target.value; try { localStorage.setItem('tdm_fps', e.target.value); } catch (er) {} });
 const aPrefs = { vol: 0.55, mode: 'hrtf' };
 try { const v = parseFloat(localStorage.getItem('tdm_vol')), m = localStorage.getItem('tdm_amode'); if (v >= 0 && v <= 1) aPrefs.vol = v; if (m === 'stereo' || m === 'hrtf') aPrefs.mode = m; } catch (e) {}
 function applyAudioPrefs() { Aud.setVolume(aPrefs.vol); Aud.setMode(aPrefs.mode); }
@@ -2324,8 +2352,8 @@ $('createBtn').onclick = () => { $('createBtn').disabled = true; net({ type: 'cr
 $('roomsBack').onclick = backToMenu;
 $('leaveGameBtn').onclick = () => { $('pause').classList.remove('on'); net({ type: 'leave_game' }); };   // leave the running match, stay in the lobby
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') play(); });
-$('resumeBtn').onclick = () => { initAudio(); $('pause').classList.remove('on'); lockPointer(); };
-$('pause').addEventListener('click', e => { if (e.target === $('pause')) { $('pause').classList.remove('on'); lockPointer(); } });
+$('resumeBtn').onclick = () => { initAudio(); lockPointer(); };                               // (the menu closes when the mouse is ours: pointerlockchange)
+$('pause').addEventListener('click', e => { if (e.target === $('pause')) lockPointer(); });
 // show who is online on the menu
 let pollT = 0;
 function startPoll() { clearTimeout(pollT); poll(); }
@@ -2401,21 +2429,28 @@ setInterval(() => {
   else net({ type: 'st', x: +P.x.toFixed(3), y: +P.y.toFixed(3), z: +P.z.toFixed(3), yaw: +P.yaw.toFixed(4), pitch: +P.pitch.toFixed(4), vx: +P.vx.toFixed(2), vz: +P.vz.toFixed(2), c: st.c, l: +P.lean.toFixed(2), am: st.am, ep });
 }, 33);
 
-/* the island is heavy: when the picture stays below ~48 frames a second the resolution goes down a step, with time to spare it goes up again */
-const PR_MAX = renderer.getPixelRatio(); let prNow = PR_MAX, qT = 0, qN = 0, qHold = 0;
-function autoRes(raw) {
-  const hv = V.theme.island || realOn(); if (!hv || state !== 'playing' || document.hidden || raw > 0.25) { qT = qN = 0; if (!hv && prNow !== PR_MAX) { prNow = PR_MAX; renderer.setPixelRatio(prNow); resize(); } return; }
-  qT += raw; qN++; qHold -= raw; if (qT < 2) return; const ms = qT / qN * 1000; qT = qN = 0; let pr = prNow;
-  if (ms > 21 && prNow > 0.7) { pr = Math.max(0.7, prNow * 0.85); qHold = 25; } else if (ms < 17.2 && prNow < PR_MAX && qHold <= 0) { pr = Math.min(PR_MAX, prNow / 0.92); qHold = 12; }
+/* when the frames take clearly longer than they should, the resolution goes down a step, with time to spare it goes up again */
+let prNow = prMax(), qT = 0, qN = 0, qHold = 0, qCap = 0;
+function autoRes(raw, cap) {
+  const hv = V.theme.island || realOn(), top = prMax(), low = gfx === 'low' ? 0.6 : 0.7;
+  if (!hv || state !== 'playing' || document.hidden || raw > 0.25 || cap !== qCap) { qCap = cap; qT = qN = 0; if (!hv && prNow !== top) { prNow = top; renderer.setPixelRatio(prNow); resize(); } return; }
+  qT += raw; qN++; qHold -= raw; if (qT < 2) return; const ms = qT / qN * 1000, want = 1000 / cap; qT = qN = 0; let pr = prNow;
+  if (ms > want * 1.25 && prNow > low) { pr = Math.max(low, prNow * 0.85); qHold = 25; } else if (ms < want * 1.04 && prNow < top && qHold <= 0) { pr = Math.min(top, prNow / 0.92); qHold = 12; }
   if (Math.abs(pr - prNow) > 0.01) { prNow = pr; renderer.setPixelRatio(pr); resize(); }
 }
+/* never much faster than the chosen frame rate (a 120 Hz screen would draw twice as much for nothing), and only 30 where nobody is aiming: menus, lobby, pause.
+   It is a shortest time between two frames, so every 1st, 2nd or 3rd picture of the screen is used and the steps stay even (60, 75 and 90 Hz: all of them, 120 Hz: every 2nd). */
+const minGap = cap => cap === 30 ? 25.5 : 10.7;
 let last = performance.now();
 let protOn = false;
 function frame(now) {
   requestAnimationFrame(frame);
-  autoRes((now - last) / 1000); const dt = clamp((now - last) / 1000, 0, 0.05); last = now; Voice.tick(dt);
+  const cap = state === 'playing' && locked ? fpsCap : 30;
+  if (now - last < minGap(cap)) return;
+  pauseGuard(Math.min(0.1, (now - last) / 1000)); shadowTick(); autoRes((now - last) / 1000, cap); const dt = clamp((now - last) / 1000, 0, 0.05); last = now; Voice.tick(dt);
   V.update(now / 1000, camera);
   if (state === 'lobby' || state === 'rooms') { updateLobby(dt); updateRays(dt, false); Post.render(dt); return; }
+  if (warmDone) { const f = warmDone; warmDone = null; warm = 0; f(); }          // the match began while the lobby was still warming the map up: lift the loading screen here, or it would stay for good
   updateSun();
   if (realOn()) Real.update(now / 1000, dt, camera, scene.fog.color);
   if (V.theme.island && Island.ready && world === worlds.stmartin) Island.update(now / 1000, dt, camera, scene.fog.color, scene.fog.near, scene.fog.far);

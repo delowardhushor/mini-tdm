@@ -19,13 +19,13 @@ function load(progress) {
   if (ready) return ready;
   let n = 0, tot = 0; const step = p => { tot++; return p.then(r => { n++; if (progress) progress(n / tot); return r; }); };
   const TL = new THREE.TextureLoader(), GL = new THREE.GLTFLoader(); GL.setMeshoptDecoder(THREE.MeshoptDecoder);
-  const tex = (f, srgb) => step(TL.loadAsync(DIR + f).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = touch ? 2 : 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; }));
+  const tex = (f, srgb) => step(Assets.load(TL, DIR + f).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = touch ? 2 : 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; }));
   const l = [];
   for (const k of TEXN) { T[k] = {}; l.push(tex(k + '_c.jpg', true).then(t => { T[k].c = t; }), tex(k + '_n.jpg').then(t => { T[k].n = t; })); if (ARM.includes(k)) l.push(tex(k + '_r.jpg').then(t => { T[k].r = t; })); }
-  l.push(step(TL.loadAsync(DIR + 'leaves.webp').then(t => { T.leaves = t.image; })));
+  l.push(step(Assets.load(TL, DIR + 'leaves.webp').then(t => { T.leaves = t.image; })));
   l.push(tex('sky.jpg', true).then(t => { t.wrapT = THREE.ClampToEdgeWrapping; T.sky = t; }));
-  l.push(step(new THREE.HDRLoader().loadAsync(DIR + 'sky.hdr').then(t => { T.hdr = t; })));
-  for (const k of GLBS) l.push(step(GL.loadAsync(DIR + k + '.glb').then(g => { G[k] = g; })));
+  l.push(step(Assets.load(new THREE.HDRLoader(), DIR + 'sky.hdr').then(t => { T.hdr = t; })));
+  for (const k of GLBS) l.push(step(Assets.load(GL, DIR + k + '.glb').then(g => { G[k] = g; })));
   return (ready = Promise.all(l).then(() => { makeEnv(); done = true; }));
 }
 /* the light that comes from the whole sky (the sun itself is cut out: that is the directional light's job) */
