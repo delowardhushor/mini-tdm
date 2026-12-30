@@ -250,18 +250,15 @@ function makeHouses(group) {
     a.face(P, uv, [0.92, 0.92, 1, 1], tint); a.face([Q[1], Q[0], Q[3], Q[2]], [uv[1], uv[0], uv[3], uv[2]], [0.45, 0.45, 0.45, 0.45], tint); for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; a.face([Q[i], Q[j], P[j], P[i]], [[0, 0], [1, 0], [1, 0.1], [0, 0.1]], [0.6, 0.6, 0.6, 0.6], tint); }
   };
   for (const r of I.roofs) {
-    const th = r.mat === 'thatch' ? 0.2 : 0.035, a = acc(r.mat, r.x, r.z), s = WM[r.mat][1];
+    const { th, P: sheets, ends } = I.sheets(r), a = acc(r.mat, r.x, r.z), s = WM[r.mat][1]; for (const P of sheets) slab(a, P, s, th);
     if (r.k === 'gable') {
-      const L = (r.ax ? r.w : r.d) / 2, W = (r.ax ? r.d : r.w) / 2, y0 = r.y, y1 = r.y + r.rise, q = (l, w, y) => r.ax ? [r.x + l, y, r.z + w] : [r.x + w, y, r.z - l];
-      slab(a, [q(-L, W, y0), q(L, W, y0), q(L, 0, y1), q(-L, 0, y1)], s, th); slab(a, [q(L, -W, y0), q(-L, -W, y0), q(-L, 0, y1), q(L, 0, y1)], s, th);
-      const g = acc(r.mat === 'thatch' ? 'w_bamboo' : 'w_tinworn', r.x, r.z), l = L - 0.62, w = W - 0.55, yy = y0 + 0.1, yt = y1 - 0.12; for (const e of [1, -1]) { const A = q(e * l, e * w, yy), B = q(e * l, -e * w, yy), C2 = q(e * l, 0, yt); g.face([A, B, C2], [[0, 0], [w * 1.1, 0], [w * 0.55, 0.8]], [0.85, 0.85, 0.85]); g.face([B, A, C2], [[0, 0], [w * 1.1, 0], [w * 0.55, 0.8]], [0.45, 0.45, 0.45]); }
+      const L = (r.ax ? r.w : r.d) / 2, W = (r.ax ? r.d : r.w) / 2, y1 = r.y + r.rise, q = (l, w, y) => r.ax ? [r.x + l, y, r.z + w] : [r.x + w, y, r.z - l];
+      const g = acc(r.mat === 'thatch' ? 'w_bamboo' : 'w_tinworn', r.x, r.z), w = W - 0.55; for (const [A, B, C2] of ends) { g.face([A, B, C2], [[0, 0], [w * 1.1, 0], [w * 0.55, 0.8]], [0.85, 0.85, 0.85]); g.face([B, A, C2], [[0, 0], [w * 1.1, 0], [w * 0.55, 0.8]], [0.45, 0.45, 0.45]); }
       acc('w_planks', r.x, r.z).tube([[...q(-L - 0.03, 0, y1 + 0.02), 0.06], [...q(L + 0.03, 0, y1 + 0.02), 0.06]], 6, 1, [0.7, 0.7, 0.7], true);
     } else if (r.k === 'hip') {
-      const X = r.w / 2, Z = r.d / 2, y0 = r.y - 0.25, y1 = r.y + r.rise, t = 0.35, c = (x, z, y) => [r.x + x, y, r.z + z];
-      slab(a, [c(-X, Z, y0), c(X, Z, y0), c(t, t, y1), c(-t, t, y1)], s, th); slab(a, [c(X, Z, y0), c(X, -Z, y0), c(t, -t, y1), c(t, t, y1)], s, th); slab(a, [c(X, -Z, y0), c(-X, -Z, y0), c(-t, -t, y1), c(t, -t, y1)], s, th); slab(a, [c(-X, -Z, y0), c(-X, Z, y0), c(-t, t, y1), c(-t, -t, y1)], s, th);
+      const y1 = r.y + r.rise, t = 0.35;
       a.box(r.x - t, y1 - 0.12, r.z - t, r.x + t, y1 + 0.1, r.z + t, s);
-    } else if (r.k === 'awning') { const w = r.w / 2, z0 = r.z - r.s * 0.95, z1 = r.z + r.s * 1.0, y0 = r.y + 0.38, y1 = r.y - 0.05, P = r.s > 0 ? [[r.x - w, y1, z1], [r.x + w, y1, z1], [r.x + w, y0, z0], [r.x - w, y0, z0]] : [[r.x + w, y1, z1], [r.x - w, y1, z1], [r.x - w, y0, z0], [r.x + w, y0, z0]]; slab(a, P, s, th); }
-    else { const v = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] }[r.side], ns = v[0] === 0, L = (ns ? r.w : r.d) / 2 + 0.4, o = (ns ? r.d : r.w) / 2, y0 = r.y - 0.02, y1 = r.y - 0.5, e = o + 2.05, i = o + 0.1, k = v[0] + v[1] > 0 ? 1 : -1, q = (l, u, y) => ns ? [r.x + l * k, y, r.z + v[1] * u] : [r.x + v[0] * u, y, r.z - l * k]; slab(a, [q(-L, e, y1), q(L, e, y1), q(L, i, y0), q(-L, i, y0)], s, th); }
+    }
   }
   /* frames around doors and windows, shutters; posts */
   for (const f of I.frames) {
@@ -288,7 +285,8 @@ function drawGhat(acc) {
     for (let i = 1; i < m; i++) { const q = f(i / m), sw = rnd(-0.08, 0.08); c.face([[q[0] - dx * 0.15, q[1], q[2] - dz * 0.15], [q[0] - dz * sw, q[1] - 0.34, q[2] + dx * sw], [q[0] + dx * 0.15, q[1], q[2] + dz * 0.15]], [[0, 0], [0, 0], [0, 0]], [1, 1, 1], PAPER[i % 6]); }
   }
   for (const f of I.flags) { acc('paint', f.x, f.z).tube([[f.x, f.y, f.z, 0.035], [f.x, f.y + f.h, f.z, 0.025]], 5, 1, GREY, true); const c = acc('cloth', f.x, f.z), p = i => [f.x + 0.16 * i, f.y + f.h - 0.05 - i * 0.012, f.z + Math.sin(i * 1.1) * 0.06 * Math.min(1, i * 0.4)]; for (let i = 0; i < 6; i++) { const A = p(i), B = p(i + 1); c.face([[A[0], A[1] - 0.6, A[2]], [B[0], B[1] - 0.6, B[2]], B, A], [[0, 0], [0, 0], [0, 0], [0, 0]], [1, 1, 1, 1], PAPER[f.c]); } }
-  const S = I.ship; if (!S) return; const a = acc('paint', S.x, S.z), b = acc('w_planks', S.x, S.z), n = 34, W = S.W / 2, Y = S.y, sec = t => { const u = Math.max(0, (t - 0.62) / 0.38), v = Math.max(0, (0.1 - t) / 0.1); return { x: S.x - S.L / 2 + S.L * t, w: Math.max(0.04, W * (1 - Math.pow(u, 2.2)) * (1 - 0.16 * v * v)), top: Y + 0.95 * Math.pow(u, 1.6), k: 1 - 0.35 * u }; };
+  const S = I.ship; if (!S) return; const a = acc('paint', S.x, S.z), b = acc('w_planks', S.x, S.z), n = 34, W = S.W / 2, Y = S.y, sec = S.sec;
+  for (const l of S.rails) { const c = acc('w_conc', S.x, S.z); for (const [h, r] of [[0.965, 0.04], [0.505, 0.03]]) c.tube(l.map(q => [q[0], q[1] + h, q[2], r]), 6, 2.6, [1, 1, 1], true); for (let i = 3; i < l.length; i += i + 3 < l.length ? 3 : Math.max(1, l.length - 1 - i)) c.box(l[i][0] - 0.045, l[i][1], l[i][2] - 0.045, l[i][0] + 0.045, l[i][1] + 1, l[i][2] + 0.045, 2.6); }
   const R = [[-3.6, 0.72, [0.24, 0.03, 0.02]], [-2.35, 0.9, [0.24, 0.03, 0.02]], [-1.55, 0.95, [0.03, 0.03, 0.035]], [-1.4, 0.955, [0.02, 0.12, 0.34]], [-0.55, 0.985, [0.02, 0.12, 0.34]], [-0.42, 0.99, [0.72, 0.73, 0.72]], [0.1, 1, [0.72, 0.73, 0.72]]];
   for (let i = 0; i < n; i++) { const A = sec(i / n), B = sec((i + 1) / n); for (const s of [-1, 1]) for (let j = 0; j < R.length - 1; j++) { const y0 = R[j], y1 = R[j + 1], pt = (q, o) => [q.x + (1 - q.k) * (o[0] + 0.3) * 1.6, (o[0] > -0.6 ? q.top : Y) + o[0], S.z + s * q.w * (q.k < 1 ? mix(o[1], Math.pow(o[1], 5), 1 - q.k) : o[1])], P = [pt(A, y0), pt(B, y0), pt(B, y1), pt(A, y1)]; a.face(s > 0 ? P : [P[1], P[0], P[3], P[2]], [[0, 0], [0, 0], [0, 0], [0, 0]], [1, 1, 1, 1], y1[2]); const Q = P.slice().reverse(); if (j > 3) a.face(s > 0 ? Q : [Q[1], Q[0], Q[3], Q[2]], [[0, 0], [0, 0], [0, 0], [0, 0]], [0.8, 0.8, 0.8, 0.8], y1[2]); }
     b.face([[A.x, A.top - 0.01, S.z + A.w * 0.985], [B.x, B.top - 0.01, S.z + B.w * 0.985], [B.x, B.top - 0.01, S.z - B.w * 0.985], [A.x, A.top - 0.01, S.z - A.w * 0.985]], [[A.x / 1.7, A.w], [B.x / 1.7, B.w], [B.x / 1.7, -B.w], [A.x / 1.7, -A.w]]); }
@@ -497,7 +495,7 @@ function sunLounger(w, l, c) {
   cush(0.02, 1.93, 0.3, 0.036, 0.002, 0.24, col); cush(1.6, 1.88, 0.2, 0.045, 0.07, 0, c % 4 === 1 ? CANVAS[2] : CREAM); if (c % 2) cush(0.25, 1.15, 0.31, 0.007, 0.076, 0, CREAM, 6);
 }
 /* ---- the things of the ghat, the resorts and the beach: made of simple shapes, one model per kind and colour ---- */
-function decor(k, c) {
+function decorAcc(k, c) {
   const M = {}, A = n => M[n] || (M[n] = new Acc()), P = A('paint'), col = PAPER[c % 6], WH = [0.78, 0.78, 0.74], U0 = [[0, 0], [0, 0], [0, 0], [0, 0]]; seed = 60 + c * 7 + k.length;
   const ball = (a, x, y, z, r, t, sq = 1) => { const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes.position; for (let i = 0; i < p.count; i += 3) a.tri(...[0, 1, 2].map(o => a.v(x + p.getX(i + o), y + p.getY(i + o) * sq, z + p.getZ(i + o), p.getX(i + o) / r, p.getY(i + o) / r, p.getZ(i + o) / r, 0, 0, ...t))); };
   const wheel = (x, y, z, r) => { const q = []; for (let i = 0; i <= 18; i++) q.push([x, y + Math.cos(i / 18 * TAU) * r, z + Math.sin(i / 18 * TAU) * r, 0.028]); P.tube(q, 5, 1, [0.03, 0.03, 0.03]); for (let i = 0; i < 6; i++) P.tube([[x, y - Math.cos(i * 0.524) * r, z - Math.sin(i * 0.524) * r, 0.006], [x, y + Math.cos(i * 0.524) * r, z + Math.sin(i * 0.524) * r, 0.006]], 3, 1, [0.4, 0.4, 0.4]); };
@@ -512,8 +510,9 @@ function decor(k, c) {
   else if (k === 'drum') P.tube([[0, 0, 0, 0.28], [0, 0.04, 0, 0.3], [0, 0.28, 0, 0.3], [0, 0.31, 0, 0.315], [0, 0.34, 0, 0.3], [0, 0.58, 0, 0.3], [0, 0.61, 0, 0.315], [0, 0.64, 0, 0.3], [0, 0.86, 0, 0.29], [0, 0.9, 0, 0.2]], 16, 1, [0.02, 0.12, 0.42], true);
   else if (k === 'nets') { const l = A('cloth'); for (let i = 0; i < 16; i++) for (let j = 0; j < 5; j++) { const q = (I2, J2) => { const a = I2 / 16 * TAU, u = J2 / 5, n = 1 + 0.16 * Math.sin(I2 * 2.6 + J2 * 1.9) + 0.1 * Math.sin(I2 * 5.1); return [Math.cos(a) * Math.cos(u * 1.57) * 1.05 * n, Math.sin(u * 1.57) * 0.55 * (0.85 + 0.2 * Math.sin(I2 * 1.7)), Math.sin(a) * Math.cos(u * 1.57) * 0.72 * n]; }, t = (i + j) % 3 ? [0.03, 0.16, 0.13] : [0.05, 0.22, 0.2]; l.face([q(i + 1, j), q(i, j), q(i, j + 1), q(i + 1, j + 1)], U0, [0.8, 0.8, 1, 1], t); } for (let i = 0; i < 9; i++) ball(P, rnd(-0.8, 0.8), rnd(0.3, 0.52), rnd(-0.4, 0.4), 0.07, [0.8, 0.25, 0.03]); }
   else if (k === 'pot') { P.tube([[0, 0, 0, 0.17], [0, 0.4, 0, 0.27], [0, 0.42, 0, 0.3], [0, 0.48, 0, 0.3]], 14, 1, [0.42, 0.14, 0.06]); const l = A('cloth'); l.tube([[0, 0.43, 0, 0.27], [0, 0.44, 0, 0.01]], 12, 1, [0.06, 0.04, 0.02]); for (let i = 0; i < 22; i++) { const a = i * 2.399, u = i / 21, e = mix(0.3, 1.45, u), L = rnd(0.6, 0.95), ca = Math.cos(a), sa = Math.sin(a), w = 0.045, m = [ca * L * 0.55 * Math.cos(e), 0.45 + Math.sin(e) * L * 0.6, sa * L * 0.55 * Math.cos(e)], t = [ca * L * Math.cos(e - 0.5), 0.45 + Math.sin(e - 0.35) * L, sa * L * Math.cos(e - 0.5)], g = rnd(0.7, 1.2); l.face([[0, 0.43, 0], [m[0] - sa * w, m[1], m[2] + ca * w], t, [m[0] + sa * w, m[1], m[2] - ca * w]], U0, [0.6, 1, 1.1, 1], [0.07 * g, 0.2 * g, 0.03 * g]); } }
-  return Object.entries(M).filter(([, a]) => a.i.length).map(([n, a]) => [a.geo(), mat(n, n.startsWith('w_') || n === 'cloth' ? {} : { side: THREE.DoubleSide })]);
+  return M;
 }
+const decor = (k, c) => Object.entries(decorAcc(k, c)).filter(([, a]) => a.i.length).map(([n, a]) => [a.geo(), mat(n, n.startsWith('w_') || n === 'cloth' ? {} : { side: THREE.DoubleSide })]);
 function makeDecor(group) { for (const k of ['bed', 'tank', 'stall', 'van', 'umbrella', 'lounger', 'coconuts', 'drum', 'nets', 'pot']) { const l = D.island.props.filter(p => p.k === k).map((p, i) => ({ ...p, cc: p.c === undefined ? (k === 'bed' || k === 'lounger' ? i % 4 : 0) : p.c })); for (const c of new Set(l.map(p => p.cc))) { const parts = decor(k, c); addSet(group, l.filter(p => p.cc === c), [{ to: 45, shadow: true, parts }, { to: k === 'bed' || k === 'pot' ? 70 : k === 'tank' || k === 'umbrella' || k === 'stall' ? 420 : 170, parts }], { keep: 14, r: 3 }); } } }
 
 function keyaGeo() {                                                   // screw pine: prop roots, two or three short stems, rosettes of long sword leaves
@@ -565,10 +564,11 @@ function partsOf(k, o = {}) {
 }
 
 /* ================= BOATS ================= */
+const MAST = [[-1.9, 0.4, 0, 0.055], [-1.9, 4.6, 0, 0.035]];
 /* the wooden boat of the Bay of Bengal: a deep crescent, both ends swept up, painted bands. Length along X, the bow at +X */
-function boatGeo(v) {
+function boatGeo(v, bare) {                                              // bare = without mast and flag, to be measured
   const a = new Acc(), S = 26, R = 9, L = 5.25, col = [[[0.07, 0.24, 0.5], [0.85, 0.75, 0.2], [0.75, 0.1, 0.07]], [[0.6, 0.08, 0.05], [0.9, 0.9, 0.85], [0.06, 0.35, 0.25]], [[0.05, 0.33, 0.24], [0.9, 0.55, 0.1], [0.8, 0.8, 0.75]], [[0.12, 0.09, 0.07], [0.75, 0.6, 0.2], [0.1, 0.3, 0.55]], [[0.8, 0.62, 0.12], [0.1, 0.25, 0.5], [0.7, 0.1, 0.06]]][v];
-  const sec = t => { const u = Math.abs(t), w = 1.32 * Math.pow(Math.max(0, 1 - Math.pow(u, 2.3)), 0.62) + 0.03, up = t > 0 ? 2.1 : 1.35, top = 0.98 + up * Math.pow(u, 3.4), bot = 0.02 + (up + 0.35) * Math.pow(u, 5.5); return { x: t * L * (1 + 0.04 * u), w, top, bot }; };
+  const sec = Shared.mapDef('stmartin').island.hull;                    // (the map knows the hull too: bodies and bullets meet it)
   const pt = (q, r, inn) => { const an = (r / R) * Math.PI, c = -Math.cos(an), s = Math.sin(an), k = inn ? 0.93 : 1; return [q.x, q.top - (q.top - q.bot) * Math.pow(s, 0.62) * (inn ? 0.93 : 1), c * q.w * k * (0.86 + 0.14 * Math.abs(c))]; };
   for (const inn of [false, true]) for (let i = 0; i < S; i++) for (let r = 0; r < R; r++) {
     const A = sec(i / S * 2 - 1), B = sec((i + 1) / S * 2 - 1), P = [pt(A, r, inn), pt(B, r, inn), pt(B, r + 1, inn), pt(A, r + 1, inn)], e = Math.min(r, R - 1 - r); const tint = inn ? [0.55, 0.42, 0.3] : e === 0 ? col[1] : e === 1 ? col[0] : e === 2 ? col[2] : [0.16, 0.12, 0.1], U = P.map((q, k) => [q[0] / 1.7, (r + (k > 1 ? 1 : 0)) * 0.22]), t2 = tint.map(c => c * 1.9); a.face(inn ? P : [P[1], P[0], P[3], P[2]], inn ? U : [U[1], U[0], U[3], U[2]], inn ? [0.7, 0.7, 0.7, 0.7] : [1, 1, 1, 1], t2);
@@ -576,7 +576,7 @@ function boatGeo(v) {
   for (const s of [-1, 1]) { const p = []; for (let i = 0; i <= S; i++) { const q = sec(i / S * 2 - 1); p.push([q.x, q.top + 0.03, s * q.w, 0.05]); } a.tube(p, 5, 1.2, [0.9, 0.7, 0.5]); }          // gunwale
   for (const x of [-3, -1.6, 0, 1.6, 3]) { const q = sec(x / L); a.box(x - 0.14, q.top - 0.2, -q.w + 0.05, x + 0.14, q.top - 0.13, q.w - 0.05, 1.7, null, [0.95, 0.8, 0.62]); }
   { const q = sec(-0.75); a.box(-4.5, q.top - 0.45, -q.w * 0.8, -3.2, q.top - 0.38, q.w * 0.8, 1.7, null, [0.8, 0.65, 0.5]); }
-  a.tube([[-1.9, 0.4, 0, 0.055], [-1.9, 4.6, 0, 0.035]], 6, 1, [0.8, 0.7, 0.5]); const f = [[-1.9, 4.55, 0], [-1.9, 3.95, 0], [-2.75, 4.05, 0.1], [-2.72, 4.5, 0.12]], uv = [[0, 0], [0.1, 0], [0.1, 0.1], [0, 0.1]]; a.face(f, uv, [1, 1, 1, 1], [1.5, 0.12, 0.1]); a.face([f[3], f[2], f[1], f[0]], uv, [1, 1, 1, 1], [1.5, 0.12, 0.1]);
+  if (bare) return a; a.tube(MAST, 6, 1, [0.8, 0.7, 0.5]); const f = [[-1.9, 4.55, 0], [-1.9, 3.95, 0], [-2.75, 4.05, 0.1], [-2.72, 4.5, 0.12]], uv = [[0, 0], [0.1, 0], [0.1, 0.1], [0, 0.1]]; a.face(f, uv, [1, 1, 1, 1], [1.5, 0.12, 0.1]); a.face([f[3], f[2], f[1], f[0]], uv, [1, 1, 1, 1], [1.5, 0.12, 0.1]);
   return a.geo();
 }
 
@@ -604,7 +604,7 @@ function build(group, scene) {
   for (const k of ['crate', 'chair', 'basket', 'barrel', 'tyre', 'buoy', 'bench', 'table']) { const l = I.props.filter(p => p.k === k); if (!l.length) continue; const parts = partsOf(k); if (k === 'tyre') for (const [g] of parts) { g.computeBoundingBox(); const b = g.boundingBox; if (b.max.y - b.min.y > 0.4) { g.rotateX(Math.PI / 2); g.computeBoundingBox(); g.translate(0, -g.boundingBox.min.y, 0); } } addSet(group, l, [{ to: 32, shadow: true, parts }, { to: 80, parts }], { keep: 12, r: 2 }); }
   /* boats */
   const deckG = (() => { const a = new Acc(), S = 16, y = 0.62; for (let i = 0; i < S; i++) { const t0 = (i / S * 2 - 1) * 0.86, t1 = ((i + 1) / S * 2 - 1) * 0.86, w = t => 1.18 * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t) / 0.9, 2.3)), 0.62), x0 = t0 * 5.25, x1 = t1 * 5.25; a.face([[x0, y, w(t0)], [x1, y, w(t1)], [x1, y, -w(t1)], [x0, y, -w(t0)]], [[0, x0], [0, x1], [1.4, x1], [1.4, x0]], [0.7, 0.7, 0.7, 0.7]); } return a.geo(); })();
-  const bm = mat('w_planks').clone(); bm.roughness = 0.6; for (let v = 0; v < 5; v++) { const g = boatGeo(v); for (const b of I.boats.filter(q => q.col === v)) { const m = new THREE.Mesh(g, bm); m.position.set(b.x, b.y, b.z); m.scale.setScalar(b.s); m.rotation.y = (b.ax ? 0 : Math.PI / 2) + (b.x * 7 % 2 > 1 ? Math.PI : 0); m.castShadow = m.receiveShadow = true; group.add(m); if (!b.land) { const dk = new THREE.Mesh(deckG, bm); dk.receiveShadow = true; m.add(dk); } if (!b.land) st.boats.push({ m, y: b.y, p: b.x }); } }
+  const bm = mat('w_planks').clone(); bm.roughness = 0.6; for (let v = 0; v < 5; v++) { const g = boatGeo(v); for (const b of I.boats.filter(q => q.col === v)) { const m = new THREE.Mesh(g, bm); m.position.set(b.x, b.y, b.z); m.scale.setScalar(b.s); m.rotation.y = b.rot; m.castShadow = m.receiveShadow = true; group.add(m); if (!b.land) { const dk = new THREE.Mesh(deckG, bm); dk.receiveShadow = true; m.add(dk); } if (!b.land) st.boats.push({ m, y: b.y, p: b.x }); } }
   makeGrass(group);
   lx = 1e9;
 }
@@ -697,6 +697,8 @@ function makeChute(ally) {
 }
 /* the stems a kind of tree is drawn with, as lists of [x, y, z, radius]: tools/build-shapes.mjs writes them into shapes.js, so that bullets meet the same trunk you see */
 function stems(k, v) { tubeLog = []; try { if (k === 'palm') palmGeo(v, 0); else if (k === 'supari') supariGeo(); else if (k === 'banana') bananaGeo(0); else treeGeo(k, v, 0); return tubeLog; } finally { tubeLog = null; } }
-const API = { stems, kit: { Acc, cutTex, canvas2, sway, calm, clearView, frontNormals, SKYF, uT, uSun }, low: false, set clear(v) { uClear.value = v; }, init, load, makePlane, makeChute, build, update, SUN, get ready() { return done; }, get env() { return envRT ? envRT.texture : null; }, get sky() { return sky; }, st, sets };
+/* the triangles of a thing made here (boat, van, tank, nets ...), as [[x, y, z] x 3]: measured by tools/build-shapes.mjs for the same reason */
+function solid(k) { const out = []; for (const a of k === 'boat' ? [boatGeo(0, true)] : Object.values(decorAcc(k, 0))) for (let i = 0; i < a.i.length; i += 3) out.push([0, 1, 2].map(j => a.p.slice(a.i[i + j] * 3, a.i[i + j] * 3 + 3))); return out; }
+const API = { stems, solid, MAST, kit: { Acc, cutTex, canvas2, sway, calm, clearView, frontNormals, SKYF, uT, uSun }, low: false, set clear(v) { uClear.value = v; }, init, load, makePlane, makeChute, build, update, SUN, get ready() { return done; }, get env() { return envRT ? envRT.texture : null; }, get sky() { return sky; }, st, sets };
 return API;
 })();

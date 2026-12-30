@@ -407,7 +407,7 @@ function shapeCells(k) { if (cells[k]) return cells[k]; const s = Shapes[k].d; i
 function makeShape(k, x, y, z, a, E, O) {
   const c = Math.round(Math.cos(a)), s = Math.round(Math.sin(a)), px = [O[0], O[0] + E[0]], pz = [O[2], O[2] + E[2]], X = [], Z = [];           // only quarter turns
   for (const i of px) for (const j of pz) { X.push(x + c * i + s * j); Z.push(z - s * i + c * j); }
-  return { d: shapeCells(k), x, y, z, c, s, E, O, minX: Math.min(...X), maxX: Math.max(...X), minZ: Math.min(...Z), maxZ: Math.max(...Z), minY: y + O[1], top: y + O[1] + E[1], rail: false, q: 0 };
+  return { k, N: Shapes[k].n || Shapes.N, d: shapeCells(k), x, y, z, c, s, E, O, minX: Math.min(...X), maxX: Math.max(...X), minZ: Math.min(...Z), maxZ: Math.max(...Z), minY: y + O[1], top: y + O[1] + E[1], rail: false, q: 0 };
 }
 /* how the scan of a rock or a car stands in its collision box; real.js draws it exactly like this */
 function modelPose(b) {
@@ -448,14 +448,32 @@ function addTrunks(id, list, trees, island) {
   else for (const t of trees) { const p = treePose(t, id === 'snow'); at.set(key(t.x, t.z), makeTrunk(p.k, p)); }
   for (const b of list) { if (b.visual !== false) continue; const T = at.get(key(b.cx, b.cz)); if (!T) continue; b.sh = T; const w = T.low; if (T.tr.length > 8 * 40 || !w) continue; b.minX = Math.max(b.minX, w[0]); b.maxX = Math.min(b.maxX, w[1]); b.minZ = Math.max(b.minZ, w[2]); b.maxZ = Math.min(b.maxZ, w[3]); b.thin = b.maxX - b.minX < 0.45; }      // (a clump of bamboo keeps its box: nobody squeezes through)
 }
+/* a flat sheet (roofs): corners counter-clockwise from above and the thickness, kept as the planes around it: four numbers each, nx ny nz d, inside where n * p <= d */
+function makeSheet(P, th) {
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], unit = v => { const l = Math.hypot(...v) || 1; return v.map(q => q / l); }, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const n = unit(cross(sub(P[1], P[0]), sub(P[P.length - 1], P[0]))), all = [...P, ...P.map(q => q.map((v, i) => v - n[i] * th))], pl = [...n, dot(n, P[0]), ...n.map(v => -v), th - dot(n, P[0])];
+  for (let i = 0; i < P.length; i++) { const e = unit(cross(sub(P[(i + 1) % P.length], P[i]), n)); pl.push(...e, dot(e, P[i])); }
+  const lo = i => Math.min(...all.map(q => q[i])), hi = i => Math.max(...all.map(q => q[i])); return { pl, minX: lo(0), maxX: hi(0), minY: lo(1), top: hi(1), minZ: lo(2), maxZ: hi(2), rail: false, q: 0 };
+}
+function raySheet(ox, oy, oz, dx, dy, dz, S, tmax) {
+  if (rayBox(ox, oy, oz, dx, dy, dz, S, tmax) < 0) return -1; const p = S.pl; let t0 = 0, t1 = tmax;
+  for (let i = 0; i < p.length; i += 4) { const v = p[i] * dx + p[i + 1] * dy + p[i + 2] * dz, d = p[i + 3] - p[i] * ox - p[i + 1] * oy - p[i + 2] * oz; if (Math.abs(v) < 1e-9) { if (d < 0) return -1; continue; } const t = d / v; if (v < 0) { if (t > t0) t0 = t; } else if (t < t1) t1 = t; if (t0 > t1) return -1; }
+  return t0;
+}
 function addShapes(list, island) {                                    // returns the shapes that belong to no single box
   for (const b of list) { const p = modelPose(b); if (p) b.sh = makeShape(p.k, b.cx, p.y, b.cz, p.a, [p.x, p.h, p.z], [-p.x / 2, 0, -p.z / 2]); }
   if (!island) return NONE;
-  return island.rocks.filter(r => Shapes['island/' + r.k]).map(r => { const g = Shapes['island/' + r.k]; return makeShape('island/' + r.k, r.x, r.y, r.z, r.q * Math.PI / 2, g.size.map(v => v * r.s), g.min.map(v => v * r.s)); });
+  const own = (k, x, y, z, a, s) => makeShape(k, x, y, z, a, Shapes[k].size.map(v => v * s), Shapes[k].min.map(v => v * s)), out = [];      // in its own size
+  for (const b of list) if (b.model && Shapes['prop/' + b.model[0]]) b.sh = own('prop/' + b.model[0], ...b.model.slice(1));
+  for (const r of island.rocks) if (Shapes['island/' + r.k]) out.push(own('island/' + r.k, r.x, r.y, r.z, r.q * Math.PI / 2, r.s));
+  for (const b of island.boats) out.push(own('prop/boat', b.x, b.y, b.z, b.rot, b.s), makeTrunk('mast', { ...b, h: 1, lean: 0 }));
+  for (const r of island.roofs) { const { th, P, ends } = island.sheets(r); for (const p of P) out.push(makeSheet(p, th)); for (const p of ends) out.push(makeSheet(p, 0.03)); }
+  for (const s of island.signs) { const n = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] }[s.face], q = (l, h) => [s.x + n[1] * l * s.w / 2 + n[0] * 0.05, s.y + h * s.h / 2, s.z - n[0] * l * s.w / 2 + n[1] * 0.05]; out.push(makeSheet([q(-1, -1), q(1, -1), q(1, 1), q(-1, 1)], 0.1)); }      // sign boards
+  return out;
 }
 /* first place where a ray meets the shape, or -1: walks the squares under the ray and compares heights */
 function rayShape(ox, oy, oz, dx, dy, dz, S, tmax) {
-  const N = Shapes.N, D = S.d, rx = ox - S.x, rz = oz - S.z, kx = N / S.E[0], kz = N / S.E[2], ky = 250 / S.E[1];
+  const N = S.N, D = S.d, rx = ox - S.x, rz = oz - S.z, kx = N / S.E[0], kz = N / S.E[2], ky = 250 / S.E[1];
   const px = (S.c * rx - S.s * rz - S.O[0]) * kx, pz = (S.s * rx + S.c * rz - S.O[2]) * kz, py = (oy - S.y - S.O[1]) * ky, vx = (S.c * dx - S.s * dz) * kx, vz = (S.s * dx + S.c * dz) * kz, vy = dy * ky;
   let t0 = 0, t1 = tmax, a, b, q;
   if (Math.abs(vx) < 1e-9) { if (px < 0 || px >= N) return -1; } else { a = -px / vx; b = (N - px) / vx; if (a > b) { q = a; a = b; b = q; } if (a > t0) t0 = a; if (b < t1) t1 = b; }
@@ -538,7 +556,7 @@ function rayBoxes(ox, oy, oz, dx, dy, dz, tmax, any) {
   const st = ++stampQ;
   for (;;) {
     const l = H.ray[j * H.nx + i];
-    for (let k = 0; k < l.length; k++) { const b = l[k]; if (b.q === st) continue; b.q = st; t = b.tr ? rayTrunk(ox, oy, oz, dx, dy, dz, b, best) : b.d ? rayShape(ox, oy, oz, dx, dy, dz, b, best) : rayBox(ox, oy, oz, dx, dy, dz, b, best); if (t >= 0) { if (any) return t; if (t < best) best = t; } }
+    for (let k = 0; k < l.length; k++) { const b = l[k]; if (b.q === st) continue; b.q = st; t = b.tr ? rayTrunk(ox, oy, oz, dx, dy, dz, b, best) : b.d ? rayShape(ox, oy, oz, dx, dy, dz, b, best) : b.pl ? raySheet(ox, oy, oz, dx, dy, dz, b, best) : rayBox(ox, oy, oz, dx, dy, dz, b, best); if (t >= 0) { if (any) return t; if (t < best) best = t; } }
     if (Math.min(tx, tz) > best) return best;
     if (tx < tz) { i += si; tx += ax; if (i < 0 || i >= H.nx) return best; } else { j += sj; tz += az; if (j < 0 || j >= H.nz) return best; }
   }
@@ -773,7 +791,7 @@ function itemName(k) { const w = WEAPONS.find(q => q.id === k); return w ? w.nam
 const NADE_SPEED = 23, NADE_TOTAL = 5;   // 18 -> 23 m/s: ~1.5x the old throw distance (range ~ v^2)
 const WIDX = {}; WEAPONS.forEach((w, i) => { WIDX[w.id] = i; });
 
-const mapDef = id => ({ info: MAP_INFO[id], height: MAPS[id] && MAPS[id].height });
+const mapDef = id => ({ info: MAP_INFO[id], height: MAPS[id] && MAPS[id].height, island: MAPS[id] && MAPS[id].island || null });
 
 /* ================= BINARY MESSAGES (the two hot paths, 30 a second each way) ================= */
 /* JSON for these cost ~600 bytes a snapshot; binary ~210. All little-endian. Everything else stays JSON.
@@ -833,6 +851,6 @@ function unpackSt(d) {
   return { type: 'st', ep: d.getUint16(1, true), x: d.getFloat32(3, true), y: d.getFloat32(7, true), z: d.getFloat32(11, true), yaw: d.getFloat32(15, true),
     pitch: d.getInt16(19, true) / 10000, vx: d.getInt16(21, true) / 100, vz: d.getInt16(23, true) / 100, c: d.getUint8(25), l: d.getInt8(26) / 100, am: d.getUint8(27) };
 }
-return { hash2, modelPose, treePose, TREE_KIND, rayTrunk, rayShape, rayBox, get HALF() { return HALF; }, get sea() { return SEA; }, get island() { return curMap && mapCache[curMap].island; }, get shapes() { return mapCache[curMap].shapes; }, SWIM_D, near, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, cellOf, blockedAt: (x, z) => grid[cellOf(x, z)] === 1, lineClear, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
+return { hash2, modelPose, treePose, TREE_KIND, rayTrunk, rayShape, raySheet, rayBox, get HALF() { return HALF; }, get sea() { return SEA; }, get island() { return curMap && mapCache[curMap].island; }, get shapes() { return mapCache[curMap].shapes; }, SWIM_D, near, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, cellOf, blockedAt: (x, z) => grid[cellOf(x, z)] === 1, lineClear, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
   packSnap, unpackSnap, packSt, unpackSt, AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks, MOLO_R, MOLO_TIME, MOLO_FUSE, MOLO_FADE };
 });

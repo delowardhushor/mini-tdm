@@ -95,7 +95,7 @@ same network (guest Wi-Fi often isolates devices).
 * `server.js` – HTTP + WebSocket server, lobby/leader, bots, lag-compensated hit validation, match flow, the Round Based and Classic modes (medkits, knock/revive; plane, loot, zone, squads)
 * `shared.js` – maps (Depot, Snow Valley) + terrain height grid, collision, raycasts, pathfinding (used by both server and browser)
 * `map-stmartin.js` – the layout of Saint Martin (terrain, houses, loot spots, plants); used by server and browser. `island.js` – how it is drawn: ground, sea, sky, houses, palms, grass, boats, plus the plane and the parachute
-* `shapes.js` – the measured shapes of the scanned rocks and cars and the trunks of all trees, made by `node tools/build-shapes.mjs` (run it again after changing one of those models or a tree in `island.js`). Bullets, lines of sight and the camera use them; bodies still walk against plain boxes (for a tree: as wide as its trunk)
+* `shapes.js` – the measured shapes of the scanned rocks and cars, of the boats and props of Saint Martin (table, bench, van, tank, nets, coconuts, lounger) and the trunks of all trees, made by `node tools/build-shapes.mjs` (run it again after changing one of those models or a tree in `island.js`). Bullets, lines of sight and the camera use them; bodies still walk against plain boxes (for a tree: as wide as its trunk)
 * `real.js` – how Depot and Snow Valley are drawn: materials, ground, frozen lake, trees, grass, containers, snow drifts, icicles, sky
 * `arms.js` – the guns, melee weapons and first-person hands (made in code)
 * `assets.js` – on the https address browsers cache nothing (self-made certificate), so the models, textures and sounds are kept in IndexedDB there and only checked with the server; on http it is a plain fetch
