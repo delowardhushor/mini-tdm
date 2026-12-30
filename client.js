@@ -2190,11 +2190,47 @@ function updateLowHp(dt, active) {
 const pings = [], SHOT_HEAR = [75, 85, 55, 90, 125], PING_LIFE = { step: 1.3, shot: 2.2, boom: 2.5 };
 let boomN = 0;
 function soundPing(key, x, z, kind, range) {
-  if (Math.hypot(x - P.x, z - P.z) > range) return;                   // too far to hear
+  const Q = specOn ? E : P; if (Math.hypot(x - Q.x, z - Q.z) > range) return;                   // too far to hear
   const now = nowS(), j = kind === 'boom' ? 0 : 1.8, jx = rand(-j, j), jz = rand(-j, j);   // a little fuzz: you hear roughly where, not exactly
   let p = pings.find(q => q.key === key);
-  if (!p) { p = { key, kind }; pings.push(p); }
-  p.x = x + jx; p.z = z + jz; p.t0 = now; p.life = PING_LIFE[kind];
+  if (!p) { p = { key, kind, rx: x, rz: z }; pings.push(p); }
+  p.x = x + jx; p.z = z + jz; p.t0 = now; p.life = PING_LIFE[kind]; p.sx = x; p.sz = z; p.range = range;      // sx, sz = without the fuzz, for the ring (close by, 2 m of fuzz would be a wrong direction)
+}
+/* ---- sound ring (as in PUBG) ---- around the crosshair, like a clock: 12 = in front of you, 3 = right, 6 = behind you. Yellow footprints = an enemy's steps, red bullets (further out) = an enemy's shots.
+   Far away = pale and see-through, close = deep and solid (far -> near colour below), and a longer arc. Same sounds as the minimap. Sizes are in 1/1000 of the screen height; the elements are reused, never thrown away. */
+const RING = {
+  step: { R: 228, far: [255, 244, 200], near: [255, 150, 0], svg: '<ellipse cx="-7" cy="-1" rx="4.6" ry="7.5"/><ellipse cx="-7" cy="11" rx="3.5" ry="3.6"/><ellipse cx="7" cy="-9" rx="4.6" ry="7.5"/><ellipse cx="7" cy="3" rx="3.5" ry="3.6"/>' },
+  shot: { R: 305, far: [255, 200, 190], near: [225, 0, 0], svg: [-9, 0, 9].map(x => `<path d="M${x - 3} 5V-4Q${x - 3} -10 ${x} -14Q${x + 3} -10 ${x + 3} -4V5Z"/><path d="M${x - 3} 7.5h6v4h-6z"/>`).join('') } };
+const RING_MAX = 6, RING_GAP = 0.22;                                 // at most this many of each kind; two of the same kind closer than this (radians) are shown as one, the nearest
+for (const k in RING) RING[k].els = [];
+function ringEl(kind, i) {
+  const G = RING[kind]; if (G.els[i]) return G.els[i];
+  const a = 0.25, x = (G.R * Math.sin(a)).toFixed(1), y = (G.R * (1 - Math.cos(a))).toFixed(1), d = document.createElement('div'); d.className = 'snd ' + kind;
+  const arc = c => `<path class="${c}" pathLength="100" d="M-${x} ${y}A${G.R} ${G.R} 0 0 1 ${x} ${y}"/>`;
+  d.innerHTML = `<svg viewBox="-90 -50 180 100">${arc('bk')}${arc('ar')}<g class="ic">${G.svg}</g></svg>`; $('sndRing').appendChild(d);
+  return G.els[i] = { d, arcs: d.querySelectorAll('.bk,.ar'), ic: d.querySelector('.ic'), on: true, w: -1 };
+}
+function soundRing(dt) {
+  const Q = specOn ? E : P, on = state === 'playing' && (specOn || P.alive), now = nowS(), cy = Math.cos(Q.yaw), sy = Math.sin(Q.yaw), ease = Math.min(1, dt * 12);
+  for (const kind in RING) {
+    const G = RING[kind], list = [];
+    if (on) for (const p of pings) {
+      const f = (now - p.t0) / p.life; if (p.kind !== kind || f >= 1) continue;
+      p.rx += (p.sx - p.rx) * ease; p.rz += (p.sz - p.rz) * ease;                  // glides from one step to the next
+      const dx = p.rx - Q.x, dz = p.rz - Q.z;
+      list.push({ a: Math.atan2(cy * dx - sy * dz, -sy * dx - cy * dz), near: clamp(1 - Math.hypot(dx, dz) / p.range, 0, 1), f });
+    }
+    list.sort((p, q) => q.near - p.near); let n = 0;
+    for (let i = 0; i < list.length && n < RING_MAX; i++) {
+      const p = list[i]; let dup = false; for (let j = 0; j < i && !dup; j++) dup = list[j].shown && Math.abs(angDiff(list[j].a, p.a)) < RING_GAP; if (dup) continue;
+      p.shown = true; const e = ringEl(kind, n++), w = Math.round(40 + 60 * p.near), k = (1.15 + 0.4 * p.near) * (IS_TOUCH ? 1.35 : 1);
+      if (!e.on) { e.on = true; e.d.style.display = ''; }
+      if (e.w !== w) { e.w = w; e.d.style.color = `rgb(${G.far.map((c, j) => Math.round(c + (G.near[j] - c) * p.near))})`; for (const c of e.arcs) { c.style.strokeDasharray = `${w} 200`; c.style.strokeDashoffset = (w - 100) / 2; } }
+      e.d.style.transform = `rotate(${p.a.toFixed(3)}rad) translateY(calc(var(--u) * -${G.R}))`; e.d.style.opacity = ((0.3 + 0.7 * p.near) * Math.min(1, (1 - p.f) * 1.8)).toFixed(2);
+      e.ic.setAttribute('transform', `translate(0 ${(-9 - 17 * k).toFixed(1)}) rotate(${(-p.a * 180 / Math.PI).toFixed(1)}) scale(${k.toFixed(2)})`);      // the picture stays upright
+    }
+    for (; n < G.els.length; n++) { const e = G.els[n]; if (e.on) { e.on = false; e.d.style.display = 'none'; } }
+  }
 }
 function drawPings(c, s, cy, sy) {
   const now = nowS();
@@ -2536,7 +2572,7 @@ function frame(now) {
     el.cross.style.opacity = eyes ? (adsT < 0.5 || (specOn && !specFP) ? 1 : 0) : 0;
     el.rdot.style.opacity = sight && !cur.scope && !cur.melee ? clamp((adsT - 0.75) / 0.2, 0, 1) : 0;
     $('scope').style.opacity = sight && cur.scope ? clamp((adsT - 0.75) / 0.2, 0, 1) : 0;
-    drawMinimap(); if (mapOn) drawBigMap(); if (br()) brHud();
+    drawMinimap(); soundRing(dt); if (mapOn) drawBigMap(); if (br()) brHud();
     tlT -= dt; if (tlT <= 0) { updateTeamLists(); tlT = 0.25; }
     if (showBoard) { boardT -= dt; if (boardT <= 0) { el.board.innerHTML = '<h3>SCOREBOARD</h3>' + boardHTML(); el.board.style.display = 'block'; boardT = 0.3; } }
   }
