@@ -3,11 +3,13 @@
    Serves the game over HTTP and runs the matches over WebSocket (same port).
    Many rooms (lobbies) run side by side; each room is an independent game with its own leader, loadout, bots and match clock.
    Humans report their own movement; the server owns health, hits, kills, bots and the match clock. */
-const http = require('http'), fs = require('fs'), path = require('path'), os = require('os'), zlib = require('zlib');
+const http = require('http'), crypto = require('crypto'), fs = require('fs'), path = require('path'), os = require('os'), zlib = require('zlib');
 const { WebSocketServer } = require('ws');
 const S = require('./shared.js');
 const { clamp, angDiff, hasLOS, resolve, groundAt, findPath, worldShot, rayWorld, grenadeStep, POIS, POSE_H, eyeH, midH, MAP_IDS, MAP_INFO } = S;
 
+try { process.loadEnvFile(path.join(__dirname, '.env')); } catch (e) {}       // optional settings (Node 20.12 or newer); what is already set in the environment wins
+const khelowar = require('./khelowar.js')(process.env.KHELOWAR_KEY);          // Login with Khelowar; off without a key
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const SPAWN_PROT = 5;                                           // seconds nobody can hurt you after (re)spawning
 const REJOIN_GRACE = 90;                                         // seconds your seat (team, kills, deaths) is kept after a reload / dropped connection
@@ -59,6 +61,7 @@ function fileEntry(f) {
   } catch (err) { return null; }
 }
 const handler = (req, res) => {
+  if (khelowar.handle(req, res)) return;
   const url = req.url.split('?')[0];
   if (url === '/status') {
     const all = [...rooms.values()].flatMap(r => r.ents.filter(e => !e.bot));
@@ -109,7 +112,7 @@ const rooms = new Map(); let nextRoomId = 1, R = null;
 let ents = [], T = 0, state = 'lobby', matchLeft = MATCH_TIME, endT = 0, score = [0, 0], grenades = [], loadout = [];
 let nextId = 1, joinCounter = 0, nextGid = 1;
 function mkRoom(name) {
-  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: PICKABLE.slice(), leaderId: -1, bots: true, marks: true, map: MAP_IDS[0], res: new Map(), matchNo: 0,   // loadout = weapons the leader enabled; map = which map the match is played on
+  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: PICKABLE.slice(), leaderId: -1, bots: true, marks: true, map: MAP_IDS[0], res: new Map(), matchNo: 0, matchId: '', matchT0: 0, gone: [],   // gone = people who left the running match for good (for the result sent to Khelowar) · loadout = weapons the leader enabled; map = which map the match is played on
     mode: 'quick', size: 4, round: 0, phase: 'live', phaseT: 0, roundEnd: 0, loot: [], smokes: [], fires: [], zone: null, intel: perTeam(() => new Map()), claim: new Map(), sq: perTeam(() => null), radarT: 0, nadeT: perTeam(() => -99), plane: null, rank: new Map(), brT: 0 };       // intel / claim / sq = what the bots know, their camping spots, their squad plans · mode: 'quick' | 'rounds' | 'classic' (see the top)
 }
 const perTeam = f => Array.from({ length: BR_PLAYERS }, f);              // room for the most teams there can be (solo)
@@ -137,7 +140,7 @@ const players = () => ents.filter(e => !e.bot && !e.away);        // humans that
 const BOT_NAMES = [['Alpha', 'Bravo', 'Charlie', 'Delta'], ['Raider', 'Viper', 'Ghost', 'Hunter'], ['Rafi', 'Sumon', 'Tanvir', 'Shakil'], ['Jahid', 'Milon', 'Babu', 'Rony'], ['Tiger', 'Falcon', 'Cobra', 'Shark'], ['Majhi', 'Badal', 'Jhor', 'Dheu']];
 
 function mkEnt(name, team, bot) {
-  return { id: nextId++, join: joinCounter++, name, team, bot, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, h: 1.8, r: 0.4, hp: 100, alive: false, kills: 0, deaths: 0,
+  return { id: nextId++, join: joinCounter++, name, team, bot, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, h: 1.8, r: 0.4, hp: 100, alive: false, kills: 0, deaths: 0, botKills: 0, acct: null, played: 0, since: 0,      // acct = their Khelowar account; played + since = seconds in this match
     crouch: false, prone: false, speed: 0, lean: 0, nades: 0, smokes: 0, molos: 0, lastMark: -99, smokeT: -99, burnUntil: 0, burnBy: null, burnT: 0, lastNade: -99, cook: null, ep: 0, respawnT: 0, lastDamageT: -99, protT: 0, lastFire: -99, weapon: 'rifle', wpnReady: 0, hist: [], ws: null,
     inv: null, air: 0, vy: 0, drop: null, view: 0, am: 255, knocked: false, khp: 0, knockN: 0, knockedBy: null, reviver: null, revive: null, heal: null, rl: null };   // Classic: inventory, knocked state, revive / heal / reload in progress
 }
@@ -148,8 +151,8 @@ function bcast(obj) { const s = JSON.stringify(obj); for (const e of ents) if (!
 function bcastRoom(obj) { const s = JSON.stringify(obj); for (const e of ents) if (e.ws && e.ws.readyState === 1) e.ws.send(s); }                 // lobby events: everybody in the room
 const leader = () => humans().find(h => h.id === R.leaderId);
 function ensureLeader() { if (!leader()) { const hs = humans().sort((a, b) => a.join - b.join); R.leaderId = hs.length ? hs[0].id : -1; } }     // the oldest member takes over when the leader leaves
-const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0, vc: h.voice ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots, marks: R.marks !== false, map: R.map, mode: R.mode, size: R.size, copt: COPT() }; };
-const rosterMsg = () => ({ type: 'roster', list: ents.filter(e => !e.away).map(e => ({ id: e.id, name: e.name, team: e.team, bot: e.bot })) });
+const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0, vc: h.voice ? 1 : 0, k: h.acct ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots, marks: R.marks !== false, map: R.map, mode: R.mode, size: R.size, copt: COPT() }; };
+const rosterMsg = () => ({ type: 'roster', list: ents.filter(e => !e.away).map(e => ({ id: e.id, name: e.name, team: e.team, bot: e.bot, k: e.acct ? 1 : 0 })) });
 /* live room list for everybody who is on the room-list screen */
 function roomsMsg() {
   save();                                                      // the current room's clock/state live in module variables until saved
@@ -984,7 +987,7 @@ function die(v, att, head, gren) {
   v.alive = false; v.lean = 0; v.hp = 0; v.deaths++; v.respawnT = v.bot ? 3.5 : 4; v.vx = v.vz = 0;
   v.knocked = false; v.heal = null; v.rl = null; cancelRevive(v); if (v.reviver) cancelRevive(v.reviver);
   const credit = att && att !== v && att.team !== v.team ? att : null;   // blowing yourself up / the zone gives nobody a point
-  if (credit) { credit.kills++; if (!tactical()) score[credit.team]++; }
+  if (credit) { credit.kills++; if (v.bot || sameAcct(v, credit)) credit.botKills++; if (!tactical()) score[credit.team]++; }
   bcast({ type: 'kill', a: att ? att.id : 0, v: v.id, h: head ? 1 : 0, g: gren === 2 ? 2 : gren ? 1 : 0, z: att ? 0 : 1, f: wasKn ? 1 : 0 });
   if (v.inv) dropAll(v);                                           // Classic: everything you carried falls on the ground
   if (tactical()) checkRound();
@@ -1498,17 +1501,35 @@ function sendWorld(me) {
 }
 
 /* ================= MATCH ================= */
+/* ---- the result of a match for Khelowar: everybody with an account who played in it, also those who left early ---- */
+const sameAcct = (a, b) => !!a.acct && !!b.acct && a.acct.id === b.acct.id;      // one person in two windows is no real opponent
+const playedFor = e => e.played + (e.away ? 0 : Math.max(0, T - e.since));
+const statsOf = e => ({ acct: e.acct, team: e.team, kills: e.kills, botKills: e.botKills, deaths: e.deaths, seconds: Math.round(playedFor(e)), stayed: !e.away });
+function reportMatch(ended) {                                    // ended = false: everybody left, so the match was given up
+  const all = [...humans().filter(e => playedFor(e) > 0).map(statsOf), ...[...R.res.values()].filter(r => r.matchNo === R.matchNo && r.stats).map(r => ({ ...r.stats, stayed: false })), ...R.gone];
+  const id = R.matchId, length = Math.round(T - R.matchT0); R.matchId = ''; R.gone = []; if (!id || !khelowar.on) return;
+  const won = t => (br() ? R.rank.get(t) === 1 : ended && score[t] > score[1 - t]);
+  const mine = new Map();                                        // one line per account, also for somebody who left and came back
+  for (const p of all) if (p.acct) { const o = mine.get(p.acct.id); if (!o) mine.set(p.acct.id, { ...p }); else { for (const k of ['kills', 'botKills', 'deaths', 'seconds']) o[k] += p[k]; o.stayed = o.stayed || p.stayed; } }
+  const list = [...mine.values()].map(p => ({
+    id: p.acct.id, kills: p.kills - p.botKills, botKills: p.botKills, deaths: p.deaths, seconds: Math.min(p.seconds, length), won: won(p.team),
+    finished: (ended && p.stayed) || (br() && R.rank.has(p.team)),                       // Classic: you are done when your squad is out, you do not have to watch the rest
+    real: all.some(q => q.team !== p.team && !sameAcct(p, q)) }));
+  const room = R;
+  khelowar.sendMatch({ match: id, mode: R.mode, players: list }).then(got => inRoom(room, () => { for (const g of got) if (g.xp > 0) for (const e of humans()) if (e.acct && e.acct.id === g.id) send(e, { type: 'xp', xp: g.xp }); })).catch(e => console.log('  Khelowar: ' + e.message));
+}
 function startMatch() {
-  resetBrain(); grenades.length = 0; state = 'playing'; matchLeft = MATCH_TIME; score[0] = score[1] = 0; R.matchNo++; R.res.clear(); R.smokes = []; R.fires = []; R.loot = []; R.crates = []; R.zone = null; R.round = 0; R.phase = 'live';
+  resetBrain(); grenades.length = 0; state = 'playing'; matchLeft = MATCH_TIME; score[0] = score[1] = 0; R.matchNo++; R.matchId = crypto.randomUUID(); R.matchT0 = T; R.gone = []; R.res.clear(); R.smokes = []; R.fires = []; R.loot = []; R.crates = []; R.zone = null; R.round = 0; R.phase = 'live';
   for (const e of ents) e.away = false;
   R.plane = null; R.brDone = 0; R.brT = T; R.rank = new Map(); balanceBots();
-  for (const e of ents) { e.kills = e.deaths = 0; e.alive = false; if (!e.bot) e.weapon = loadout[0]; }
+  for (const e of ents) { e.kills = e.deaths = e.botKills = e.played = 0; e.since = T; e.alive = false; if (!e.bot) e.weapon = loadout[0]; }
   if (br()) { bcast({ type: 'start', lo: loadout, mode: 'classic', size: R.size, copt: COPT() }); bcast(rosterMsg()); startBR(); broadcastRooms(); return; }
   if (tactical()) { bcast({ type: 'start', lo: loadout, mode: 'rounds', copt: COPT() }); bcast(rosterMsg()); startRound(); broadcastRooms(); return; }
   formation();                                                       // squad formation: each team starts side by side at its base
   bcast({ type: 'start', lo: loadout, mode: 'quick' }); bcast(rosterMsg()); broadcastRooms();
 }
 function toLobby() {
+  if (state === 'playing') reportMatch(false);
   for (const e of ents) { e.cook = null; e.knocked = false; e.heal = null; e.revive = null; e.reviver = null; e.rl = null; e.inv = null; e.air = 0; }
   R.plane = null; grenades.length = 0; state = 'lobby'; score[0] = score[1] = 0; R.loot = []; R.crates = []; R.smokes = []; R.fires = []; R.zone = null;
   for (let i = ents.length - 1; i >= 0; i--) if (ents[i].bot) ents.splice(i, 1);
@@ -1517,6 +1538,7 @@ function toLobby() {
 }
 function endMatch() {
   if (state !== 'playing') return;
+  reportMatch(true);
   state = 'ended'; endT = INTERMISSION; grenades.length = 0; for (const e of ents) e.cook = null;
   bcast({ type: 'end', sc: score.slice(), next: INTERMISSION, br: br() ? { of: R.brTeams, rank: [...R.rank] } : undefined }); broadcastRooms();
 }
@@ -1585,8 +1607,8 @@ setInterval(() => { const n = Date.now(); const dt = Math.min((n - lastT) / 1000
 setInterval(() => {                                            // forget seats nobody came back for; close rooms that stayed empty
   const now = Date.now();
   for (const room of [...rooms.values()]) {
-    for (const [tok, rec] of room.res) if (rec.until < now) room.res.delete(tok);
-    if (!room.res.size && !room.ents.some(e => !e.bot)) { rooms.delete(room.id); console.log(`  room #${room.id} closed`); }
+    for (const [tok, rec] of room.res) if (rec.until < now) { room.res.delete(tok); if (rec.stats && rec.matchNo === room.matchNo) room.gone.push({ ...rec.stats, stayed: false }); }
+    if (!room.res.size && !room.ents.some(e => !e.bot)) { inRoom(room, () => { if (state === 'playing') reportMatch(false); }); rooms.delete(room.id); console.log(`  room #${room.id} closed`); }
   }
 }, 2000);
 setInterval(broadcastRooms, 3000);                             // keeps the 'time left' of running matches fresh on the room list
@@ -1606,12 +1628,12 @@ setInterval(() => {
    `rec` = the seat this browser held before a reload / dropped connection: it gets the same team, kills and deaths back. */
 function joinRoom(conn, room, asLeader, rec) {
   if (!rec && humans().length + R.res.size >= MAX_HUMANS) { conn.ws.send(JSON.stringify({ type: 'err', text: 'That lobby is full' })); return false; }
-  let name = rec ? rec.name : conn.name; const taken = new Set(ents.map(e => e.name)), base = name; let k = 2; while (taken.has(name)) name = base.slice(0, 11) + k++;
+  let name = rec && !conn.acct ? rec.name : conn.name; const taken = new Set(ents.map(e => e.name)), base = name; let k = 2; while (taken.has(name)) name = base.slice(0, 11) + k++;
   const cnt = teams().map(() => 0); for (const h of [...humans(), ...R.res.values()]) if (h.team in cnt) cnt[h.team]++;
-  const me = mkEnt(name, rec && rec.team < cnt.length ? rec.team : freeTeam(cnt), false); me.ws = conn.ws; me.away = state === 'ended'; ents.push(me);   // the team with fewer people (Blue when equal), in Classic the first squad with room; it can be changed in the lobby
+  const me = mkEnt(name, rec && rec.team < cnt.length ? rec.team : freeTeam(cnt), false); me.ws = conn.ws; me.acct = conn.acct; me.since = T; me.away = state === 'ended'; ents.push(me);   // the team with fewer people (Blue when equal), in Classic the first squad with room; it can be changed in the lobby
   if (rec) {
     me.join = rec.join;
-    if (rec.matchNo === R.matchNo) { me.kills = rec.kills; me.deaths = rec.deaths; if (loadout.includes(rec.weapon)) me.weapon = rec.weapon; }
+    if (rec.matchNo === R.matchNo) { me.kills = rec.kills; me.deaths = rec.deaths; if (rec.stats) { me.botKills = rec.stats.botKills; me.played = rec.stats.seconds; } if (loadout.includes(rec.weapon)) me.weapon = rec.weapon; }
   }
   conn.room = room; conn.me = me; if (asLeader || R.leaderId < 0 || (rec && rec.leader)) R.leaderId = me.id; ensureLeader();
   sendWelcome(me);
@@ -1629,11 +1651,13 @@ function removeMember(conn, keepSeat) {
   const room = conn.room; if (!room) return;
   inRoom(room, () => {
     const i = ents.indexOf(conn.me); if (i >= 0) ents.splice(i, 1);
-    const me = conn.me;
-    if (keepSeat && conn.token && me) room.res.set(conn.token, { name: me.name, team: me.team, kills: me.kills, deaths: me.deaths, weapon: me.weapon, join: me.join, leader: R.leaderId === me.id, matchNo: room.matchNo, until: Date.now() + REJOIN_GRACE * 1000 });   // reload / dropped connection: hold the seat
+    const me = conn.me, stats = me && state === 'playing' && playedFor(me) > 0 ? statsOf(me) : null;
+    if (stats && !(keepSeat && conn.token)) room.gone.push({ ...stats, stayed: false });
+    if (keepSeat && conn.token && me) room.res.set(conn.token, { name: me.name, team: me.team, kills: me.kills, deaths: me.deaths, weapon: me.weapon, join: me.join, leader: R.leaderId === me.id, stats, matchNo: room.matchNo, until: Date.now() + REJOIN_GRACE * 1000 });   // reload / dropped connection: hold the seat
     console.log(`- ${conn.me.name} left "${room.name}" #${room.id} — ${humans().length}/${MAX_HUMANS}`);
     if (!humans().length) {
       if (room.res.size) { R.leaderId = -1; return; }          // someone may be coming back: keep the room (and freeze the match) for the grace period
+      if (state === 'playing') reportMatch(false);
       rooms.delete(room.id); console.log(`  room #${room.id} closed`); return;
     }
     ensureLeader();
@@ -1648,8 +1672,8 @@ function removeMember(conn, keepSeat) {
   conn.room = null; conn.me = null; broadcastRooms();
 }
 
-wss.on('connection', ws => {
-  const conn = { ws, name: null, room: null, me: null }; ws.conn = conn;
+wss.on('connection', (ws, req) => {
+  const conn = { ws, acct: khelowar.player(req), name: null, room: null, me: null }; ws.conn = conn;
   ws.lastPong = Date.now(); ws.rtt = null;
   ws.on('pong', data => {
     const now = Date.now(), sent = +String(data); ws.lastPong = now;
@@ -1666,7 +1690,7 @@ wss.on('connection', ws => {
     if (m.type === 'ping') { if (Number.isFinite(m.c) && ws.readyState === 1) ws.send(JSON.stringify({ type: 'pong', c: m.c })); return; }      // the client measures its ping (shown in the HUD)
     if (m.type === 'hello') {                                 // name entered: show the room list
       if (conn.name) return;
-      conn.name = String(m.name || 'Player').replace(/[^\w \-.]/g, '').trim().slice(0, 14) || 'Player';
+      conn.name = conn.acct ? conn.acct.name : String(m.name || 'Player').replace(/[^\w \-.]/g, '').trim().slice(0, 14) || 'Player';
       conn.token = typeof m.token === 'string' && /^[\w-]{8,64}$/.test(m.token) ? m.token : null;      // random id of this browser tab, kept across reloads
       if (conn.token) {
         for (const w of wss.clients) if (w !== ws && w.conn && w.conn.token === conn.token && w.conn.room) { removeMember(w.conn, true); try { w.close(); } catch (e) {} }   // the old (half-dead) connection of the same tab
@@ -1788,7 +1812,7 @@ function roomMsg(conn, m) {
     if (me.away || state === 'lobby') return;
     if (me.inv && me.alive && state === 'playing') dropAll(me);
     if (me.revive) cancelRevive(me); for (const e of ents) if (e.revive && e.revive.t === me) cancelRevive(e);
-    me.cook = null; me.alive = false; me.knocked = false; me.heal = null; me.away = true; me.hist.length = 0;
+    me.cook = null; me.alive = false; me.knocked = false; me.heal = null; me.played = playedFor(me); me.away = true; me.hist.length = 0;
     if (state === 'playing') { balanceBots(); bcast(rosterMsg()); }
     send(me, lobbyMsg(true)); bcastRoom(lobbyMsg());
     if (!players().length) toLobby();                        // that was the last player in the match: it ends
@@ -1797,7 +1821,7 @@ function roomMsg(conn, m) {
   }
   else if (m.type === 'join_match') {                       // lobby -> straight back into the running match with your old kills/deaths (Classic: from the next round)
     if (!me.away || state !== 'playing') return;
-    me.away = false; sendWelcome(me); balanceBots(); sendWorld(me); if (!tactical()) respawn(me); bcast(rosterMsg()); bcastRoom(lobbyMsg()); broadcastRooms(); checkRound();
+    me.away = false; me.since = T; sendWelcome(me); balanceBots(); sendWorld(me); if (!tactical()) respawn(me); bcast(rosterMsg()); bcastRoom(lobbyMsg()); broadcastRooms(); checkRound();
   }
 }
 

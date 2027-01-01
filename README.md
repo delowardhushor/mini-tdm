@@ -7,6 +7,15 @@
 The console prints the addresses. The host opens `http://localhost:PORT`; friends on the same
 Wi-Fi / LAN open `http://<host-computer-ip>:PORT` (PC browser or phone).
 
+## Login with Khelowar (optional)
+Players with a khelowar.com account can play under their gamer name (with a blue check mark) and earn XP. Guests play as before.
+Put the key from the game's page in the Khelowar admin panel in a file called `.env` next to `server.js` and restart:
+
+    KHELOWAR_KEY=kh_...
+
+The console then says `Khelowar login: on`. Without a key the button is not shown and nothing is sent anywhere. Reading `.env` needs Node 20.12 or newer;
+on an older version set the variable some other way. `.env` is in `.gitignore`: never commit the key.
+
 ## How it plays
 * **Lobbies:** after you enter your name you see the list of **live lobbies** (and whether a match is running in them, with the time left). Join one that has a free slot,
   or **create your own** — whoever creates a lobby is its **leader** (👑). Up to 8 players per lobby (4 per team), several lobbies run side by side (`MAX_ROOMS=6` by default, set the env var to change it).
@@ -93,6 +102,7 @@ same network (guest Wi-Fi often isolates devices).
 
 ## Files
 * `server.js` – HTTP + WebSocket server, lobby/leader, bots, lag-compensated hit validation, match flow, the Round Based and Classic modes (medkits, knock/revive; plane, loot, zone, squads)
+* `khelowar.js` – Login with Khelowar: the login, its cookie and sending match results. It knows nothing about this game, so it can be copied into other Node.js games
 * `shared.js` – maps (Depot, Snow Valley) + terrain height grid, collision, raycasts, pathfinding (used by both server and browser)
 * `map-stmartin.js` – the layout of Saint Martin (terrain, houses, loot spots, plants); used by server and browser. `island.js` – how it is drawn: ground, sea, sky, houses, palms, grass, boats, plus the plane and the parachute
 * `shapes.js` – the measured shapes of the scanned rocks and cars, of the boats and props of Saint Martin (table, bench, van, tank, nets, coconuts, lounger) and the trunks of all trees, made by `node tools/build-shapes.mjs` (run it again after changing one of those models or a tree in `island.js`). Bullets, lines of sight and the camera use them; bodies still walk against plain boxes (for a tree: as wide as its trunk)

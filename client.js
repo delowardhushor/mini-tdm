@@ -322,7 +322,8 @@ function setState(v) { state = v; document.body.dataset.state = v; if ((v === 'r
 let locked = AUTO || IS_TOUCH, ws = null, myId = -1, myTeam = 0, ep = 0;
 let clockOff = 0, clockInit = false, matchLeft = 300, nextIn = 0, targetScore = 30;
 const score = [0, 0];
-const info = new Map();          // id -> {name,team,bot,kills,deaths}
+const info = new Map();          // id -> {name,team,bot,k,kills,deaths}   k = logged in with Khelowar
+const khMark = e => (e.k ? '<i class="kh" role="img" aria-label="Logged in with Khelowar" title="Logged in with Khelowar"></i>' : '');      // a guest can type any name, this mark cannot be typed
 const remotes = new Map();       // id -> render proxy of another player/bot
 const P = { x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, yaw: 0, pitch: 0, r: 0.4, h: 1.8, eye: 1.65, hp: 100, alive: false, onGround: true, crouch: false, prone: false, respawnT: 0, shots: 0, hits: 0, hs: 0, team: 0, lean: 0, knocked: false };
 let lastKillerName = '';
@@ -689,12 +690,12 @@ function dirIndicator(ax, az) {
 function fmtTime(s) { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 function boardHTML() {
   if (br()) {                                      // Classic: your squad, and the best shooters of the match (not who is still alive)
-    const all = [...info.entries()].sort((a, b) => b[1].kills - a[1].kills), row = ([id, e], n) => `<tr class="${id === myId ? 'me' : ''}"><td>${n ? n + '. ' : ''}${esc(e.name)}${e.bot ? ' <small style="opacity:.5">BOT</small>' : ''}</td><td>${e.kills}</td></tr>`;
+    const all = [...info.entries()].sort((a, b) => b[1].kills - a[1].kills), row = ([id, e], n) => `<tr class="${id === myId ? 'me' : ''}"><td>${n ? n + '. ' : ''}${esc(e.name)}${e.bot ? ' <small style="opacity:.5">BOT</small>' : khMark(e)}</td><td>${e.kills}</td></tr>`;
     return `<table class="bt b"><tr><th>${sqSize > 1 ? 'YOUR SQUAD' : 'YOU'}</th><th>KILLS</th></tr>${all.filter(q => q[1].team === myTeam).map(q => row(q, 0)).join('')}</table><table class="bt r"><tr><th>TOP KILLS — ${all.length} PLAYERS</th><th>KILLS</th></tr>${all.slice(0, 8).map((q, i) => row(q, i + 1)).join('')}</table>`;
   }
   const mk = (team, cls, label) => {
     const rows = [...info.entries()].filter(([, e]) => e.team === team).sort((a, b) => b[1].kills - a[1].kills);
-    return `<table class="bt ${cls}"><tr><th>${label} — ${score[team]}</th><th>KILLS</th><th>DEATHS</th></tr>${rows.map(([id, e]) => `<tr class="${id === myId ? 'me' : ''}"><td>${esc(e.name)}${e.bot ? ' <small style="opacity:.5">BOT</small>' : ''}</td><td>${e.kills}</td><td>${e.deaths}</td></tr>`).join('')}</table>`;
+    return `<table class="bt ${cls}"><tr><th>${label} — ${score[team]}</th><th>KILLS</th><th>DEATHS</th></tr>${rows.map(([id, e]) => `<tr class="${id === myId ? 'me' : ''}"><td>${esc(e.name)}${e.bot ? ' <small style="opacity:.5">BOT</small>' : khMark(e)}</td><td>${e.kills}</td><td>${e.deaths}</td></tr>`).join('')}</table>`;
   };
   return mk(0, 'b', 'BLUE TEAM') + mk(1, 'r', 'RED TEAM');
 }
@@ -866,7 +867,7 @@ function refreshLobby() {
   const canMove = p => idle && (cl ? sqSize > 1 && (amLeader || p.id === myId) : amLeader), mv = p => cl
     ? `<button class="mv${p.id === moving ? ' on' : ''}" data-id="${p.id}" data-pick="1" title="${p.id === myId ? 'Choose your squad' : 'Move to another squad'}">⇄</button>`
     : `<button class="mv" data-id="${p.id}" data-team="${1 - p.team}" title="Move to the other team"${(by.get(1 - p.team) || []).length >= 4 ? ' disabled' : ''}>${p.team === 0 ? '↓' : '↑'}</button>`;
-  const pill = p => `<div class="pill${p.id === lobby.leader ? ' lead' : ''}${p.id === myId ? ' me' : ''}" data-pid="${p.id}"><span class="nm">${p.id === lobby.leader ? '👑 ' : ''}${esc(p.name)}${p.id === myId ? ' <small>you</small>' : ''}</span>${p.vc ? '<i class="mic">🎤</i>' : ''}` +
+  const pill = p => `<div class="pill${p.id === lobby.leader ? ' lead' : ''}${p.id === myId ? ' me' : ''}" data-pid="${p.id}"><span class="nm">${p.id === lobby.leader ? '👑 ' : ''}${esc(p.name)}${khMark(p)}${p.id === myId ? ' <small>you</small>' : ''}</span>${p.vc ? '<i class="mic">🎤</i>' : ''}` +
     (idle ? '' : `<i class="stt ${p.ig ? 'ig' : 'lb'}">${p.ig ? 'In game' : 'Lobby'}</i>`) + (amLeader && p.id !== myId ? `<button class="crown" data-id="${p.id}" title="Make ${esc(p.name)} the leader">👑</button>` : '') + (canMove(p) ? mv(p) : '') + '</div>';
   const none = t => `<div class="pill empty"><span class="nm">${t}</span></div>`, bots = lobby.bots !== false, mvP = lobby.players.find(p => p.id === moving);
   if (cl && sqSize === 1) $('lbList').innerHTML = `<div class="lbcol t0"><h3>Everyone for themselves<i>${n}/8</i></h3>${lobby.players.map(pill).join('')}${bots ? none(`and ${24 - n} bots`) : ''}</div>`;
@@ -1158,7 +1159,8 @@ function onMsg(m) {
       if (gunLoot()) { loadoutIds = ['fists']; selectWeapon('fists', true); } else if (m.lo) setLoadout(m.lo);
       setState('playing'); $('end').classList.remove('on'); el.feed.innerHTML = ''; P.shots = P.hits = P.hs = 0;
       enterGameUI(); if (!br()) showMsg(tac() ? 'ROUND BASED — ONE LIFE PER ROUND · NO HEALTH REGEN' : 'MATCH STARTED — GOOD LUCK', '#fff', 3000); break;
-    case 'end': setState('ended'); score[0] = m.sc[0]; score[1] = m.sc[1]; nextIn = m.next; bigMap(false); showEnd(m.br); break;
+    case 'xp': $('endXp').textContent = `+${m.xp} XP on Khelowar`; break;
+    case 'end': $('endXp').textContent = ''; setState('ended'); score[0] = m.sc[0]; score[1] = m.sc[1]; nextIn = m.next; bigMap(false); showEnd(m.br); break;
   }
 }
 function onRoster(list) {
@@ -1167,7 +1169,7 @@ function onRoster(list) {
   for (const id of [...info.keys()]) if (!ids.has(id)) info.delete(id);
   for (const e of list) {
     const old = info.get(e.id), had = remotes.get(e.id); if (had && (had.look !== look(e.team) || had.team !== e.team)) { scene.remove(had.mesh); if (had.chute) scene.remove(had.chute); remotes.delete(e.id); }
-    info.set(e.id, { name: e.name, team: e.team, bot: e.bot, kills: old ? old.kills : 0, deaths: old ? old.deaths : 0 });
+    info.set(e.id, { name: e.name, team: e.team, bot: e.bot, k: e.k, kills: old ? old.kills : 0, deaths: old ? old.deaths : 0 });
     if (e.id === myId || remotes.has(e.id)) continue;
     const mesh = makeChar(e.team, e.name, true, e.team === myTeam).root; mesh.visible = false; scene.add(mesh);
     remotes.set(e.id, { id: e.id, team: e.team, look: look(e.team), air: 0, chute: null, mesh, buf: [], x: 0, y: 0, z: 0, yaw: 0, h: 1.8, alive: false, crouch: false, prone: false, speed: 0, ep: -1, walkPh: 0, deadT: 0, goneT: 9, flashT: 0, lastShot: -99, seen: false });
@@ -2405,6 +2407,13 @@ Binds.refresh = () => {
   $('keysHelp').innerHTML = rows.map(([k, t]) => `<div><b>${esc(k)}</b>${esc(t)}</div>`).join('');
 };
 Binds.refresh();
+/* ---- Login with Khelowar (khelowar.js on the server). Without a key on the server nothing of it is shown ---- */
+fetch('/auth/me', { cache: 'no-store' }).then(r => r.json()).then(a => {
+  $('khLogin').hidden = !a.on || !!a.name; $('guest').hidden = !!a.name; $('acct').hidden = !a.name;
+  if (a.name) { $('acctName').textContent = a.name; $('acctLink').href = a.hub + '/profile'; }
+}).catch(() => {});
+$('acctOut').onclick = () => fetch('/auth/logout', { method: 'POST' }).then(() => location.reload()).catch(() => setStatus('You are still logged in. Try again.'));
+if (/[?&]login=failed/.test(location.search)) { setStatus('The login did not work. Try again, or play as a guest.'); history.replaceState(null, '', '/'); }
 function play() {
   const name = ($('name').value || 'Player').trim().slice(0, 14) || 'Player';
   try { localStorage.setItem('tdm_name', name); } catch (e) {}
