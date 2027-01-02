@@ -204,7 +204,7 @@ const choice = { mode: S.MODE.classic ? 'classic' : S.MODES[0].id, size: 4, map:
 try { const o = JSON.parse(localStorage.getItem('tdm_pick') || 'null'); if (o && S.MODE[o.mode]) { choice.mode = o.mode; if ([1, 2, 4].includes(o.size)) choice.size = o.size; if (S.MAP_INFO[o.map]) choice.map = o.map; } } catch (e) {}
 const anyMap = {}; for (const m of S.MODES) anyMap[m.id] = m.maps[Math.random() * m.maps.length | 0];
 /* your party (see "friends and party" below). Somebody in the party of another player sees and plays what the leader chose */
-const PT = { ws: null, tries: 0, t: 0, off: false, friends: null, ok: 1, asks: [], sent: [], met: [], members: [], choice: null, invites: [], go: null, sure: '', note: 0 };
+const PT = { ws: null, tries: 0, t: 0, off: false, friends: null, ok: 1, asks: [], sent: [], met: [], members: [], choice: null, invites: [], go: null, sure: '', note: 0, moreAsks: 0, count: 0, look: false, online: null, room: 0 };
 const ptMe = () => PT.members.find(m => m.me), follows = () => !!ptMe() && !ptMe().lead, pick = () => follows() && PT.choice && S.MODE[PT.choice.mode] ? PT.choice : choice;
 const homeMap = (c = pick()) => S.MODE[c.mode].maps.includes(c.map) ? c.map : S.MODE[c.mode].maps.includes(c.show) ? c.show : anyMap[c.mode];
 const mapName = id => S.MAP_INFO[id].name.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
@@ -1054,7 +1054,7 @@ function connect(name) {
 function setStatus(t, bad) { $('status').textContent = t || ''; $('status').classList.toggle('bad', !!bad); }
 
 /* ================= HOME SCREEN ================= */
-let want = '', playN = 0, waitEnd = 0, acctName = '';          // want = what to do when the server says "you are in no room": 'play' | 'rooms' | 'back'
+let want = '', playN = 0, waitEnd = 0, acctName = '';          // want = what to do when the server says "you are in no room": 'play' | 'party' | 'rooms' | 'room' | 'back'
 const homeName = () => acctName || $('name').value.trim().slice(0, 14) || 'Player';
 function refreshHome() {
   const c = pick(), M = S.MODE[c.mode], busy = state !== 'menu', wait = !busy && follows(), go = $('goBtn');
@@ -1092,7 +1092,7 @@ function leaveMatch() {                                         // a START match
   $('pause').classList.remove('on'); if (!lobby.auto) { net({ type: 'leave_game' }); return; } net({ type: 'leave_room' }); goHome();
 }
 /* the screens over the home screen and the pause menu: choose a mode, settings */
-function closeSheets() { for (const id of ['modes', 'settings', 'profile', 'friends']) $(id).classList.remove('on'); Binds.stop(); }
+function closeSheets() { for (const id of ['modes', 'settings', 'profile', 'friends']) $(id).classList.remove('on'); Binds.stop(); lookAround(false); }
 const pickRow = (name, key, list) => `<div><span>${name}</span><div class="pick">${list.map(([v, t, off]) => `<button data-key="${key}" data-v="${v}"${off ? ' disabled title="Your party is bigger"' : ''} class="${String(choice[key]) === String(v) ? 'on' : ''}" aria-pressed="${String(choice[key]) === String(v)}">${esc(t)}</button>`).join('')}</div></div>`;
 function drawModes() {
   const M = S.MODE[choice.mode]; if (M.maps.length > 1 && !M.maps.includes(choice.map)) choice.map = 'any';
@@ -1117,24 +1117,26 @@ const ptSend = o => { if (PT.ws && PT.ws.readyState === 1) PT.ws.send(JSON.strin
 function tellChoice() { ptSend({ type: 'choice', mode: choice.mode, map: choice.map, show: S.MODE[choice.mode].maps.includes(choice.map) ? choice.map : anyMap[choice.mode], size: choice.size }); }
 function ptConnect() {
   clearTimeout(PT.t); let w; try { w = PT.ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/party'); } catch (e) { return; }
-  w.onopen = () => { PT.tries = 0; tellChoice(); };
+  w.onopen = () => { PT.tries = 0; tellChoice(); if (PT.look) ptSend({ type: 'look', on: 1 }); };
   w.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } if (PT.ws === w) onParty(m); };
   w.onclose = () => {
-    if (PT.ws !== w) return; PT.ws = null; PT.friends = null; if (PT.members.length) { PT.members = []; partyChanged(); } drawFriends();
+    if (PT.ws !== w) return; PT.ws = null; PT.friends = PT.online = null; if (PT.members.length) { PT.members = []; partyChanged(); } drawFriends();
     if (!PT.off) PT.t = setTimeout(ptConnect, Math.min(30000, 1500 * 2 ** PT.tries++));
   };
 }
 function onParty(m) {
-  if (m.type === 'friends') { PT.friends = m.friends; PT.ok = m.ok; PT.asks = m.asks; PT.sent = m.sent; PT.met = m.met; drawFriends(); }
-  else if (m.type === 'party') { PT.members = m.members; PT.choice = m.choice; partyChanged(); }
-  else if (m.type === 'invited') { PT.invites = PT.invites.filter(i => i.name !== m.name).concat({ name: m.name, until: Date.now() + m.s * 1000 }); setTimeout(drawInvite, m.s * 1000 + 50); drawInvite(); }
+  if (m.type === 'friends') { PT.friends = m.friends; PT.ok = m.ok; PT.asks = m.asks; PT.moreAsks = m.moreAsks; PT.sent = m.sent; PT.met = m.met; drawFriends(); }
+  else if (m.type === 'party') { if (PT.look && !PT.members.length && m.members.length) closeSheets(); PT.members = m.members; PT.choice = m.choice; partyChanged(); }          // (the request was accepted: back to the home screen, where the party stands)
+  else if (m.type === 'count') { PT.count = m.n; drawFriends(); }
+  else if (m.type === 'online') { PT.online = m; drawOnline(); }
+  else if (m.type === 'invited' || m.type === 'wants') { const wants = m.type === 'wants'; PT.invites = PT.invites.filter(i => i.name !== m.name || i.wants !== wants).concat({ name: m.name, wants, until: Date.now() + m.s * 1000 }); setTimeout(drawInvite, m.s * 1000 + 50); drawInvite(); }
   else if (m.type === 'note') ptNote(m.text, m.bad);
   else if (m.type === 'elsewhere') { PT.off = true; ptNote('The game is open in another window. Friends and party are shown there.', true); }
   else if (m.type === 'go') { if (state !== 'menu' && state !== 'rooms') return; PT.go = m; if (state === 'rooms') goHome(); closeSheets(); setMapId(m.map); play('party'); }
 }
 function ptNote(text, bad) {
-  const n = $('frNote'); n.textContent = text; n.classList.toggle('bad', !!bad); clearTimeout(PT.note);
-  const home = state === 'menu' && !$('friends').classList.contains('on'); if (home) setStatus(text, bad); PT.note = setTimeout(() => { n.textContent = ''; if (home && state === 'menu' && $('status').textContent === text) setStatus(''); }, 6000);
+  const all = [$('frNote'), $('onNote')]; for (const n of all) { n.textContent = text; n.classList.toggle('bad', !!bad); } clearTimeout(PT.note);
+  const home = state === 'menu' && !$('friends').classList.contains('on'); if (home) setStatus(text, bad); PT.note = setTimeout(() => { for (const n of all) n.textContent = ''; if (home && state === 'menu' && $('status').textContent === text) setStatus(''); }, 6000);
 }
 /* somebody came or left, or the leader chose something else */
 function partyChanged() {
@@ -1146,28 +1148,52 @@ const frRow = (name, sub, cls, btns = '') => `<div class="fr"><span class="${cls
 const frBtn = (what, name, text, cls = '', off = false) => `<button data-fr="${what}" data-n="${esc(name)}"${cls ? ` class="${cls}"` : ''}${off ? ' disabled' : ''}>${text}</button>`;
 const frInvite = f => f.pt ? frBtn('', f.name, 'In your party', '', true) : f.inv ? frBtn('', f.name, 'Invited', '', true) : f.st === 'home' && PT.members.length < 4 ? frBtn('invite', f.name, 'Invite', 'go') : '';
 const putHtml = (id, h) => { const el = $(id); if (el.was !== h) { el.was = h; el.innerHTML = h; } };      // only when it changed: a new button in the middle of a click would lose the click
-function drawFriends() {
-  const keep = document.activeElement && document.activeElement.dataset.fr ? [document.activeElement.dataset.fr, document.activeElement.dataset.n] : null;
+const keepFocus = draw => {                                      // the keyboard stays on the same button when a list is drawn again
+  const a = document.activeElement, w = a && a.dataset.fr, n = w && a.dataset.n; draw(); if (!w || document.activeElement === a) return;
+  const b = [...document.querySelectorAll(`[data-fr="${w}"]`)].find(q => q.dataset.n === n); if (b) b.focus();
+};
+function drawFriends() { keepFocus(friendsHtml); if (PT.look) drawOnline(); }
+function friendsHtml() {
   const on = !!PT.friends, rank = { home: 0, waiting: 1, match: 2, room: 2, off: 9 }, all = on ? [...PT.friends].sort((a, b) => rank[a.st] - rank[b.st] || a.name.localeCompare(b.name)) : [], here = all.filter(f => f.st !== 'off'), me = ptMe();
   $('ptBox').hidden = !me; if (me) putHtml('ptBox', `<h3>Party<i>${PT.members.length} of 4</i></h3>` + PT.members.map(m => frRow(m.name, m.st === 'home' || (m.me && m.st !== 'home') ? '' : m.st === 'off' ? 'Connecting…' : ST_NAME[m.st], m.lead ? 'lead' : '', m.me ? frBtn('leave', m.name, 'Leave') : me.lead ? frBtn('kick', m.name, 'Remove') : '')).join(''));
   $('frBox').hidden = !on; if (on) putHtml('frBox', `<h3>Friends<i>${here.length} online</i></h3>` + (all.length ? here.filter(f => !f.pt).slice(0, me ? 2 : 4).map(f => frRow(f.name, ST_NAME[f.st], f.st === 'home' ? 'on' : '', frInvite(f))).join('') : '<p>Add friends to see when they are online and play in one team.</p>')
-    + `<button id="frOpen" data-fr="open"${PT.asks.length ? ' class="new"' : ''}>${PT.asks.length ? `${PT.asks.length} friend request${PT.asks.length > 1 ? 's' : ''}` : all.length ? `<span class="dt">All friends</span><span class="ph">Friends, ${here.length} online</span>` : 'Add friends'}</button>`);
+    + `<button id="onOpen" data-fr="online"><span class="dt">Find players${PT.count ? `, ${PT.count} online` : ''}</span><span class="ph">Players${PT.count ? `, ${PT.count}` : ''}</span></button>`
+    + `<button id="frOpen" data-fr="open"${PT.asks.length ? ' class="new"' : ''}>${PT.asks.length ? `<span class="dt">${PT.asks.length + PT.moreAsks} friend request${PT.asks.length > 1 ? 's' : ''}</span><span class="ph">${PT.asks.length + PT.moreAsks} request${PT.asks.length > 1 ? 's' : ''}</span>` : all.length ? `<span class="dt">All friends</span><span class="ph">Friends, ${here.length}</span>` : 'Add friends'}</button>`);
   putHtml('frAll', `<h3>${all.length ? `${here.length} of ${all.length} online` : 'Your friends'}</h3>` + (!on ? `<p>${PT.off ? 'Shown in the other window.' : 'Connecting…'}</p>` : !PT.ok && !all.length ? '<p>Khelowar did not answer. Trying again in a moment.</p>' : !all.length ? '<p>Nobody yet. Add somebody by their gamer name, or after you played together.</p>'
     : all.map(f => frRow(f.name, ST_NAME[f.st], f.st === 'home' ? 'on' : f.st === 'off' ? 'off' : '', frInvite(f) + frBtn('remove', f.name, PT.sure === f.name ? 'Really remove?' : 'Remove'))).join('')));
   const part = (title, l, row) => l.length ? `<h3>${title}</h3>${l.map(row).join('')}` : '';
-  putHtml('frMore', part('Friend requests', PT.asks, n => frRow(n, '', '', frBtn('accept', n, 'Accept', 'go') + frBtn('decline', n, 'No'))) + part('You played with', PT.met, n => frRow(n, '', '', frBtn('ask', n, 'Add'))) + part('Waiting for an answer', PT.sent, n => frRow(n, '', '', frBtn('cancel', n, 'Cancel'))));
-  if (keep) { const b = [...document.querySelectorAll(`[data-fr="${keep[0]}"]`)].find(q => q.dataset.n === keep[1]); if (b) b.focus(); }
+  putHtml('frMore', part('Friend requests', PT.asks, n => frRow(n, '', '', frBtn('accept', n, 'Accept', 'go') + frBtn('decline', n, 'No'))) + (PT.moreAsks ? `<p>And ${PT.moreAsks} more. They come up when you have answered these.</p>` : '') + part('You played with', PT.met, n => frRow(n, '', '', frBtn('ask', n, 'Add'))) + part('Waiting for an answer', PT.sent, n => frRow(n, '', '', frBtn('cancel', n, 'Cancel'))));
 }
+/* ---- find players: who else is online, parties with a free place, custom rooms. The server sends it while it is open, a limited number of rows ---- */
+function lookAround(on) { if (PT.look === on) return; PT.look = on; if (!on) PT.online = null; ptSend({ type: 'look', on: on ? 1 : 0 }); }
+function openFriends(tab) {
+  const el = $('friends'), was = el.classList.contains('on'); $('frTitle').textContent = tab === 'online' ? 'Find players' : 'Friends'; $('frPage').hidden = tab === 'online'; $('onPage').hidden = tab !== 'online';
+  for (const b of $('frTabs').children) { const on = b.dataset.fr === (tab === 'online' ? 'online' : 'open'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+  lookAround(tab === 'online'); drawFriends(); el.classList.add('on'); el.scrollTop = 0; if (!was) $('frDone').focus(); if (tab !== 'online') ptSend({ type: 'refresh' });
+}
+const gameLine = g => { const M = S.MODE[g.mode] || S.MODES[0]; return [M.name, M.sizes.length > 1 ? SIZE_NAME[g.size] : '', M.maps.length > 1 && M.maps.includes(g.map) ? mapName(g.map) : ''].filter(Boolean).join(', '); };
+const askBtn = (o, text) => PT.members.length ? '' : o.ask ? frBtn('', o.name, 'Asked', '', true) : frBtn('want', o.name, text, 'go');
+function onlineHtml() {
+  const d = PT.online; if (!d) { const wait = `<h3>Players online</h3><p>${PT.off ? 'Shown in the other window.' : 'Connecting…'}</p>`; putHtml('onAll', wait); putHtml('onRooms', ''); return; }
+  const friend = n => PT.asks.includes(n) ? frBtn('accept', n, 'Accept friend') : PT.sent.includes(n) ? frBtn('', n, 'Request sent', '', true) : frBtn('ask', n, 'Add friend');
+  putHtml('onAll', `<h3>Players online<i>${d.list.length < d.n ? `${d.list.length} of ${d.n}` : d.n || ''}</i></h3>` + (d.list.length ? d.list.map(o => frRow(o.name, o.mine ? 'In your party' : o.st === 'home' && o.pt ? `In a party, ${o.pt} of 4` : ST_NAME[o.st], o.st === 'home' ? 'on' : '', friend(o.name) + (o.st === 'home' && !o.pt ? askBtn(o, 'Play together') : ''))).join('')
+    : '<p>Nobody else is online right now. Your friends are on the other page, and guests without a login are not shown.</p>') + (d.list.length < d.n ? '<button class="wide" data-fr="next">Show others</button>' : ''));
+  putHtml('onRooms', '<h3>Parties with a free place</h3>' + (d.parties.length ? (PT.members.length ? '<p>You are in a party. Leave it to join another one.</p>' : '') + d.parties.map(q => frRow(`${q.name}'s party`, `${q.n} of 4, ${gameLine(q)}`, '', askBtn(q, 'Ask to join'))).join('') : '<p>None right now.</p>')
+    + '<h3>Custom rooms</h3>' + (d.rooms.length ? d.rooms.map(r => frRow(r.name, `${r.n} of ${r.max}, ${gameLine(r)}${r.st === 'lobby' ? '' : ', match running'}`, '', frBtn('room', String(r.id), 'Join', 'go'))).join('') : '<p>No open room. You can make one with Custom room on the home screen.</p>'));
+}
+const drawOnline = () => keepFocus(onlineHtml);
 function drawInvite() {
   PT.invites = PT.invites.filter(i => i.until > Date.now()); const i = PT.invites[0], box = $('invite'); box.hidden = !i;
-  if (i) putHtml('invite', `<span>${esc(i.name)} invites you to play together</span>${frBtn('join', i.name, 'JOIN')}${frBtn('refuse', i.name, 'Not now')}`);
+  if (i) putHtml('invite', i.wants ? `<span>${esc(i.name)} wants to play with you</span>${frBtn('take', i.name, 'ACCEPT')}${frBtn('no', i.name, 'Not now')}` : `<span>${esc(i.name)} invites you to play together</span>${frBtn('join', i.name, 'JOIN')}${frBtn('refuse', i.name, 'Not now')}`);
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-fr]'); if (!b || b.disabled) return; const w = b.dataset.fr, name = b.dataset.n;
-  if (w === 'open') { drawFriends(); $('friends').classList.add('on'); $('frDone').focus(); ptSend({ type: 'refresh' }); }
+  if (w === 'open' || w === 'online') openFriends(w);
+  else if (w === 'next') ptSend({ type: 'look', on: 1, next: 1 });
+  else if (w === 'room') { PT.room = +name; closeSheets(); play('room'); }
   else if (w === 'remove' && PT.sure !== name) { PT.sure = name; drawFriends(); setTimeout(() => { if (PT.sure === name) { PT.sure = ''; drawFriends(); } }, 4000); }
-  else if (w === 'join' || w === 'refuse') { PT.invites = PT.invites.filter(i => i.name !== name); drawInvite(); if (w === 'join') closeSheets(); ptSend({ type: w, name }); }
-  else if (w === 'invite' || w === 'kick' || w === 'leave') ptSend({ type: w, name });
+  else if (['join', 'refuse', 'take', 'no'].includes(w)) { const wants = w === 'take' || w === 'no'; PT.invites = PT.invites.filter(i => i.name !== name || i.wants !== wants); drawInvite(); if (w === 'join' || w === 'take') closeSheets(); ptSend({ type: w, name }); }
+  else if (['invite', 'kick', 'leave', 'want'].includes(w)) ptSend({ type: w, name });
   else if (w) { PT.sure = ''; ptSend({ type: 'friend', do: w, name }); }
 });
 $('frAdd').onsubmit = e => { e.preventDefault(); const n = $('frName').value.trim(); if (!n) return; ptSend({ type: 'friend', do: 'ask', name: n }); $('frName').value = ''; };
@@ -1242,6 +1268,7 @@ function onMsg(m) {
     case 'rooms':
       if (want === 'party') { want = ''; net({ type: 'play', party: 1 }); break; }
       if (want === 'play') { want = ''; net({ type: 'play', mode: choice.mode, size: choice.size, map: choice.map, show: homeMap() }); break; }
+      if (want === 'room') { want = ''; net({ type: 'join_room', room: PT.room }); break; }
       if (want === 'back') { goHome('That match is over.'); break; }
       if (atHome() && want !== 'rooms') break; want = '';
       if (state !== 'rooms') enterRooms(); renderRooms(m); if (AUTO && !autoRoom) { autoRoom = true; net({ type: 'create_room' }); } break;      // a 'rooms' message means "you are not in a lobby"
@@ -2588,7 +2615,7 @@ fetch('/auth/me', { cache: 'no-store' }).then(r => r.json()).then(a => {
 }).catch(() => {});
 $('acctOut').onclick = () => fetch('/auth/logout', { method: 'POST' }).then(() => location.reload()).catch(() => { closeSheets(); setStatus('You are still logged in. Try again.', true); });
 if (/[?&]login=failed/.test(location.search)) { setStatus('The login did not work. Try again, or play as a guest.', true); history.replaceState(null, '', '/'); }
-function play(w = 'play') {                                     // 'play' = START, 'party' = your leader pressed START, 'rooms' = custom rooms, 'back' = to the seat you had before the connection broke
+function play(w = 'play') {                                     // 'play' = START, 'party' = your leader pressed START, 'rooms' = custom rooms, 'room' = straight into one of them, 'back' = to the seat you had before the connection broke
   if (state !== 'menu' || (w === 'play' && follows())) return; const run = ++playN, mine = () => run === playN, now = (w === 'play' || w === 'party') && !S.MODE[w === 'party' ? PT.go.mode : choice.mode].wait;       // now = the match begins at once
   if (!acctName) try { localStorage.setItem('tdm_name', homeName()); } catch (e) {}
   want = w; initAudio(); if (w === 'back' || (w === 'play' && now && filesReady() && !PT.members.length)) lockPointer();          // (with a party the match waits for the others: the mouse stays free for CANCEL)
@@ -2634,7 +2661,7 @@ let pollT = 0;
 function startPoll() { clearTimeout(pollT); poll(); }
 function poll() {
   if (!atHome()) return;
-  fetch('/status', { cache: 'no-store' }).then(r => r.json()).then(s => { if (!atHome()) return; const o = $('online'), n = s.names, me = state === 'waiting' ? n.indexOf((lobby.players.find(p => p.id === myId) || {}).name) : -1; if (me >= 0) n.splice(me, 1); o.hidden = !n.length; o.innerHTML = `<h3>${n.length} player${n.length === 1 ? '' : 's'} online</h3><p>${esc(n.slice(0, 12).join(', '))}${n.length > 12 ? ' and ' + (n.length - 12) + ' more' : ''}</p>`; }).catch(() => {});
+  fetch('/status', { cache: 'no-store' }).then(r => r.json()).then(s => { if (!atHome()) return; const o = $('online'), n = s.names, me = state === 'waiting' ? n.indexOf((lobby.players.find(p => p.id === myId) || {}).name) : -1; if (me >= 0) n.splice(me, 1); o.hidden = !n.length || !!PT.friends; o.innerHTML = `<h3>${n.length} player${n.length === 1 ? '' : 's'} online</h3><p>${esc(n.slice(0, 12).join(', '))}${n.length > 12 ? ' and ' + (n.length - 12) + ' more' : ''}</p>`; }).catch(() => {});
   pollT = setTimeout(poll, 3000);
 }
 modelReady.then(() => { modelDone = true; homeSoldier(); }); stage.visible = true; vm.visible = false; refreshHome(); drawPicks(); startPoll();

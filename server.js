@@ -10,7 +10,7 @@ const { clamp, angDiff, hasLOS, resolve, groundAt, findPath, worldShot, rayWorld
 
 try { process.loadEnvFile(path.join(__dirname, '.env')); } catch (e) {}       // optional settings (Node 20.12 or newer); what is already set in the environment wins
 const khelowar = require('./khelowar.js')(process.env.KHELOWAR_KEY);          // Login with Khelowar; off without a key
-const party = require('./party.js')({ khelowar, places });               // friends and parties of the players who are logged in
+const party = require('./party.js')({ khelowar, places, rooms: () => roomsMsg().list });               // friends and parties of the players who are logged in
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const SPAWN_PROT = 5;                                           // seconds nobody can hurt you after (re)spawning
 const HOLD = 60, PARTY_WAIT = 15;                                // a party: how long places are kept for the others while their map loads, and how long a new match waits for them

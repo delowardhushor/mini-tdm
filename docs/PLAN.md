@@ -115,6 +115,20 @@ Chosen while building:
 - At most 200 friends and 50 open requests per player.
 - Parties are kept in the memory of the game server. A restart ends them; friends stay.
 
+Added later, asked for by the owner. Branch: `online-list` in both projects (in Khelowar only the privacy page and the documents).
+
+- [x] A list of everybody who is online, not only friends, with friend requests
+- [x] Parties with a free place and custom rooms, with requests to join
+- [x] Limits, so that no list gets long
+
+Chosen while building:
+
+- Shown at once: 20 players, 10 parties, 10 rooms, 10 friend requests. "Show others" brings the next 20 players.
+- A request to join goes to the party's leader. A player who is alone can be asked too, and then leads the new party.
+- Custom rooms need no request, because everybody could already walk in.
+- At most 3 open requests per player and 5 waiting per leader. After a "no" the same player can ask again in 5 minutes.
+- Only players who are logged in are in the list. There is no setting yet to hide from it.
+
 ### 4. 3D characters to choose from
 
 Suggested place in the order, not confirmed by the owner.
