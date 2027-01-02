@@ -136,7 +136,7 @@ Also asked for by the owner. Branch: `loading-music`, only in the game.
 
 Chosen while building:
 
-- The picture is made with the game's own soldiers and the Saint Martin beach.
+- The picture shows a fight on the Saint Martin beach. First it was made with the game's own soldiers, then replaced by the owner's realistic version of the same scene.
 - The music is "Prepare to Fight" by Basil, which is free to use (CC0). Its volume is in the settings.
 - After 25 seconds of loading, a button lets the player go on without waiting.
 
