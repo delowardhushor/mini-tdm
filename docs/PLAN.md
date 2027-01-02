@@ -129,6 +129,17 @@ Chosen while building:
 - At most 3 open requests per player and 5 waiting per leader. After a "no" the same player can ask again in 5 minutes.
 - Only players who are logged in are in the list. There is no setting yet to hide from it.
 
+Also asked for by the owner. Branch: `loading-music`, only in the game.
+
+- [x] A loading screen with an action picture when the page opens, so that the background does not change afterwards
+- [x] Music on the home screen and in the lobby
+
+Chosen while building:
+
+- The picture is made with the game's own soldiers and the Saint Martin beach.
+- The music is "Prepare to Fight" by Basil, which is free to use (CC0). Its volume is in the settings.
+- After 25 seconds of loading, a button lets the player go on without waiting.
+
 ### 4. 3D characters to choose from
 
 Suggested place in the order, not confirmed by the owner.

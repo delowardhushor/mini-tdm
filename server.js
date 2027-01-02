@@ -45,7 +45,7 @@ const rnd2 = v => Math.round(v * 100) / 100;
 /* ================= HTTP (static) ================= */
 const FILES = { '/': 'index.html', '/index.html': 'index.html', '/shared.js': 'shared.js', '/map-stmartin.js': 'map-stmartin.js', '/shapes.js': 'shapes.js', '/island.js': 'island.js', '/real.js': 'real.js', '/assets.js': 'assets.js', '/arms.js': 'arms.js', '/client.js': 'client.js', '/visuals.js': 'visuals.js', '/fx.js': 'fx.js', '/post.js': 'post.js', '/audio.js': 'audio.js', '/voice.js': 'voice.js', '/binds.js': 'binds.js' };
 for (const f of ['three.bundle.js', 'Soldier.glb', 'Swat.glb', 'anims.json']) FILES['/vendor/' + f] = 'vendor/' + f;
-for (const f of ['sfx.mp3', 'sfx.json', 'ping.mp3']) FILES['/vendor/sound/' + f] = 'vendor/sound/' + f;                // all recorded sounds in one small file (tools/build-sfx.mjs)
+for (const f of ['sfx.mp3', 'sfx.json', 'ping.mp3', 'lobby.mp3']) FILES['/vendor/sound/' + f] = 'vendor/sound/' + f;                // all recorded sounds in one small file (tools/build-sfx.mjs)
 try { for (const f of fs.readdirSync(path.join(__dirname, 'vendor', 'island'))) if (/\.(glb|jpg|png|webp|hdr|bin|json)$/.test(f)) FILES['/vendor/island/' + f] = 'vendor/island/' + f; } catch (e) {}   // Saint Martin: textures, sky, models (tools/build-island-assets.mjs)
 try { for (const f of fs.readdirSync(path.join(__dirname, 'vendor', 'maps'))) if (/\.(glb|jpg|webp|hdr|json)$/.test(f)) FILES['/vendor/maps/' + f] = 'vendor/maps/' + f; } catch (e) {}   // the same for Depot and Snow Valley (tools/build-map-assets.mjs)
 try { for (const f of fs.readdirSync(path.join(__dirname, 'vendor', 'ui'))) if (/\.(webp|woff2)$/.test(f)) FILES['/vendor/ui/' + f] = 'vendor/ui/' + f; } catch (e) {}   // pictures of the maps and the menu font

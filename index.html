@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Mini TDM — 3D Team Deathmatch</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="preload" as="image" href="vendor/ui/start.webp" fetchpriority="high">
 <style>
 /* menus, lobby and loading screen use Barlow Condensed (SIL Open Font License, vendor/ui/FONT-LICENSE.txt) */
 @font-face{font-family:"Barlow Condensed";font-weight:600;font-display:swap;src:url(vendor/ui/bc-600.woff2) format("woff2")}
@@ -206,7 +207,10 @@ body.spec :is(#gren,#items,#armor,#wbar,#ammoSub){display:none!important}
 body.classic #items{display:block}
 /* ---- loading screen: the picture of the map over the whole window ---- */
 #islLoad{position:fixed;inset:0;z-index:40;overflow:hidden;background:#0b1118;font-family:var(--ui);text-align:left;opacity:0;visibility:hidden;transition:opacity .55s,visibility 0s .55s}
-body:is([data-state=lobby],[data-state=playing]) #islLoad:not(.done){opacity:1;visibility:visible;transition:none}
+body:is([data-state=lobby],[data-state=playing]) #islLoad:not(.done),#islLoad.boot{opacity:1;visibility:visible;transition:none}
+/* the very first loading screen: a picture of a fight (made with the game's own models), until the home screen is complete. The blurred one in here is there at once */
+#islLoad.boot{z-index:49}#ldBg{background-image:url(vendor/ui/start.webp),url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAASACADASIAAhEBAxEB/8QAGQABAQADAQAAAAAAAAAAAAAABQABAwQG/8QAJhAAAgEDAwMEAwAAAAAAAAAAAQIDAAQRBRIhMUFhBhQjUUJxkf/EABYBAQEBAAAAAAAAAAAAAAAAAAMCBP/EAB0RAAICAgMBAAAAAAAAAAAAAAACAQMEMREhIkL/2gAMAwEAAhEDEQA/AB7b08ZIQxxnHSuSTTxBO0ZTLKfqmtJbVpIon3Wx2D8iRu/dLWujlg73Dxb3csQORz5o7MlojoWulfo8qNIj9mZ5QUbrtC9axPo6e3WSEPyuTkYp/V7AQwOiGMqxHHIOc8YPauNru7Wx2mKPaoIyTkmkTJZl5Yh6VhvJp0x2GwBiBj7pdZZMj5G/tVVZW2PAV6gdzaOS7Z47+aOd3No2XY8t38mqqqXRM7P/2Q==)}#ldName span{color:var(--ac)}#ldTag:empty{margin:0 0 .5em}
+#ldGo{margin-top:16px;padding:10px 24px;font:700 18px var(--ui);color:#fff;background:rgba(255,255,255,.2)}#ldGo:hover{background:rgba(255,255,255,.34)}
 #ldBg{position:absolute;inset:-4%;background-size:cover;background-position:center;animation:ldzoom 26s ease-out both}
 @keyframes ldzoom{from{transform:scale(1)}to{transform:scale(1.09)}}
 #islLoad::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(6,9,13,.94) 0,rgba(6,9,13,.62) 26%,rgba(6,9,13,0) 58%)}
@@ -508,6 +512,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
     </div>
     <div class="set-pg" data-page="sound" hidden>
       <div class="sens"><span>Volume</span><input id="vol" type="range" min="0" max="1" step="0.05" value="0.55" aria-label="Volume"></div>
+      <div class="sens"><span>Menu music</span><input id="mvol" type="range" min="0" max="1" step="0.05" value="0.5" aria-label="Menu music"></div>
       <div class="sens"><span>Voice chat volume</span><input id="vvol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Voice chat volume"></div>
       <div class="sens"><span>Sound<small>With headphones you hear where a sound comes from</small></span><select id="amode" aria-label="Sound"><option value="hrtf">Headphones</option><option value="stereo">Speakers</option></select></div>
     </div>
@@ -530,7 +535,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 
 <div id="end" class="screen"><h2 id="endTitle">VICTORY</h2><p class="sub" id="endSub"></p><div id="endboard"></div><div id="stats"></div><p id="endXp" role="status"></p><p class="sub" id="endNext"></p></div>
 
-<div id="islLoad" role="status"><div id="ldBg"></div><div class="ld-in"><h2 id="ldName"></h2><p id="ldTag"></p><div class="ld-bar"><i id="islBar"></i></div><div class="ld-row"><span id="ldTip"></span><span id="ldPct"></span></div></div></div>
+<div id="islLoad" class="boot" role="status"><div id="ldBg"></div><div class="ld-in"><h2 id="ldName">MINI <span>TDM</span></h2><p id="ldTag"></p><div class="ld-bar"><i id="islBar"></i></div><div class="ld-row"><span id="ldTip"></span><span id="ldPct">0%</span></div><button id="ldGo" hidden></button></div></div>
 <script src="vendor/three.bundle.js"></script>
 <script src="map-stmartin.js"></script>
 <script src="shapes.js"></script>

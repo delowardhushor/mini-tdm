@@ -124,42 +124,64 @@ function useWorld(id) {
 }
 let wantWorld = false, islLoading = false;
 /* ---- loading screen: the picture of the map over the whole window while its files come, the world is built and drawn once (so START does not stall later).
-   Seen in the lobby and in a match; on the start page the first map loads quietly in the background. ---- */
+   Seen in the lobby and in a match. When the page opens (boot) it has its own picture and stays until the home screen is complete: map, soldier, first frames.
+   On the home screen another map loads quietly and the background changes once, when everything is there (homeMapTo). ---- */
 const TIPS = ['Teammates always have a badge on the screen, even through walls.', 'Hold a grenade to cook it: it blows up sooner after the throw.', 'Lean around a corner and you show much less of yourself.', 'Smoke hides you: nobody sees your name through it.', 'Stand close to a window and jump to climb through.', 'On Saint Martin you can jump over the railing of a balcony.',
   'Shots to the head hurt most.', 'Middle click marks a place or an enemy for your team.', 'Stand still before you shoot: moving spreads your shots.', 'A knocked teammate can be revived: stay next to them and hold the use key.'];
 /* the keys as they are set right now; somebody who is here for the first time sees these first */
 const keyTips = () => { const K = a => Binds.key(a); return [`Move with ${['fwd', 'left', 'back', 'right'].map(K).join(' ')}, run with ${K('sprint')}, jump with ${K('jump')}.`, `${K('crouch')} crouches, ${K('prone')} lies down. Both make your shots steadier.`, `${K('reload')} reloads. The right mouse button aims.`,
   `Hold ${K('nade')} for a grenade, ${K('smoke')} for smoke or ${K('molo')} for a molotov, then click to throw it.`, `${K('use')} picks up a gun. Hold it next to a knocked teammate to revive them.`, `${K('leanL')} and ${K('leanR')} lean around corners.`, 'All keys can be changed in the settings.']; };
-let loadId = null, warm = 0, warmDone = null, tipN = 0, loadP = 0, cold = 0; try { if (localStorage.getItem('tdm_seen')) tipN = Math.random() * 99 | 0; } catch (e) {}
+let loadId = null, warm = 0, warmDone = null, tipN = 0, cold = 0; try { if (localStorage.getItem('tdm_seen')) tipN = Math.random() * 99 | 0; } catch (e) {}
 const warmed = new Set();                              // maps that were drawn once already, so entering them does not stall
 const nextTip = () => { const l = IS_TOUCH ? TIPS : [...keyTips(), ...TIPS]; return l[tipN++ % l.length]; };
 const pic = (id, small) => `vendor/ui/${id}${small ? '-s' : ''}.webp`;
 function loadShow(id) {
-  const box = $('islLoad'); if (loadId === id && !box.classList.contains('done')) return; loadId = id; box.classList.remove('done', 'err');
-  $('ldBg').style.backgroundImage = `url(${pic(id)}),url(${pic(id, true)})`; $('ldName').textContent = S.MAP_INFO[id].name; $('ldTag').textContent = S.MAP_INFO[id].tag; $('ldTip').textContent = nextTip(); loadBar(0);
+  const box = $('islLoad'); if (loadId === id && !box.classList.contains('done')) return; loadId = id; box.classList.remove('done', 'err'); $('ldGo').hidden = true;
+  if (!boot) loadPic(id); $('ldTip').textContent = nextTip(); loadBar(0);
 }
-function loadBar(p) { loadP = p; $('islBar').style.width = (p * 100).toFixed(0) + '%'; $('ldPct').textContent = p >= 1 ? 'Building the map' : Math.floor(p * 100) + '%'; }
-function loadHide(id) { if (mapId === id) $('islLoad').classList.add('done'); }
+function loadPic(id) {
+  $('ldBg').style.backgroundImage = `url(${pic(id)}),url(${pic(id, true)})`; $('ldName').textContent = S.MAP_INFO[id].name; $('ldTag').textContent = S.MAP_INFO[id].tag;
+}
+function loadBar(p) { $('islBar').style.width = (p * 100).toFixed(0) + '%'; $('ldPct').textContent = p >= 1 ? (boot ? 'Almost ready' : 'Building the map') : Math.floor(p * 100) + '%'; }
+function loadHide(id) { if (mapId !== id) return; if (boot) { bootMap = true; bootEnd(); } else $('islLoad').classList.add('done'); }
+/* the page has opened: the map and the soldier are there. A few more frames behind the picture, then it fades out */
+let boot = true, bootMap = false, modelDone = false;
+function bootEnd() { if (!boot || !bootMap || !modelDone) return; let n = 5; const f = () => { if (n--) requestAnimationFrame(f); else if (boot) { $('islLoad').classList.add('done'); bootOff(); } }; f(); }
+function bootOff() { if (!boot) return; boot = false; $('ldGo').hidden = true; $('islLoad').classList.remove('boot'); if (!$('islLoad').classList.contains('done') && loadId) loadPic(loadId); initAudio(); }
+setTimeout(() => { if (boot && $('ldGo').hidden) { $('ldGo').textContent = 'Continue without waiting'; $('ldGo').hidden = false; } }, 25000);          // a slow connection: nobody has to sit here
+$('ldGo').onclick = () => { if ($('islLoad').classList.contains('err')) location.reload(); else { $('islLoad').classList.add('done'); bootOff(); } };
 /* the files are there (or failed): build the world behind the loading screen, draw it for a few frames, then lift the curtain */
 function finishLoad(id) {
   loadBar(1); setTimeout(() => {
     if (mapId !== id) return; if (V.theme.real && !realBad[id]) { applyTheme(id); buildStage(id); }
-    const lob = state === 'lobby'; useWorld(id); if (lob) { warm = 5; warmDone = () => { warmed.add(id); loadHide(id); }; } else setTimeout(() => loadHide(id), 60);
+    const lob = state === 'lobby' || (boot && state !== 'playing'); useWorld(id); if (lob) { warm = 5; warmDone = () => { warmed.add(id); loadHide(id); }; } else setTimeout(() => loadHide(id), 60);
   }, 60);
 }
 setInterval(() => { if (!$('islLoad').classList.contains('done') && !$('islLoad').classList.contains('err')) $('ldTip').textContent = nextTip(); }, 5000);
 /* ~10 MB of textures and models for Depot or Snow Valley; if they can't be fetched the painted map is used */
+const isIsl = id => id === 'stmartin', fetching = {}, fetched = {}, mapHere = id => isIsl(id) ? Island.ready : Real.ready(id) || !!realBad[id];          // mapHere = the files of this map are complete
+function fetchMap(id) {                               // the files of one map, asked for once, whoever needs them. Whoever is waiting for them sees how far it is
+  const p = v => { fetched[id] = v; if (mapId === id) loadBar(v * 0.99); else if (soon === id) soonText(); };
+  return fetching[id] || (fetching[id] = isIsl(id) ? Island.load(p) : Real.load(id, p).then(() => { Real.materials(id); }, e => { console.warn('map files', e); realBad[id] = true; }));
+}
 const realBusy = {};
 function loadReal(id) {
-  if (mapId === id) loadShow(id); if (realBusy[id]) return; realBusy[id] = true;
-  Real.load(id, p => { if (mapId === id) loadBar(p * 0.99); }).then(() => { Real.materials(id); }, e => { console.warn('map files', e); realBad[id] = true; }).then(() => { realBusy[id] = false; if (mapId === id) finishLoad(id); });
+  if (mapId === id) { loadShow(id); loadBar((fetched[id] || 0) * 0.99); } if (realBusy[id]) return; realBusy[id] = true;
+  fetchMap(id).then(() => { realBusy[id] = false; if (mapId === id) finishLoad(id); });
 }
 function loadIsland() {                               // ~20 MB of textures and models, fetched when somebody picks the map
-  if (!Island.ready) loadShow('stmartin'); if (islLoading) return; islLoading = true;
-  Island.load(p => { if (V.theme.island) loadBar(p * 0.99); }).then(() => { if (V.theme.island) finishLoad('stmartin'); }).catch(e => { console.warn('island files', e); $('islLoad').classList.add('err'); $('ldTip').textContent = 'The map could not be loaded. Check the connection and reload the page.'; $('ldPct').textContent = ''; });
+  if (!Island.ready) { loadShow('stmartin'); loadBar((fetched.stmartin || 0) * 0.99); } if (islLoading) return; islLoading = true;
+  fetchMap('stmartin').then(() => { if (V.theme.island) finishLoad('stmartin'); }).catch(e => { console.warn('island files', e); $('islLoad').classList.add('err'); $('ldTip').textContent = 'The map could not be loaded. Check the connection and try again.'; $('ldPct').textContent = ''; $('ldGo').textContent = 'Try again'; $('ldGo').hidden = false; });
 }
 
-const filesReady = () => V.theme.island ? Island.ready : !V.theme.real || Real.ready(mapId) || !!realBad[mapId];          // the files of the current map are here
+/* another map for the home screen: the old background stays until the new map is complete, then it changes once */
+let soon = null;                                       // the map the home screen is waiting for
+function homeMapTo(id) {
+  if (boot || id === mapId || mapHere(id)) { soon = null; setMapId(id); return; }
+  if (soon === id) return; soon = id; const done = () => { if (soon !== id) return; soon = null; if (state === 'menu') { setMapId(id); refreshHome(); } }; fetchMap(id).then(done, done);
+}
+const soonPct = () => soon ? `, loading ${Math.floor((fetched[soon] || 0) * 100)}%` : '';
+function soonText() { const e = $('modeBtn').querySelector('small'); if (e && state === 'menu') e.textContent = e.dataset.t + soonPct(); }
 
 /* ---- lobby backdrop (shown instead of the world while in the lobby) ---- */
 const stage = new THREE.Group(); stage.visible = false; scene.add(stage);
@@ -224,6 +246,16 @@ function initAudio() {
       man.d = k < d.length ? Math.max(0, k / buf.sampleRate - man.marker) : 0; SFX = man; sfxBuf = buf;
     }).catch(() => {});                                                      // until it is loaded (or if it is missing) the synthesised sounds play
   } catch (e) { AC = null; }
+}
+/* ---- music on the home screen, in the room list and in the lobby: "Prepare to Fight" by Basil (CC0). Browsers only allow sound after the first click or key, so it starts there.
+   It is fetched after the home screen is complete. Quieter while somebody is in voice chat, silent in a match and when the page is not visible ---- */
+const Music = { el: null, g: null, vol: 0.5, asked: false, now: 0 }; try { const v = parseFloat(localStorage.getItem('tdm_music')); if (v >= 0 && v <= 1) Music.vol = v; } catch (e) {}
+function musicTick() {
+  const want = !boot && (atHome() || state === 'rooms' || state === 'lobby') && !document.hidden && AC && AC.state === 'running' ? Music.vol * aPrefs.vol * (Voice.on ? 0.25 : 1) : 0, M = Music;
+  if (want && !M.asked) { M.asked = true; Assets.get('vendor/sound/lobby.mp3').then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); }).then(b => { const el = new Audio(URL.createObjectURL(b)); el.loop = true; M.g = AC.createGain(); M.g.gain.value = 0; AC.createMediaElementSource(el).connect(M.g); M.g.connect(AC.destination); M.el = el; }).catch(e => console.warn('music', e)); }
+  if (!M.el) return; if (M.el.currentTime > 121.3) M.el.currentTime = 0;          // (the file ends with a moment of silence)
+  if (want !== M.now) { M.g.gain.setTargetAtTime(want, AC.currentTime, want > M.now ? 0.5 : 0.18); M.now = want; M.off = performance.now(); if (want) M.el.play().catch(() => { M.now = 0; }); }
+  if (!want && !M.el.paused && performance.now() - M.off > 1200) M.el.pause();
 }
 function sOut(vol, where, opts) { return Aud.out(vol, where, opts); }      // where: null/number = centre/pan, {x,y,z} = a spot in the world (see audio.js)
 function sNoise(out, t, dur, f0, f1, type = 'lowpass', gain = 1) {
@@ -335,7 +367,7 @@ function sfxStep(vol, where, run = false) {
 /* ================= STATE ================= */
 let state = 'menu';              // menu | connecting | waiting (START is looking for people) | rooms | lobby | playing | ended
 const atHome = () => state === 'menu' || state === 'connecting' || state === 'waiting';
-function setState(v) { state = v; document.body.dataset.state = v; if ((v === 'rooms' || v === 'menu' || v === 'connecting') && Voice.on) Voice.leave(); }
+function setState(v) { state = v; if (boot && (v === 'playing' || v === 'lobby')) bootOff(); document.body.dataset.state = v; if ((v === 'rooms' || v === 'menu' || v === 'connecting') && Voice.on) Voice.leave(); }
 let locked = AUTO || IS_TOUCH, ws = null, myId = -1, myTeam = 0, ep = 0;
 let clockOff = 0, clockInit = false, matchLeft = 300, nextIn = 0, targetScore = 30;
 const score = [0, 0];
@@ -389,7 +421,6 @@ function buildClips(A) {
     clip.userData = { loop: !!c.loop, speed: c.speed || 0 }; return clip;
   });
 }
-let modelDone = false;
 const modelReady = new Promise(res => {
   try {
     Assets.load(new THREE.GLTFLoader(), 'vendor/Soldier.glb').then(g => {
@@ -1059,7 +1090,7 @@ const homeName = () => acctName || $('name').value.trim().slice(0, 14) || 'Playe
 function refreshHome() {
   const c = pick(), M = S.MODE[c.mode], busy = state !== 'menu', wait = !busy && follows(), go = $('goBtn');
   const line = [M.sizes.length > 1 ? SIZE_NAME[c.size] : '', M.maps.length > 1 && !M.maps.includes(c.map) ? 'Any map' : mapName(homeMap())].filter(Boolean).join(', ');
-  $('modeBtn').innerHTML = `<span class="mb-pic" style="background-image:url(${pic(homeMap())})"></span><span class="mb-row"><span><b>${esc(M.name)}</b><small>${esc(line)}</small></span><i>Change</i></span>`;
+  $('modeBtn').innerHTML = `<span class="mb-pic" style="background-image:url(${pic(homeMap())})"></span><span class="mb-row"><span><b>${esc(M.name)}</b><small data-t="${esc(line)}">${esc(line + (busy ? '' : soonPct()))}</small></span><i>Change</i></span>`;
   for (const id of ['modeBtn', 'name', 'customBtn']) $(id).disabled = busy || (wait && id === 'modeBtn');
   go.disabled = wait; go.textContent = busy ? 'CANCEL' : wait ? `${(PT.members.find(m => m.lead) || {}).name} starts the match` : 'START'; go.classList.toggle('stop', busy);
 }
@@ -1079,7 +1110,7 @@ function homeSoldier() {
 /* back to the home screen from anywhere. text = why, if something went wrong */
 function goHome(text) {
   const old = ws; ws = null; want = ''; playN++; if (old) try { old.close(); } catch (e) {}
-  setState('menu'); clearMatch(); closeSheets(); $('menu').classList.add('on'); setStatus(text, !!text); setMapId(homeMap()); refreshHome(); homeSoldier(); startPoll(); showLevel();
+  setState('menu'); clearMatch(); closeSheets(); $('menu').classList.add('on'); setStatus(text, !!text); homeMapTo(homeMap()); refreshHome(); homeSoldier(); startPoll(); showLevel();
 }
 /* START looks for people */
 function waitText() {
@@ -1104,7 +1135,7 @@ $('modes').addEventListener('click', e => {
   if (b.dataset.mode) choice.mode = b.dataset.mode; else if (b.dataset.key === 'size') choice.size = +b.dataset.v; else if (b.dataset.key === 'map') choice.map = b.dataset.v; else return;
   const again = b.dataset.mode ? `[data-mode="${b.dataset.mode}"]` : `[data-v="${b.dataset.v}"]`; drawModes(); $('modes').querySelector(again).focus();
 });
-function modesDone() { closeSheets(); tellChoice(); try { localStorage.setItem('tdm_pick', JSON.stringify(choice)); } catch (e) {} if (state === 'menu') setMapId(homeMap()); refreshHome(); }          // (the map's files are only fetched now, not while somebody looks around)
+function modesDone() { closeSheets(); tellChoice(); try { localStorage.setItem('tdm_pick', JSON.stringify(choice)); } catch (e) {} if (state === 'menu') homeMapTo(homeMap()); refreshHome(); }          // (the map's files are only fetched now, not while somebody looks around)
 $('modeBtn').onclick = () => { drawModes(); $('modes').classList.add('on'); $('modesDone').focus(); };
 $('modesDone').onclick = modesDone;
 function setTab(id) { for (const b of document.querySelectorAll('#setTabs button')) { b.classList.toggle('on', b.dataset.tab === id); b.setAttribute('aria-pressed', b.dataset.tab === id); } for (const q of document.querySelectorAll('.set-pg')) q.hidden = q.dataset.page !== id; }
@@ -1132,7 +1163,7 @@ function onParty(m) {
   else if (m.type === 'invited' || m.type === 'wants') { const wants = m.type === 'wants'; PT.invites = PT.invites.filter(i => i.name !== m.name || i.wants !== wants).concat({ name: m.name, wants, until: Date.now() + m.s * 1000 }); setTimeout(drawInvite, m.s * 1000 + 50); drawInvite(); }
   else if (m.type === 'note') ptNote(m.text, m.bad);
   else if (m.type === 'elsewhere') { PT.off = true; ptNote('The game is open in another window. Friends and party are shown there.', true); }
-  else if (m.type === 'go') { if (state !== 'menu' && state !== 'rooms') return; PT.go = m; if (state === 'rooms') goHome(); closeSheets(); setMapId(m.map); play('party'); }
+  else if (m.type === 'go') { if (state !== 'menu' && state !== 'rooms') return; PT.go = m; if (state === 'rooms') goHome(); closeSheets(); play('party'); }
 }
 function ptNote(text, bad) {
   const all = [$('frNote'), $('onNote')]; for (const n of all) { n.textContent = text; n.classList.toggle('bad', !!bad); } clearTimeout(PT.note);
@@ -1141,7 +1172,7 @@ function ptNote(text, bad) {
 /* somebody came or left, or the leader chose something else */
 function partyChanged() {
   const n = PT.members.length, M = S.MODE[choice.mode]; if (!follows() && M.sizes.length > 1 && choice.size < n) { choice.size = M.sizes.find(k => k >= n) || choice.size; tellChoice(); }
-  if (state === 'menu') setMapId(homeMap()); refreshHome(); homeSoldier(); drawFriends(); if ($('modes').classList.contains('on')) { if (follows()) closeSheets(); else drawModes(); }
+  if (state === 'menu') homeMapTo(homeMap()); refreshHome(); homeSoldier(); drawFriends(); if ($('modes').classList.contains('on')) { if (follows()) closeSheets(); else drawModes(); }
 }
 const ST_NAME = { home: 'Online', waiting: 'Looking for a match', match: 'In a match', room: 'In a custom room', off: 'Offline' };
 const frRow = (name, sub, cls, btns = '') => `<div class="fr"><span class="${cls}">${esc(name)}${sub ? `<small>${sub}</small>` : ''}</span><div>${btns}</div></div>`;
@@ -2599,6 +2630,8 @@ try { const v = parseFloat(localStorage.getItem('tdm_vol')), m = localStorage.ge
 function applyAudioPrefs() { Aud.setVolume(aPrefs.vol); Aud.setMode(aPrefs.mode); }
 applyAudioPrefs(); $('vol').value = aPrefs.vol; $('amode').value = aPrefs.mode;
 $('vol').addEventListener('input', e => { aPrefs.vol = parseFloat(e.target.value); applyAudioPrefs(); });
+$('mvol').value = Music.vol; $('mvol').addEventListener('input', e => { Music.vol = parseFloat(e.target.value); try { localStorage.setItem('tdm_music', Music.vol); } catch (er) {} });
+setInterval(musicTick, 300); document.addEventListener('visibilitychange', musicTick); for (const t of ['click', 'keydown', 'touchend']) addEventListener(t, () => { if (!AC || AC.state !== 'running') initAudio(); }, true);          // the first click or key switches the sound on
 $('amode').addEventListener('change', e => { aPrefs.mode = e.target.value; applyAudioPrefs(); });
 addEventListener('change', e => { if (e.target.id === 'vol' || e.target.id === 'amode') try { localStorage.setItem('tdm_vol', aPrefs.vol); localStorage.setItem('tdm_amode', aPrefs.mode); } catch (er) {} });
 try { const n = localStorage.getItem('tdm_name'); if (n) $('name').value = n; const s = localStorage.getItem('tdm_sens'); if (s) { $('sens').value = s; sens = parseFloat(s); } } catch (e) {}
@@ -2617,12 +2650,15 @@ $('acctOut').onclick = () => fetch('/auth/logout', { method: 'POST' }).then(() =
 if (/[?&]login=failed/.test(location.search)) { setStatus('The login did not work. Try again, or play as a guest.', true); history.replaceState(null, '', '/'); }
 function play(w = 'play') {                                     // 'play' = START, 'party' = your leader pressed START, 'rooms' = custom rooms, 'room' = straight into one of them, 'back' = to the seat you had before the connection broke
   if (state !== 'menu' || (w === 'play' && follows())) return; const run = ++playN, mine = () => run === playN, now = (w === 'play' || w === 'party') && !S.MODE[w === 'party' ? PT.go.mode : choice.mode].wait;       // now = the match begins at once
+  const to = w === 'party' ? PT.go.map : w === 'play' ? homeMap() : null; let bad = false;       // the map it will be (nobody knows yet for custom rooms)
   if (!acctName) try { localStorage.setItem('tdm_name', homeName()); } catch (e) {}
-  want = w; initAudio(); if (w === 'back' || (w === 'play' && now && filesReady() && !PT.members.length)) lockPointer();          // (with a party the match waits for the others: the mouse stays free for CANCEL)
+  want = w; initAudio(); if (w === 'back' || (w === 'play' && now && mapHere(to) && !PT.members.length)) lockPointer();          // (with a party the match waits for the others: the mouse stays free for CANCEL)
   if (IS_TOUCH && w !== 'party') { try { const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen; if (f) { const r = f.call(d); if (r && r.catch) r.catch(() => {}); } if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }
   setState('connecting'); refreshHome(); setStatus('Loading');
   Promise.race([modelReady, new Promise(r => setTimeout(r, 20000))]).then(async () => {
-    for (let n = 0; now && mine() && !filesReady() && n < 400; n++) { setStatus(`Loading the map, ${Math.floor(loadP * 100)}%`); await new Promise(r => setTimeout(r, 150)); }          // nobody should stand in a running match while the map is still on its way
+    if (to) fetchMap(to).catch(() => { bad = true; });
+    while (to && mine() && !mapHere(to) && !bad) { setStatus(`Loading the map, ${Math.floor((fetched[to] || 0) * 100)}%`); await new Promise(r => setTimeout(r, 150)); }          // nobody should stand in a running match while the map is still on its way
+    if (bad && mine()) return goHome('The map could not be loaded. Check the connection and reload the page.'); if (to && mine()) { soon = null; setMapId(to); }
     if (mine()) connect(homeName());
   });
 }
@@ -2664,7 +2700,7 @@ function poll() {
   fetch('/status', { cache: 'no-store' }).then(r => r.json()).then(s => { if (!atHome()) return; const o = $('online'), n = s.names, me = state === 'waiting' ? n.indexOf((lobby.players.find(p => p.id === myId) || {}).name) : -1; if (me >= 0) n.splice(me, 1); o.hidden = !n.length || !!PT.friends; o.innerHTML = `<h3>${n.length} player${n.length === 1 ? '' : 's'} online</h3><p>${esc(n.slice(0, 12).join(', '))}${n.length > 12 ? ' and ' + (n.length - 12) + ' more' : ''}</p>`; }).catch(() => {});
   pollT = setTimeout(poll, 3000);
 }
-modelReady.then(() => { modelDone = true; homeSoldier(); }); stage.visible = true; vm.visible = false; refreshHome(); drawPicks(); startPoll();
+modelReady.then(() => { modelDone = true; homeSoldier(); bootEnd(); }); stage.visible = true; vm.visible = false; refreshHome(); drawPicks(); startPoll();
 
 /* ================= TOUCH CONTROLS ================= */
 const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, leanR: false };
@@ -2799,7 +2835,7 @@ function frame(now) {
 const _lf = new THREE.Vector3(), _lu = new THREE.Vector3();
 P.x = 0; P.z = S.spawnZ; P.alive = false;
 requestAnimationFrame(frame);
-window.__g = { lobbyAt: LOBBY_AT, FIST, get vmHands() { return vmHands; }, set swingT(v) { swingT = v; }, NET, Island, renderer, sun, hemi, get world() { return world; }, get res() { return prNow; }, setMapId, useWorld, freeCam: null, get rClock() { return rClock; }, P, camera, S, V, scene, get mapId() { return mapId; }, get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play,
+window.__g = { Music, lobbyAt: LOBBY_AT, FIST, get vmHands() { return vmHands; }, set swingT(v) { swingT = v; }, NET, Island, renderer, sun, hemi, get world() { return world; }, get res() { return prNow; }, setMapId, useWorld, freeCam: null, get rClock() { return rClock; }, P, camera, S, V, scene, get mapId() { return mapId; }, get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play,
   onMsg, loot, crates, inv, get near() { return near; }, get tpView() { return tpView; }, get tp() { return tp; }, set tp(v) { tp = v; }, findWindow, get vault() { return vault; }, MOVES, THROW, NADE_HAND, TP, get plane() { return plane; }, bigMap, get mode() { return mode; }, get zone() { return zone; }, zoneNow, doUse, useHeal, findUse, get useTgt() { return useTgt; }, get healing() { return healing; }, get reviving() { return reviving; }, get revivedBy() { return revivedBy; }, set adsHeld(v) { adsHeld = v; }, keys, get sprintT() { return sprintT; }, nextSpec, get specId() { return specId; }, E, get specFP() { return specFP; }, get vm() { return vm; }, FX, net: m => net(m) };
 if (AUTO) { $('name').value = 'Tester'; play('rooms'); }
 else try { if (sessionStorage.getItem('tdm_back')) { sessionStorage.removeItem('tdm_back'); play('back'); } } catch (e) {}          // RECONNECT was pressed: straight back to the seat
