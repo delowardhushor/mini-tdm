@@ -1068,7 +1068,7 @@ function homeSoldier() {
 /* back to the home screen from anywhere. text = why, if something went wrong */
 function goHome(text) {
   const old = ws; ws = null; want = ''; playN++; if (old) try { old.close(); } catch (e) {}
-  setState('menu'); clearMatch(); closeSheets(); $('menu').classList.add('on'); setStatus(text, !!text); setMapId(homeMap()); refreshHome(); homeSoldier(); startPoll();
+  setState('menu'); clearMatch(); closeSheets(); $('menu').classList.add('on'); setStatus(text, !!text); setMapId(homeMap()); refreshHome(); homeSoldier(); startPoll(); showLevel();
 }
 /* START looks for people */
 function waitText() {
@@ -1080,7 +1080,7 @@ function leaveMatch() {                                         // a START match
   $('pause').classList.remove('on'); if (!lobby.auto) { net({ type: 'leave_game' }); return; } net({ type: 'leave_room' }); goHome();
 }
 /* the screens over the home screen and the pause menu: choose a mode, settings */
-function closeSheets() { for (const id of ['modes', 'settings']) $(id).classList.remove('on'); Binds.stop(); }
+function closeSheets() { for (const id of ['modes', 'settings', 'profile']) $(id).classList.remove('on'); Binds.stop(); }
 const pickRow = (name, key, list) => `<div><span>${name}</span><div class="pick">${list.map(([v, t]) => `<button data-key="${key}" data-v="${v}" class="${String(choice[key]) === String(v) ? 'on' : ''}" aria-pressed="${String(choice[key]) === String(v)}">${esc(t)}</button>`).join('')}</div></div>`;
 function drawModes() {
   const M = S.MODE[choice.mode]; if (M.maps.length > 1 && !M.maps.includes(choice.map)) choice.map = 'any';
@@ -1099,7 +1099,54 @@ function setTab(id) { for (const b of document.querySelectorAll('#setTabs button
 $('setTabs').onclick = e => { const b = e.target.closest('button'); if (b) { Binds.stop(); setTab(b.dataset.tab); } };
 for (const b of document.querySelectorAll('[data-open-settings]')) b.onclick = () => { Binds.stop(); drawPicks(); $('settings').classList.add('on'); $('setDone').focus(); };
 $('setDone').onclick = closeSheets; setTab('graphics');
-addEventListener('keydown', e => { if (e.code !== 'Escape') return; if ($('modes').classList.contains('on')) modesDone(); else if ($('settings').classList.contains('on')) closeSheets(); });
+addEventListener('keydown', e => { if (e.code !== 'Escape') return; if ($('modes').classList.contains('on')) modesDone(); else if ($('settings').classList.contains('on') || $('profile').classList.contains('on')) closeSheets(); });
+/* ---- profile: your level, totals and matches in this game. Khelowar keeps them, our server asks for them (/auth/profile) ---- */
+const PF = { mode: '', run: 0, who: null, modes: null, list: null, more: false, busy: false, err: 0 };
+const pfAsk = async (q = {}) => { const r = await fetch('/auth/profile?' + new URLSearchParams(q), { cache: 'no-store' }); if (!r.ok) throw r.status; return r.json(); };
+function drawWho() { if (acctName) $('hmWho').innerHTML = esc(acctName) + (PF.who ? `<small>Level ${PF.who.level}</small>` : ''); }
+function showLevel() { if (acctName) pfAsk().then(d => { PF.who = d.player; drawWho(); }).catch(() => {}); }          // (next to the name on the home screen; without an answer it is left out)
+async function loadProfile(older) {
+  const run = ++PF.run, q = {}; if (PF.mode) q.mode = PF.mode; if (older) q.before = PF.list[PF.list.length - 1].endedAt; else PF.list = null;
+  PF.busy = true; PF.err = 0; drawProfile();
+  try { const d = await pfAsk(q); if (run !== PF.run) return; PF.list = older ? PF.list.concat(d.matches) : d.matches; PF.more = d.more; PF.who = d.player; if (d.modes) PF.modes = d.modes; drawWho(); }
+  catch (e) { if (run !== PF.run) return; PF.err = typeof e === 'number' ? e : 1; }
+  PF.busy = false; drawProfile();
+}
+function ago(iso) {
+  const t = new Date(iso), now = new Date(), m = (now - t) / 60000; if (m < 1) return 'Just now'; if (m < 60) return `${Math.floor(m)} min ago`; if (m < 1440) return `${Math.floor(m / 60)} h ago`;
+  const y = new Date(now); y.setDate(y.getDate() - 1); return t.toDateString() === y.toDateString() ? 'Yesterday' : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(t.getFullYear() !== now.getFullYear() && { year: 'numeric' }) });
+}
+const playTime = s => s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`;
+function matchRow(m) {
+  const M = S.MODE[m.mode], win = m.finished && m.won, num = v => v === undefined ? '–' : v;
+  const res = !m.finished ? ['Left early', ''] : m.place ? [m.place === 1 ? 'Winner' : '#' + m.place, m.places ? `of ${m.places}${m.size > 1 ? ' teams' : ''}` : ''] : [win ? 'Won' : m.score && m.score[0] === m.score[1] ? 'Draw' : 'Lost', m.score ? m.score.join(' : ') : ''];
+  const where = [M && M.sizes.length > 1 && SIZE_NAME[m.size], m.map && (S.MAP_INFO[m.map] ? mapName(m.map) : m.map)].filter(Boolean).join(', ');
+  return `<tr class="${win ? 'win' : ''}"><td>${res[0]}<small>${res[1]}</small></td><td>${esc(M ? M.name : m.mode)}<small>${esc(where)}</small></td><td class="n">${m.kills}<small>${m.botKills ? `+${m.botKills} bots` : ''}</small></td><td class="n">${m.deaths}</td><td class="n">${num(m.headshots)}</td><td class="n">${num(m.damage)}</td><td class="n">${m.xp ? '+' + m.xp : '–'}</td><td title="${new Date(m.endedAt).toLocaleString('en-GB')}">${ago(m.endedAt)}<small>${playTime(Math.max(60, m.seconds))}</small></td></tr>`;
+}
+function drawProfile() {
+  const box = $('pfIn'), at = [$('profile').scrollTop, box.querySelector('.pf-list') ? box.querySelector('.pf-list').scrollTop : 0]; $('pfName').textContent = acctName || 'Profile';
+  if (!acctName || PF.err === 401 || PF.err === 410) {
+    const gone = PF.err === 410;
+    box.innerHTML = `<div class="pf-msg">${gone ? 'This Khelowar account no longer exists. Log out in the settings, or log in with another one.' : 'Log in to keep your matches, earn XP and go up in level. Guests play the same game, but nothing is saved.'}<br><a class="kh-login" href="/auth/login">Login with Khelowar</a></div>`; return;
+  }
+  const w = PF.who, t = { matches: 0, wins: 0, kills: 0, botKills: 0, rivalDeaths: 0, headshots: 0, seconds: 0 }; for (const m of PF.modes || []) if (!PF.mode || m.mode === PF.mode) for (const k in t) t[k] += m[k];
+  const ok = !!PF.modes, stat = (name, v, sub = '') => `<div><dt>${name}</dt><dd>${ok ? v : '–'}<small>${ok ? sub : ''}</small></dd></div>`;
+  const list = PF.err && !PF.list ? `<div class="pf-msg">Your matches could not be loaded.<br><button class="wide" data-pf="again">Try again</button></div>`
+    : !PF.list ? '<div class="pf-msg">Loading your matches…</div>'
+    : !PF.list.length ? `<div class="pf-msg">${PF.mode ? `No ${esc(S.MODE[PF.mode].name)} matches yet.` : 'No matches yet. Press START on the home screen to play your first one.'}</div>`
+    : `<table><thead><tr><th>Result</th><th>Match</th><th class="n">Kills</th><th class="n">Deaths</th><th class="n">Headshots</th><th class="n">Damage</th><th class="n">XP</th><th>When</th></tr></thead><tbody>${PF.list.map(matchRow).join('')}</tbody></table>${PF.more ? `<button class="more" data-pf="older"${PF.busy ? ' disabled' : ''}>${PF.busy ? 'Loading…' : PF.err ? 'That did not work. Try again' : 'Show older matches'}</button>` : ''}`;
+  box.innerHTML = (w ? `<div class="pf-lv"><b>Level ${w.level}</b><i><u style="width:${Math.round(100 * (w.xp - w.from) / (w.to - w.from))}%"></u></i><span>${w.to - w.xp} XP to level ${w.level + 1}</span></div>` : '')
+    + `<div class="pick">${[['', 'All modes'], ...S.MODES.map(m => [m.id, m.name])].map(([id, n]) => `<button data-pf="mode" data-v="${id}" class="${id === PF.mode ? 'on' : ''}" aria-pressed="${id === PF.mode}">${esc(n)}</button>`).join('')}</div>`
+    + `<dl class="pf-st">${stat('Matches', t.matches)}${stat('Win rate', t.matches ? Math.round(100 * t.wins / t.matches) + '%' : '–', t.wins ? `${t.wins} won` : '')}${stat('K/D', t.kills + t.rivalDeaths ? (t.kills / Math.max(1, t.rivalDeaths)).toFixed(2) : '–', 'without bots')}${stat('Kills', t.kills, t.botKills ? `+${t.botKills} bots` : '')}${stat('Headshots', t.headshots, 'with bots')}${stat('Time played', playTime(t.seconds))}</dl>`
+    + `<div class="pf-list" tabindex="0" aria-label="Your matches">${list}</div>`;
+  $('profile').scrollTop = at[0]; if (PF.list) box.querySelector('.pf-list').scrollTop = at[1];
+}
+$('pfIn').addEventListener('click', e => {
+  const b = e.target.closest('[data-pf]'); if (!b) return; const w = b.dataset.pf;
+  if (w === 'mode') { PF.mode = b.dataset.v; loadProfile(); $('pfIn').querySelector(`[data-v="${PF.mode}"]`).focus(); } else if (w === 'older') loadProfile(true); else if (w === 'again') loadProfile();
+});
+$('pfBtn').onclick = () => { PF.mode = ''; $('profile').classList.add('on'); $('pfDone').focus(); if (acctName) loadProfile(); else drawProfile(); };
+$('pfDone').onclick = closeSheets;
 /* the choices in the settings are <select>s (the code that reads them stays simple), shown as buttons */
 const picks = [...document.querySelectorAll('.sens select')].map(sl => { const box = document.createElement('div'); box.className = 'pick'; sl.after(box);
   box.onclick = e => { const b = e.target.closest('button'); if (!b || sl.value === b.dataset.v) return; sl.value = b.dataset.v; sl.dispatchEvent(new Event('change', { bubbles: true })); drawPicks(); box.querySelector('.on').focus(); }; return [sl, box]; });
@@ -2463,8 +2510,8 @@ Binds.refresh = () => {
 Binds.refresh();
 /* ---- Login with Khelowar (khelowar.js on the server). Without a key on the server nothing of it is shown ---- */
 fetch('/auth/me', { cache: 'no-store' }).then(r => r.json()).then(a => {
-  acctName = a.name || ''; $('khLogin').hidden = !a.on || !!a.name; $('guest').hidden = !!a.name; $('hmWho').classList.toggle('g', !a.name); $('acctLink').hidden = $('acctTab').hidden = !a.name;
-  if (a.name) { $('hmWho').textContent = $('acctName').textContent = a.name; $('acctLink').href = a.hub + '/profile'; homeSoldier(); } else if (a.on) $('hmWho').textContent = 'Playing as a guest';
+  acctName = a.name || ''; $('khLogin').hidden = !a.on || !!a.name; $('guest').hidden = !!a.name; $('hmWho').classList.toggle('g', !a.name); $('pfBtn').hidden = !a.on; $('acctTab').hidden = !a.name;
+  if (a.name) { $('hmWho').textContent = $('acctName').textContent = a.name; $('acctLink').href = a.hub + '/profile'; homeSoldier(); showLevel(); } else if (a.on) $('hmWho').textContent = 'Playing as a guest';
 }).catch(() => {});
 $('acctOut').onclick = () => fetch('/auth/logout', { method: 'POST' }).then(() => location.reload()).catch(() => { closeSheets(); setStatus('You are still logged in. Try again.', true); });
 if (/[?&]login=failed/.test(location.search)) { setStatus('The login did not work. Try again, or play as a guest.', true); history.replaceState(null, '', '/'); }

@@ -16,6 +16,10 @@ Put the key from the game's page in the Khelowar admin panel in a file called `.
 The console then says `Khelowar login: on`. Without a key the button is not shown and nothing is sent anywhere. Reading `.env` needs Node 20.12 or newer;
 on an older version set the variable some other way. `.env` is in `.gitignore`: never commit the key.
 
+**PROFILE** on the home screen shows a player's level, totals (win rate, K/D, kills, headshots, time played; for all modes or one) and every match.
+Khelowar keeps all of it; the game's server asks for it with its key (`/auth/profile`). K/D leaves out bots on both sides: their kills and the deaths they cause.
+A match left within the first minute is not counted.
+
 ## How it plays
 * **Home screen:** your soldier, the chosen mode and **START**. *Change* opens the modes: one card each, with the map or the team size under them. The browser remembers your choice.
   **START** puts you in a match of that mode that still has a free place, or makes a new one; bots fill the rest. Quick Fight and Round Based begin at once, Classic first waits 20 seconds for more people. After the match everybody is back on the home screen.

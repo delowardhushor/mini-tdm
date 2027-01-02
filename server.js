@@ -141,7 +141,7 @@ const players = () => ents.filter(e => !e.bot && !e.away);        // humans that
 const BOT_NAMES = [['Alpha', 'Bravo', 'Charlie', 'Delta'], ['Raider', 'Viper', 'Ghost', 'Hunter'], ['Rafi', 'Sumon', 'Tanvir', 'Shakil'], ['Jahid', 'Milon', 'Babu', 'Rony'], ['Tiger', 'Falcon', 'Cobra', 'Shark'], ['Majhi', 'Badal', 'Jhor', 'Dheu']];
 
 function mkEnt(name, team, bot) {
-  return { id: nextId++, join: joinCounter++, name, team, bot, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, h: 1.8, r: 0.4, hp: 100, alive: false, kills: 0, deaths: 0, botKills: 0, hs: 0, dmg: 0, acct: null, played: 0, since: 0,      // hs = kills with a headshot, dmg = health taken from enemies; acct = their Khelowar account; played + since = seconds in this match
+  return { id: nextId++, join: joinCounter++, name, team, bot, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, h: 1.8, r: 0.4, hp: 100, alive: false, kills: 0, deaths: 0, botKills: 0, botDeaths: 0, hs: 0, dmg: 0, acct: null, played: 0, since: 0,      // hs = kills with a headshot, dmg = health taken from enemies; acct = their Khelowar account; played + since = seconds in this match
     crouch: false, prone: false, speed: 0, lean: 0, nades: 0, smokes: 0, molos: 0, lastMark: -99, smokeT: -99, burnUntil: 0, burnBy: null, burnT: 0, lastNade: -99, cook: null, ep: 0, respawnT: 0, lastDamageT: -99, protT: 0, lastFire: -99, weapon: 'rifle', wpnReady: 0, hist: [], ws: null,
     inv: null, air: 0, vy: 0, drop: null, view: 0, am: 255, knocked: false, khp: 0, knockN: 0, knockedBy: null, reviver: null, revive: null, heal: null, rl: null };   // Classic: inventory, knocked state, revive / heal / reload in progress
 }
@@ -989,7 +989,7 @@ function die(v, att, head, gren) {
   v.alive = false; v.lean = 0; v.hp = 0; v.deaths++; v.respawnT = v.bot ? 3.5 : 4; v.vx = v.vz = 0;
   v.knocked = false; v.heal = null; v.rl = null; cancelRevive(v); if (v.reviver) cancelRevive(v.reviver);
   const credit = att && att !== v && att.team !== v.team ? att : null;   // blowing yourself up / the zone gives nobody a point
-  if (credit) { credit.kills++; if (v.bot || sameAcct(v, credit)) credit.botKills++; if (head || (wasKn && v.knockHead && credit === v.knockedBy)) credit.hs++; if (!tactical()) score[credit.team]++; }
+  if (credit) { credit.kills++; if (v.bot || sameAcct(v, credit)) credit.botKills++; if (credit.bot || sameAcct(v, credit)) v.botDeaths++; if (head || (wasKn && v.knockHead && credit === v.knockedBy)) credit.hs++; if (!tactical()) score[credit.team]++; }
   bcast({ type: 'kill', a: att ? att.id : 0, v: v.id, h: head ? 1 : 0, g: gren === 2 ? 2 : gren ? 1 : 0, z: att ? 0 : 1, f: wasKn ? 1 : 0 });
   if (v.inv) dropAll(v);                                           // Classic: everything you carried falls on the ground
   if (tactical()) checkRound();
@@ -1506,15 +1506,15 @@ function sendWorld(me) {
 /* ---- the result of a match for Khelowar: everybody with an account who played in it, also those who left early ---- */
 const sameAcct = (a, b) => !!a.acct && !!b.acct && a.acct.id === b.acct.id;      // one person in two windows is no real opponent
 const playedFor = e => e.played + (e.away ? 0 : Math.max(0, T - e.since));
-const statsOf = e => ({ acct: e.acct, team: e.team, kills: e.kills, botKills: e.botKills, hs: e.hs, dmg: e.dmg, deaths: e.deaths, seconds: Math.round(playedFor(e)), stayed: !e.away });
+const statsOf = e => ({ acct: e.acct, team: e.team, kills: e.kills, botKills: e.botKills, hs: e.hs, dmg: e.dmg, deaths: e.deaths, botDeaths: e.botDeaths, seconds: Math.round(playedFor(e)), stayed: !e.away });
 function reportMatch(ended) {                                    // ended = false: everybody left, so the match was given up
   const all = [...humans().filter(e => playedFor(e) > 0).map(statsOf), ...[...R.res.values()].filter(r => r.matchNo === R.matchNo && r.stats).map(r => ({ ...r.stats, stayed: false })), ...R.gone];
   const id = R.matchId, length = Math.round(T - R.matchT0); R.matchId = ''; R.gone = []; if (!id || !khelowar.on) return;
   const won = t => (br() ? R.rank.get(t) === 1 : ended && score[t] > score[1 - t]);
   const mine = new Map();                                        // one line per account, also for somebody who left and came back
-  for (const p of all) if (p.acct) { const o = mine.get(p.acct.id); if (!o) mine.set(p.acct.id, { ...p }); else { for (const k of ['kills', 'botKills', 'hs', 'dmg', 'deaths', 'seconds']) o[k] += p[k]; o.stayed = o.stayed || p.stayed; } }
+  for (const p of all) if (p.acct) { const o = mine.get(p.acct.id); if (!o) mine.set(p.acct.id, { ...p }); else { for (const k of ['kills', 'botKills', 'hs', 'dmg', 'deaths', 'botDeaths', 'seconds']) o[k] += p[k]; o.stayed = o.stayed || p.stayed; } }
   const list = [...mine.values()].map(p => ({
-    id: p.acct.id, kills: p.kills - p.botKills, botKills: p.botKills, deaths: p.deaths, headshots: p.hs, damage: Math.round(p.dmg), place: br() ? R.rank.get(p.team) : undefined, seconds: Math.min(p.seconds, length), won: won(p.team),
+    id: p.acct.id, kills: p.kills - p.botKills, botKills: p.botKills, deaths: p.deaths, botDeaths: p.botDeaths, headshots: p.hs, damage: Math.round(p.dmg), place: br() ? R.rank.get(p.team) : undefined, score: br() ? undefined : [score[p.team], score[1 - p.team]], seconds: Math.min(p.seconds, length), won: won(p.team),
     finished: (ended && p.stayed) || (br() && R.rank.has(p.team)),                       // Classic: you are done when your squad is out, you do not have to watch the rest
     real: all.some(q => q.team !== p.team && !sameAcct(p, q)) }));
   const room = R;
@@ -1524,7 +1524,7 @@ function startMatch() {
   resetBrain(); grenades.length = 0; state = 'playing'; matchLeft = MATCH_TIME; score[0] = score[1] = 0; R.matchNo++; R.matchId = crypto.randomUUID(); R.matchT0 = T; R.gone = []; R.res.clear(); R.smokes = []; R.fires = []; R.loot = []; R.crates = []; R.zone = null; R.round = 0; R.phase = 'live';
   for (const e of ents) e.away = false;
   R.plane = null; R.brDone = 0; R.brT = T; R.rank = new Map(); balanceBots();
-  for (const e of ents) { e.kills = e.deaths = e.botKills = e.hs = e.dmg = e.played = 0; e.since = T; e.alive = false; if (!e.bot) e.weapon = loadout[0]; }
+  for (const e of ents) { e.kills = e.deaths = e.botKills = e.botDeaths = e.hs = e.dmg = e.played = 0; e.since = T; e.alive = false; if (!e.bot) e.weapon = loadout[0]; }
   if (br()) { bcast({ type: 'start', lo: loadout, mode: R.mode, size: R.size, copt: COPT() }); bcast(rosterMsg()); startBR(); broadcastRooms(); return; }
   if (tactical()) { bcast({ type: 'start', lo: loadout, mode: R.mode, copt: COPT() }); bcast(rosterMsg()); startRound(); broadcastRooms(); return; }
   formation();                                                       // squad formation: each team starts side by side at its base
@@ -1636,7 +1636,7 @@ function joinRoom(conn, room, asLeader, rec) {
   const me = mkEnt(name, rec && rec.team < cnt.length ? rec.team : freeTeam(cnt), false); me.ws = conn.ws; me.acct = conn.acct; me.since = T; me.away = state === 'ended'; ents.push(me);   // the team with fewer people (Blue when equal), in Classic the first squad with room; it can be changed in the lobby
   if (rec) {
     me.join = rec.join;
-    if (rec.matchNo === R.matchNo) { me.kills = rec.kills; me.deaths = rec.deaths; if (rec.stats) { me.botKills = rec.stats.botKills; me.hs = rec.stats.hs; me.dmg = rec.stats.dmg; me.played = rec.stats.seconds; } if (loadout.includes(rec.weapon)) me.weapon = rec.weapon; }
+    if (rec.matchNo === R.matchNo) { me.kills = rec.kills; me.deaths = rec.deaths; if (rec.stats) { me.botKills = rec.stats.botKills; me.botDeaths = rec.stats.botDeaths; me.hs = rec.stats.hs; me.dmg = rec.stats.dmg; me.played = rec.stats.seconds; } if (loadout.includes(rec.weapon)) me.weapon = rec.weapon; }
   }
   conn.room = room; conn.me = me; if (asLeader || R.leaderId < 0 || (rec && rec.leader)) R.leaderId = me.id; ensureLeader();
   sendWelcome(me);

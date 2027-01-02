@@ -1,9 +1,10 @@
 'use strict';
 /* Login with Khelowar, for a Node.js game. No packages needed (Node 18 or newer). To use it in another game, copy this file and:
      const khelowar = require('./khelowar.js')(process.env.KHELOWAR_KEY);
-     if (khelowar.handle(req, res)) return;            // first line of the http handler: answers /auth/login, /auth/callback, /auth/me and /auth/logout
+     if (khelowar.handle(req, res)) return;            // first line of the http handler: answers /auth/login, /auth/callback, /auth/me, /auth/profile and /auth/logout
      const who = khelowar.player(req);                 // { id, name } or null. Also works with the request of a WebSocket connection
      khelowar.sendMatch({ match, mode, players });     // after a match: resolves to [{ id, xp }]
+   In the browser, GET /auth/profile gives the player's own level, totals and matches in this game (?mode= for one mode, ?before= for older ones).
    The key comes from the game's page in the Khelowar admin panel. Without a key everything here is off and the game works as before.
    KHELOWAR_URL is only for testing with a hub on your own computer. */
 const crypto = require('crypto');
@@ -35,7 +36,7 @@ module.exports = function khelowar(key, hub = process.env.KHELOWAR_URL || 'https
 
   const call = (path, data) => fetch(hub + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, body: JSON.stringify(data), signal: AbortSignal.timeout(8000) });
   const go = (res, to, cookies = []) => { res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', ...(cookies.length && { 'Set-Cookie': cookies }) }); res.end(); };
-  const json = (res, data, cookies = []) => { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(cookies.length && { 'Set-Cookie': cookies }) }); res.end(JSON.stringify(data)); };
+  const json = (res, data, cookies = [], status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(cookies.length && { 'Set-Cookie': cookies }) }); res.end(JSON.stringify(data)); };
 
   async function callback(req, res) {
     const q = new URL(req.url, 'http://x').searchParams, state = readCookie(req, STATE), done = cookie(STATE, '', 0);
@@ -48,6 +49,21 @@ module.exports = function khelowar(key, hub = process.env.KHELOWAR_URL || 'https
     } catch (e) { console.log('  Khelowar login failed: ' + e.message); go(res, '/?login=failed', [done]); }
   }
 
+  /* the player's own level, totals and matches in this game. Kept for a few seconds, so somebody who keeps clicking does not keep the hub busy */
+  const KEEP_MS = 10000, kept = new Map();                // player id -> Map(question -> { at, answer })
+  function askProfile(id, mode, before) {
+    for (const [k, m] of kept) { for (const [q, e] of m) if (Date.now() - e.at > KEEP_MS) m.delete(q); if (!m.size) kept.delete(k); }
+    const mine = kept.get(id) || new Map(), q = mode + '|' + before; kept.set(id, mine); if (mine.has(q)) return mine.get(q).answer;
+    const answer = call('/api/games/profile', { id, mode: mode || undefined, before: before || undefined }).then(async r => r.ok ? { status: 200, data: await r.json() } : { status: r.status === 410 ? 410 : 502, data: {} }).catch(() => ({ status: 502, data: {} }));
+    mine.set(q, { at: Date.now(), answer }); answer.then(a => { if (a.status === 502) mine.delete(q); }); return answer;
+  }
+  async function profile(req, res) {
+    const p = player(req); if (!p) return json(res, {}, [], 401);
+    const q = new URL(req.url, 'http://x').searchParams, mode = q.get('mode') || '', before = q.get('before') || '';
+    if (!/^[a-z0-9-]{0,20}$/.test(mode) || !/^[\dT:.Z-]{0,30}$/.test(before)) return json(res, {}, [], 400);
+    const a = await askProfile(p.id, mode, before); json(res, a.data, [], a.status);          // 410 = the account was deleted, 502 = the hub did not answer
+  }
+
   function handle(req, res) {
     const path = req.url.split('?')[0]; if (!path.startsWith('/auth/')) return false;
     if (path === '/auth/me' && req.method === 'GET') { const p = player(req); json(res, { on, hub, name: p ? p.name : null }); }
@@ -57,6 +73,7 @@ module.exports = function khelowar(key, hub = process.env.KHELOWAR_URL || 'https
       go(res, `${hub}/api/connect?game=${gameId}&state=${state}`, [cookie(STATE, state, STATE_MINUTES * 60)]);
     }
     else if (path === '/auth/callback' && req.method === 'GET' && on) callback(req, res);
+    else if (path === '/auth/profile' && req.method === 'GET') profile(req, res);
     else if (path === '/auth/logout' && req.method === 'POST') json(res, { ok: true }, [cookie(COOKIE, '', 0)]);
     else { res.writeHead(404); res.end('Not found'); }
     return true;
@@ -68,7 +85,7 @@ module.exports = function khelowar(key, hub = process.env.KHELOWAR_URL || 'https
     for (const pause of [0, 3, 15, 60, 300]) {
       if (pause) await wait(pause * 1000);
       try {
-        const r = await call('/api/games/results', data); if (r.ok) return (await r.json()).players;
+        const r = await call('/api/games/results', data); if (r.ok) { for (const p of data.players) kept.delete(p.id); return (await r.json()).players; }
         if (r.status < 500) { console.log(`  Khelowar refused a match result (${r.status})`); return []; }
       } catch (e) { /* not reachable: try again */ }
     }

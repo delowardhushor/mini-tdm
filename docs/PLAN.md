@@ -1,6 +1,6 @@
 # Plan: new menus, profile, match history, friends
 
-Last updated: 2 January 2027. Step 1 is built and tested, but not live yet.
+Last updated: 2 January 2027. Steps 1 and 2 are built and tested, but not live yet.
 
 This plan covers the game. The plan for the whole site (leaderboard, ads, skins) is `docs/PLAN.md` in the **khelowar** repository.
 
@@ -15,7 +15,7 @@ This plan covers the game. The plan for the whole site (leaderboard, ads, skins)
 ## Where we are
 
 - Login with Khelowar works. Guests can play without it.
-- Khelowar already stores every match of a logged-in player in `match_results`: mode, time, kills of real players, kills of bots, deaths, seconds played, won, finished. Nothing shows it yet.
+- Khelowar already stores every match of a logged-in player in `match_results`: mode, time, kills of real players, kills of bots, deaths, seconds played, won, finished. The profile in step 2 shows it.
 - The lobby already has 3D characters, so the new home screen can use them.
 - Modes: Quick Fight (`quick`), Round Based (`rounds`), Classic battle royale (`classic`).
 
@@ -73,15 +73,23 @@ Chosen while building, because the owner had not said otherwise:
 
 - Quick Fight and Round Based start at once. Classic waits 20 seconds for more people.
 - A match started with START ends on the home screen, not in a lobby. Voice chat is in the lobby, so for now it only works in custom rooms. The party in step 3 should bring it back for friends.
-- PROFILE opens the player's page on Khelowar until step 2 is built.
 - The coloured armbands show only during a match.
 
 ### 2. Profile and match history
 
-- [ ] Khelowar: calls that give the game a player's totals and recent matches
-- [ ] Game: profile screen with totals and a match list
-- [ ] Level worked out from XP
-- [ ] Guests see a login button here instead
+- [x] Khelowar: calls that give the game a player's totals and recent matches
+- [x] Game: profile screen with totals and a match list
+- [x] Level worked out from XP
+- [x] Guests see a login button here instead
+
+Branch: `profile` in both projects. It starts from the branches of step 1. Deploy Khelowar first and run `npm run db:setup` there, because there is a new index.
+
+Chosen while building:
+
+- K/D counts real players on both sides: no kills of bots, no deaths by bots, and no matches against bots only. Kills of bots are shown next to the other kills.
+- A match left within the first minute is not in the profile, the same rule as for XP.
+- Level 2 takes 50 XP, every next level 25 more. With at most 100 XP a day, level 10 takes about two weeks. XP comes from every game on Khelowar, so the level does too.
+- Two more things are saved per match, because they cannot be added to old matches later: the score, and how many of the deaths were by bots.
 
 ### 3. Friends and party
 

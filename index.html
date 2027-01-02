@@ -88,12 +88,12 @@ button:hover{background:#ffb257}
 #menu{display:none;padding:0;background:none;text-align:left;pointer-events:none}#menu.on{display:block}
 #menu :is(button,input,a){pointer-events:auto}#menu button{margin:0;letter-spacing:.01em}
 .hm-top{position:absolute;inset:0 0 auto 0;height:68px;padding:0 0 0 32px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;background:rgba(11,15,21,.92)}
-.hm-who{min-width:0;font-size:22px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hm-who.g{font-weight:600;color:#c3ccd5;font-size:19px}
+.hm-who{min-width:0;font-size:22px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hm-who.g{font-weight:600;color:#c3ccd5;font-size:19px}.hm-who small{margin-left:12px;font-size:19px;font-weight:700;color:#ffb75f}
 #menu .hm-logo{font-size:32px;font-weight:800;line-height:1;letter-spacing:.01em}.hm-logo span{color:var(--ac)}
 .hm-nav{display:flex;justify-content:flex-end;align-items:stretch;height:100%}
-.hm-nav a{display:flex;align-items:center;padding:0 24px;font-size:22px;font-weight:800;color:#fff;text-decoration:none}.hm-nav a[hidden]{display:none}
+#menu .nb{padding:0 24px;font-size:22px;font-weight:800;color:#fff;background:transparent}#menu .nb[hidden]{display:none}
 #menu .gear{width:68px;height:100%;padding:0;display:flex;align-items:center;justify-content:center;background:transparent;color:#fff}.gear svg{width:30px;height:30px}
-.hm-nav :is(a,button):hover{background:rgba(255,255,255,.16)!important}
+.hm-nav button:hover{background:rgba(255,255,255,.16)!important}
 .hm-play{position:absolute;left:32px;bottom:32px;width:348px;display:flex;flex-direction:column;gap:10px}
 .hm-box{background:var(--pan);padding:12px 16px 16px}.hm-box label{display:block;font-size:17px;font-weight:600;color:#c3ccd5;margin-bottom:6px}
 #name{display:block;width:100%;padding:11px 14px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.35);color:#fff;font:700 22px var(--ui);outline:0;user-select:text;-webkit-user-select:text}#name:focus{border-color:var(--ac)}#name:disabled{opacity:.5}
@@ -106,10 +106,21 @@ button:hover{background:#ffb257}
 .hm-right{position:absolute;right:32px;top:100px;width:284px;display:flex;flex-direction:column;gap:10px}
 .hm-right>*{background:var(--pan);padding:16px 18px 18px}.hm-right>[hidden]{display:none}
 .hm-right h3{font-size:26px;font-weight:800;line-height:1.05}.hm-right p{margin:10px 0 14px;font-size:18px;font-weight:600;line-height:1.3;color:#c3ccd5}
-#khLogin a{display:block;padding:13px 0;text-align:center;text-decoration:none;font-size:21px;font-weight:700;color:#14100a;background:#fff}#khLogin a:hover{background:#dfe6ec}
+#khLogin a{display:block;padding:13px 0;text-align:center;white-space:nowrap;text-decoration:none;font-size:21px;font-weight:700;color:#14100a;background:#fff}#khLogin a:hover{background:#dfe6ec}
+/* the Khelowar logo on the login buttons (src/assets/logo-mark.svg there, the triangle in the same colours so that it shows on white) */
+.kh-login::before{content:"";display:inline-block;width:1.64em;height:1.12em;margin-right:.45em;vertical-align:-.2em;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='182 222 660 452'%3E%3Cdefs%3E%3ClinearGradient id='b' gradientUnits='userSpaceOnUse' x1='230' y1='250' x2='790' y2='640'%3E%3Cstop offset='0' stop-color='%2305d8ff'/%3E%3Cstop offset='0.1' stop-color='%2307ccfa'/%3E%3Cstop offset='0.21' stop-color='%230e95f8'/%3E%3Cstop offset='0.33' stop-color='%231670f8'/%3E%3Cstop offset='0.42' stop-color='%232c5af9'/%3E%3Cstop offset='0.52' stop-color='%235545f8'/%3E%3Cstop offset='0.62' stop-color='%237d30f5'/%3E%3Cstop offset='0.72' stop-color='%23961ff6'/%3E%3Cstop offset='0.82' stop-color='%23b114f5'/%3E%3Cstop offset='0.95' stop-color='%23d710ee'/%3E%3Cstop offset='1' stop-color='%23e20aec'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='none' stroke='url(%23b)' stroke-width='42' stroke-linejoin='round' d='M512.1 275L414 275L402 258Q390 240 366 246L296 268Q254 282 243 326L212 500Q200 560 222 606Q232 628 254 638L276 648Q304 660 322 634L384 544Q396 528 416 528L608.3 528Q628.3 528 640.3 544L702.3 634Q720.3 660 748.3 648L770.3 638Q792.3 628 802.3 606Q824.3 560 812.3 500L781.3 326Q770.3 282 728.3 268L658.3 246Q634.3 240 622.3 258L610.3 275Z'/%3E%3Cpath d='M460 346Q460 324 480 333L588 389Q604 398 588 407L480 463Q460 472 460 450Z' fill='url(%23b)'/%3E%3Cpath d='M335 342V450M281 396H389' stroke='url(%23b)' stroke-width='40'/%3E%3Cg fill='url(%23b)'%3E%3Ccircle cx='697' cy='349' r='24'/%3E%3Ccircle cx='697' cy='443' r='24'/%3E%3Ccircle cx='650' cy='396' r='24'/%3E%3Ccircle cx='744' cy='396' r='24'/%3E%3C/g%3E%3C/svg%3E") center/contain no-repeat}
 #online h3{font-size:20px}#online p{margin:4px 0 0;overflow-wrap:anywhere}
 #menu #customBtn{position:absolute;right:32px;bottom:32px;width:284px;padding:12px 16px 14px;text-align:left;background:var(--pan);color:#fff}#menu #customBtn:hover{background:#26313d}
 #customBtn b{display:block;font-size:24px;font-weight:800;line-height:1.2}#customBtn small{display:block;font-size:18px;font-weight:600;color:#c3ccd5}
+/* ---- profile: level, totals, matches ---- */
+.pf{flex:1;min-height:0;display:flex;flex-direction:column;gap:16px;max-width:1180px;width:100%}
+.pf-lv{display:flex;align-items:center;gap:16px;font-size:20px;font-weight:600;color:#c3ccd5}.pf-lv b{font-size:26px;font-weight:800;color:#ffb75f}.pf-lv i{flex:0 1 320px;height:10px;background:rgba(255,255,255,.16)}.pf-lv i>u{display:block;height:100%;background:var(--ac)}
+.pf-st{display:grid;grid-template-columns:repeat(6,1fr);margin:0;background:#18202a}.pf-st>div{display:flex;flex-direction:column;padding:14px 18px 16px;border-left:1px solid var(--line)}.pf-st>div:first-child{border-left:0}
+.pf-st dt{font-size:18px;font-weight:600;color:#c3ccd5}.pf-st dd{margin:0;font-size:36px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}.pf-st dd small{display:block;min-height:1.2em;font-size:16px;font-weight:600;line-height:1.2;color:var(--dim)}
+.pf-list{flex:1;min-height:0;overflow:auto;background:#18202a;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.3) transparent}.pf-list:focus-visible{outline:2px solid var(--ac)}
+.pf-list table{width:100%;border-collapse:collapse;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}.pf-list th{position:sticky;top:0;background:#222d39;padding:9px 14px;font-size:17px;font-weight:600;color:#c3ccd5;text-align:left}
+.pf-list td{padding:9px 14px 10px;border-top:1px solid var(--line);vertical-align:top;line-height:1.2}.pf-list small{display:block;font-size:16px;font-weight:600;color:var(--dim)}.pf-list .n{text-align:right}.pf-list :is(th,td):first-child{border-left:4px solid transparent}.pf-list .win td:first-child{border-left-color:#7fd487;color:#9be5a2}
+.pf-msg{padding:34px 26px;font-size:21px;font-weight:600;color:#dbe3ea}.pf-msg a,.pf .wide{display:inline-block;margin-top:16px;padding:12px 26px;font-size:20px;font-weight:700;color:#14100a;background:#fff;text-decoration:none}.pf-msg a:hover,.pf .wide:hover{background:#dfe6ec}.pf .more{display:block;width:100%;padding:13px;font-size:19px;font-weight:700;color:#fff;background:rgba(255,255,255,.1)}.pf .more:hover{background:rgba(255,255,255,.2)}
 /* ---- choose a mode, settings ---- */
 body[data-state="ended"] #prot{visibility:hidden}
 body:has(.sheet.on) #menu,body:has(.sheet.on) #pause{visibility:hidden}
@@ -323,13 +334,15 @@ body[data-state=lobby] #lobby{display:block}
   .lb-bottom{bottom:10px;padding:0 10px;gap:5px}#lobby :is(#startBtn,#joinBtn){font-size:23px;padding:9px 20px;min-width:min(210px,100%)}#lbWait{font-size:13px}
 }
 @media (pointer:coarse),(max-height:560px){
-  .hm-top{height:48px;padding-left:max(16px,env(safe-area-inset-left))}.hm-who{font-size:18px}.hm-who.g{font-size:15px}#menu .hm-logo{font-size:23px}.hm-nav a{font-size:17px;padding:0 14px}#menu .gear{width:52px}.gear svg{width:24px;height:24px}
+  .hm-top{height:48px;padding-left:max(16px,env(safe-area-inset-left))}.hm-who{font-size:18px}.hm-who.g{font-size:15px}.hm-who small{margin-left:8px;font-size:15px}#menu .hm-logo{font-size:23px}#menu .nb{font-size:17px;padding:0 14px}#menu .gear{width:52px}.gear svg{width:24px;height:24px}
   .hm-play{left:max(16px,env(safe-area-inset-left));bottom:12px;width:260px;gap:6px}.hm-box{padding:6px 8px 8px}.hm-box label{font-size:14px;margin-bottom:3px}#name{padding:7px 10px;font-size:17px}
   .mb-pic{display:none}.mb-row{padding:8px 12px}.mb-row b{font-size:23px}.mb-row small{font-size:15px}.mb-row i{font-size:15px;padding:6px 11px}#menu #goBtn{height:56px;font-size:29px}#status{font-size:15px;padding:4px 10px 5px}
   .hm-right{right:max(16px,env(safe-area-inset-right));top:60px;width:190px;gap:6px}.hm-right>*{padding:8px 12px 10px}#khLogin :is(h3,p),#online p{display:none}#khLogin{padding:0;background:none}#khLogin a{padding:11px 0;font-size:17px}#online h3{font-size:16px}
   #menu #customBtn{right:max(16px,env(safe-area-inset-right));bottom:12px;width:190px;padding:11px 14px}#customBtn b{font-size:19px}#customBtn small{display:none}
   .sheet{padding:10px max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left))}.sh-head{margin-bottom:10px}.sheet h2{font-size:28px}.sheet .done{padding:9px 28px;font-size:19px}.sheet{overflow:auto;touch-action:pan-y}
   .mcards{grid-template-columns:repeat(3,1fr);gap:10px}.mcard i{height:13vh}.mcard span{padding:9px 11px 11px;gap:3px;font-size:14px}.mcard b{font-size:21px}.mopts{margin-top:12px;gap:8px 24px}.mopts>div>span{font-size:14px;margin-bottom:4px}.pick button{min-width:84px;padding:10px 14px;font-size:16px}
+  .pf{gap:8px}.pf-lv{gap:10px;font-size:15px}.pf-lv b{font-size:19px}.pf-lv i{height:7px;flex-basis:180px}.pf-st>div{padding:6px 10px 7px}.pf-st dt{font-size:14px}.pf-st dd{font-size:23px}.pf-st dd small{font-size:13px}
+  .pf-list{flex:none;overflow:visible}.pf-list table{font-size:16px}.pf-list th{position:static;padding:5px 9px;font-size:14px}.pf-list td{padding:6px 9px 7px}.pf-list small{font-size:14px}.pf-msg{padding:16px 14px;font-size:17px}
   .set-in{gap:12px}.set-tabs{width:116px}.set-tabs button{padding:11px 12px;font-size:17px}.set-pg{padding:2px 14px 8px;touch-action:pan-y}.sens{min-height:54px;padding:6px 0;font-size:17px}.sens small{font-size:14px}.sens .pick button{min-width:72px;padding:9px 12px;font-size:16px}
 }
 /* ---- touch controls ---- */
@@ -438,7 +451,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
 
 <div id="menu" class="screen on">
   <header class="hm-top"><div class="hm-who g" id="hmWho"></div><h1 class="hm-logo">MINI <span>TDM</span></h1>
-    <nav class="hm-nav" aria-label="Menu"><a id="acctLink" target="_blank" rel="noopener" hidden>PROFILE</a><button class="gear" data-open-settings aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-width="3.4" stroke-dasharray="3.534 3.534"/><circle cx="12" cy="12" r="6.2" stroke-width="2.6"/></svg></button></nav></header>
+    <nav class="hm-nav" aria-label="Menu"><button class="nb" id="pfBtn" hidden>PROFILE</button><button class="gear" data-open-settings aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-width="3.4" stroke-dasharray="3.534 3.534"/><circle cx="12" cy="12" r="6.2" stroke-width="2.6"/></svg></button></nav></header>
   <div class="hm-play">
     <div id="status" role="status"></div>
     <div class="hm-box" id="guest"><label for="name">Your name</label><input id="name" type="text" maxlength="14" placeholder="Player" autocomplete="off" spellcheck="false"></div>
@@ -446,13 +459,15 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
     <button id="goBtn">START</button>
   </div>
   <div class="hm-right">
-    <section id="khLogin" hidden><h3>Save your matches and earn XP</h3><p>Log in with your Google account. Your name stays yours, and every match counts.</p><a href="/auth/login">Login with Khelowar</a></section>
+    <section id="khLogin" hidden><h3>Save your matches and earn XP</h3><p>Log in with your Google account. Your name stays yours, and every match counts.</p><a class="kh-login" href="/auth/login">Login with Khelowar</a></section>
     <section id="online" hidden></section>
   </div>
   <button id="customBtn"><b>Custom room</b><small>Play with friends, pick the map, weapons and teams</small></button>
 </div>
 
 <div id="modes" class="screen sheet" role="dialog" aria-label="Choose a mode"><div class="sh-head"><h2>Choose a mode</h2><button class="done" id="modesDone">DONE</button></div><div class="mcards" id="modeCards"></div><div class="mopts" id="modeOpts"></div></div>
+
+<div id="profile" class="screen sheet" role="dialog" aria-label="Profile"><div class="sh-head"><h2 id="pfName">Profile</h2><button class="done" id="pfDone">DONE</button></div><div class="pf" id="pfIn"></div></div>
 
 <div id="settings" class="screen sheet" role="dialog" aria-label="Settings"><div class="sh-head"><h2>Settings</h2><button class="done" id="setDone">DONE</button></div>
   <div class="set-in">
@@ -472,6 +487,7 @@ button.tb.down,button.tb.on{background:rgba(255,157,46,.75);color:#111}
     </div>
     <div class="set-pg" data-page="account" hidden>
       <div class="sens"><span><span id="acctName"></span><small>Logged in with Khelowar</small></span><button id="acctOut" class="plain">Log out</button></div>
+      <div class="sens"><span>Gamer name<small>Change it on your Khelowar profile, then log in here again</small></span><a id="acctLink" target="_blank" rel="noopener">Open Khelowar</a></div>
     </div>
   </div>
 </div>
