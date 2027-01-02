@@ -10,8 +10,10 @@ const { clamp, angDiff, hasLOS, resolve, groundAt, findPath, worldShot, rayWorld
 
 try { process.loadEnvFile(path.join(__dirname, '.env')); } catch (e) {}       // optional settings (Node 20.12 or newer); what is already set in the environment wins
 const khelowar = require('./khelowar.js')(process.env.KHELOWAR_KEY);          // Login with Khelowar; off without a key
+const party = require('./party.js')({ khelowar, places });               // friends and parties of the players who are logged in
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const SPAWN_PROT = 5;                                           // seconds nobody can hurt you after (re)spawning
+const HOLD = 60, PARTY_WAIT = 15;                                // a party: how long places are kept for the others while their map loads, and how long a new match waits for them
 const REJOIN_GRACE = 90;                                         // seconds your seat (team, kills, deaths) is kept after a reload / dropped connection
 const TEAM_SIZE = 4, MAX_HUMANS = 8, TARGET = 30, MATCH_TIME = 300, INTERMISSION = 12;
 const MAX_ROOMS = parseInt(process.env.MAX_ROOMS, 10) || 6;      // each room runs its own 30 Hz simulation + bots, so cap them for small servers
@@ -105,6 +107,13 @@ const httpsServer = TLS ? require('https').createServer(TLS, handler) : null;
 const wss = new WebSocketServer({ noServer: true, maxPayload: 16384 });      // 16 KB: voice-chat signalling (SDP) is a few KB
 for (const sv of [server, httpsServer]) if (sv) sv.on('upgrade', (req, sock, head) => wss.handleUpgrade(req, sock, head, ws => wss.emit('connection', ws, req)));
 
+/* what the players with an account are doing now (for their friends and their party) */
+function places() {
+  save(); const m = new Map();
+  for (const ws of wss.clients) { const c = ws.conn; if (c && c.acct && c.room) m.set(c.acct.id, !c.room.auto ? 'room' : c.room.state === 'lobby' ? 'waiting' : 'match'); }
+  return m;
+}
+
 /* ================= STATE ================= */
 /* The game logic below works on the "current room". enter(room) loads that room's state into these module variables and save() stores
    it back, so every function (bots, combat, grenades...) stays room-agnostic. All entry points run inside inRoom(room, fn). */
@@ -112,7 +121,7 @@ const rooms = new Map(); let nextRoomId = 1, R = null;
 let ents = [], T = 0, state = 'lobby', matchLeft = MATCH_TIME, endT = 0, score = [0, 0], grenades = [], loadout = [];
 let nextId = 1, joinCounter = 0, nextGid = 1;
 function mkRoom(name) {
-  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: PICKABLE.slice(), leaderId: -1, bots: true, marks: true, map: MAP_IDS[0], res: new Map(), matchNo: 0, matchId: '', matchT0: 0, gone: [], auto: false, wait: 0, closing: false,   // auto = made by START on the home screen: no leader, begins by itself after `wait` seconds, closes after the match
+  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: PICKABLE.slice(), leaderId: -1, bots: true, marks: true, map: MAP_IDS[0], res: new Map(), matchNo: 0, matchId: '', matchT0: 0, gone: [], auto: false, wait: 0, closing: false, hold: new Map(), soon: false,   // auto = made by START on the home screen: no leader, begins by itself after `wait` seconds, closes after the match · hold = places kept for the rest of a party: account id -> { team, until } · soon = begins as soon as the whole party is here
       // gone = people who left the running match for good (for the result sent to Khelowar) · loadout = weapons the leader enabled; map = which map the match is played on
     mode: 'quick', size: 4, round: 0, phase: 'live', phaseT: 0, roundEnd: 0, loot: [], smokes: [], fires: [], zone: null, intel: perTeam(() => new Map()), claim: new Map(), sq: perTeam(() => null), radarT: 0, nadeT: perTeam(() => -99), plane: null, rank: new Map(), brT: 0 };       // intel / claim / sq = what the bots know, their camping spots, their squad plans · mode: 'quick' | 'rounds' | 'classic' (see the top)
 }
@@ -1510,6 +1519,7 @@ const statsOf = e => ({ acct: e.acct, team: e.team, kills: e.kills, botKills: e.
 function reportMatch(ended) {                                    // ended = false: everybody left, so the match was given up
   const all = [...humans().filter(e => playedFor(e) > 0).map(statsOf), ...[...R.res.values()].filter(r => r.matchNo === R.matchNo && r.stats).map(r => ({ ...r.stats, stayed: false })), ...R.gone];
   const id = R.matchId, length = Math.round(T - R.matchT0); R.matchId = ''; R.gone = []; if (!id || !khelowar.on) return;
+  party.played(all.filter(p => p.acct).map(p => p.acct));
   const won = t => (br() ? R.rank.get(t) === 1 : ended && score[t] > score[1 - t]);
   const mine = new Map();                                        // one line per account, also for somebody who left and came back
   for (const p of all) if (p.acct) { const o = mine.get(p.acct.id); if (!o) mine.set(p.acct.id, { ...p }); else { for (const k of ['kills', 'botKills', 'hs', 'dmg', 'deaths', 'botDeaths', 'seconds']) o[k] += p[k]; o.stayed = o.stayed || p.stayed; } }
@@ -1549,7 +1559,7 @@ function endMatch() {
 /* what somebody who watches this bot sees: it aims down the sights at an enemy it can see and that is not right in front of it (1 = third person, 2 = aiming, 4.. = grenade in the hand; people send theirs) */
 const botView = b => b.visible && b.target && b.reactT <= 0 && !WBY[b.weapon]?.melee && !b.knocked && !b.air && b.speed < 5.5 && Math.hypot(b.target.x - b.x, b.target.z - b.z) > (b.weapon === 'sniper' ? 12 : 16) ? 2 : 0;
 function tick(dt) {
-  if (state === 'lobby') { if (R.auto && !R.closing && humans().length && (R.wait -= dt) <= 0) startMatch(); return; }
+  if (state === 'lobby') { if (R.auto && !R.closing && humans().length) { const all = !dropHolds(); if (((R.wait -= dt) <= 0 && (all || R.wait < -5)) || (R.soon && all)) startMatch(); } return; }          // (a party that is still on its way gets 5 seconds more)
   if (!players().length) { if (!humans().length && R.res.size) return; toLobby(); return; }     // nobody left but someone may be reconnecting: freeze the match for a while
   // (otherwise: everybody left the match, so it ends; the room and anyone in its lobby stay)
   T += dt;
@@ -1627,13 +1637,22 @@ setInterval(() => {
   }
 }, 2000);
 
+/* people in each team, with the places kept for somebody who is coming (call inside inRoom) */
+function teamCount() { const cnt = teams().map(() => 0); for (const h of [...humans(), ...R.res.values(), ...R.hold.values()]) if (h.team in cnt) cnt[h.team]++; return cnt; }
+function dropHolds() { const now = Date.now(); for (const [id, h] of R.hold) if (h.until < now) R.hold.delete(id); return R.hold.size; }
+/* a team where n people who belong together all fit, or -1: the emptier one of two, in Classic a squad that has people already if it still has room */
+function teamFor(n) {
+  const cnt = teamCount(), fits = teams().filter(t => cnt[t] + n <= teamSize()); if (!fits.length) return -1;
+  return br() ? fits.find(t => cnt[t] > 0) ?? fits[0] : fits.sort((a, b) => cnt[a] - cnt[b])[0];
+}
 /* join `conn` to `room` (call inside inRoom). Returns false when the room is full.
    `rec` = the seat this browser held before a reload / dropped connection: it gets the same team, kills and deaths back. */
 function joinRoom(conn, room, asLeader, rec) {
-  if (!rec && humans().length + R.res.size >= MAX_HUMANS) { conn.ws.send(JSON.stringify({ type: 'err', text: 'That room is full' })); return false; }
+  dropHolds(); const held = conn.acct && R.hold.get(conn.acct.id); if (held) R.hold.delete(conn.acct.id);
+  if (!rec && !held && humans().length + R.res.size + R.hold.size >= MAX_HUMANS) { conn.ws.send(JSON.stringify({ type: 'err', text: 'That room is full' })); return false; }
   let name = rec && !conn.acct ? rec.name : conn.name; const taken = new Set(ents.map(e => e.name)), base = name; let k = 2; while (taken.has(name)) name = base.slice(0, 11) + k++;
-  const cnt = teams().map(() => 0); for (const h of [...humans(), ...R.res.values()]) if (h.team in cnt) cnt[h.team]++;
-  const me = mkEnt(name, rec && rec.team < cnt.length ? rec.team : freeTeam(cnt), false); me.ws = conn.ws; me.acct = conn.acct; me.since = T; me.away = state === 'ended'; ents.push(me);   // the team with fewer people (Blue when equal), in Classic the first squad with room; it can be changed in the lobby
+  const cnt = teamCount(), old = rec || held;
+  const me = mkEnt(name, old && old.team < cnt.length ? old.team : freeTeam(cnt), false); me.ws = conn.ws; me.acct = conn.acct; me.since = T; me.away = state === 'ended'; ents.push(me);   // the team with fewer people (Blue when equal), in Classic the first squad with room; it can be changed in the lobby
   if (rec) {
     me.join = rec.join;
     if (rec.matchNo === R.matchNo) { me.kills = rec.kills; me.deaths = rec.deaths; if (rec.stats) { me.botKills = rec.stats.botKills; me.botDeaths = rec.stats.botDeaths; me.hs = rec.stats.hs; me.dmg = rec.stats.dmg; me.played = rec.stats.seconds; } if (loadout.includes(rec.weapon)) me.weapon = rec.weapon; }
@@ -1679,13 +1698,31 @@ function removeMember(conn, keepSeat) {
 /* ---- START on the home screen: into a room of this mode that has a place left, or into a new one. Only rooms made by START: a custom room belongs to its leader ---- */
 function quickPlay(conn, m) {
   const M = (typeof m.mode === 'string' && MODE[m.mode]) || MODES[0], map = M.maps.includes(m.map) ? m.map : null, size = M.sizes.includes(m.size) ? m.size : M.sizes[M.sizes.length - 1];
-  save(); const count = r => r.ents.filter(e => !e.bot).length + r.res.size;
-  const open = [...rooms.values()].filter(r => r.auto && !r.closing && r.mode === M.id && r.size === size && (!map || r.map === map) && count(r) < MAX_HUMANS &&
+  const no = text => conn.ws.send(JSON.stringify({ type: 'err', text }));
+  save(); const mine = conn.acct && [...rooms.values()].find(r => r.hold.has(conn.acct.id) && !r.closing && r.state !== 'ended');          // the leader of your party kept a place for you
+  if (mine) { inRoom(mine, () => { if (joinRoom(conn, mine, false) && state === 'lobby' && humans().length >= MAX_HUMANS) startMatch(); }); return; }
+  if (m.party) return no('Your party is not looking for a match any more.');
+  const g = conn.acct && party.group(conn.acct.id), ids = g && g.ids ? g.ids : [], n = 1 + ids.length; if (g && g.error) return no(g.error);
+  if (n > (M.br ? size : TEAM_SIZE)) return no(`Your party of ${n} is too big for this team size.`);
+  const take = room => {                                         // you and everybody in your party, in one team (call inside inRoom)
+    const team = teamFor(n), until = Date.now() + HOLD * 1000; if (team < 0) return false;
+    if (ids.length) for (const id of [conn.acct.id, ...ids]) R.hold.set(id, { team, until });
+    if (!joinRoom(conn, room, !humans().length)) return false;
+    if (ids.length && state === 'lobby') R.wait = Math.max(R.wait, 6);
+    party.go(conn.acct && conn.acct.id, ids, { mode: R.mode, size: R.size, map: R.map }); return true;
+  };
+  const count = r => r.ents.filter(e => !e.bot).length + r.res.size + r.hold.size;
+  const open = [...rooms.values()].filter(r => r.auto && !r.closing && r.mode === M.id && r.size === size && (!map || r.map === map) && count(r) + n <= MAX_HUMANS && inRoom(r, () => teamFor(n)) >= 0 &&
     (r.state === 'lobby' || (r.state === 'playing' && M.late && (M.oneLife || r.matchLeft > 45)))).sort((a, b) => count(b) - count(a))[0];          // the fullest one first, so people meet each other
-  if (open) { inRoom(open, () => { if (joinRoom(conn, open, false) && state === 'lobby' && humans().length >= MAX_HUMANS) startMatch(); }); if (conn.room) return; }
-  if (rooms.size >= MAX_ROOMS) { conn.ws.send(JSON.stringify({ type: 'err', text: `All ${MAX_ROOMS} rooms are in use right now. Try again in a few minutes.` })); return; }
-  const room = mkRoom(M.name); Object.assign(room, { auto: true, mode: M.id, size, map: map || (M.maps.includes(m.show) ? m.show : M.maps[0]), wait: M.wait }); rooms.set(room.id, room);      // show = the map the player has on the home screen: its files are there already
-  inRoom(room, () => { if (!joinRoom(conn, room, true)) rooms.delete(room.id); else if (!room.wait) startMatch(); });
+  if (open) { inRoom(open, () => { if (take(open) && state === 'lobby' && humans().length >= MAX_HUMANS) startMatch(); }); if (conn.room) return; }
+  if (rooms.size >= MAX_ROOMS) return no(`All ${MAX_ROOMS} rooms are in use right now. Try again in a few minutes.`);
+  const room = mkRoom(M.name); Object.assign(room, { auto: true, mode: M.id, size, map: map || (M.maps.includes(m.show) ? m.show : M.maps[0]), wait: M.wait || (ids.length ? PARTY_WAIT : 0), soon: !M.wait }); rooms.set(room.id, room);      // show = the map the player has on the home screen: its files are there already
+  inRoom(room, () => { if (!take(room)) rooms.delete(room.id); else if (!room.wait) startMatch(); });
+}
+/* the leader of a party pressed CANCEL: the others stop looking too */
+function callBack(room, ids) {
+  for (const id of ids) room.hold.delete(id);
+  for (const ws of wss.clients) if (ws.conn && ws.conn.room === room && ws.conn.acct && ids.includes(ws.conn.acct.id)) { removeMember(ws.conn); if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'home' })); }
 }
 /* the match of a START room is over: everybody goes back to the home screen */
 function closeRoom(room) {
@@ -1694,12 +1731,13 @@ function closeRoom(room) {
 }
 
 wss.on('connection', (ws, req) => {
-  const conn = { ws, acct: khelowar.player(req), name: null, room: null, me: null }; ws.conn = conn;
   ws.lastPong = Date.now(); ws.rtt = null;
   ws.on('pong', data => {
     const now = Date.now(), sent = +String(data); ws.lastPong = now;
     if (Number.isFinite(sent) && sent > 0 && now >= sent) { const s = Math.min((now - sent) / 1000, 2); ws.rtt = ws.rtt == null ? s : ws.rtt + (s - ws.rtt) * 0.3; }
   });
+  if (req.url.split('?')[0] === '/party') return party.connect(ws, req);          // the quiet connection for friends and parties
+  const conn = { ws, acct: khelowar.player(req), name: null, room: null, me: null }; ws.conn = conn;
   ws.on('message', (raw, isBinary) => {
     if (isBinary) {                                           // the only binary message: your position, 30 a second (see packSt in shared.js)
       if (!conn.room || !conn.me) return;
@@ -1738,7 +1776,7 @@ wss.on('connection', (ws, req) => {
       }
       return;
     }
-    if (m.type === 'leave_room' || (m.type === 'leave_game' && conn.room.auto)) { removeMember(conn); ws.send(JSON.stringify(roomsMsg())); return; }
+    if (m.type === 'leave_room' || (m.type === 'leave_game' && conn.room.auto)) { const room = conn.room; removeMember(conn); if (room.auto && room.state === 'lobby' && conn.acct) callBack(room, party.followers(conn.acct.id)); ws.send(JSON.stringify(roomsMsg())); return; }
     inRoom(conn.room, () => roomMsg(conn, m));
   });
   ws.on('close', () => { if (conn.room) removeMember(conn, true); });

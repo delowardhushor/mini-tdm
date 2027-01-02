@@ -20,6 +20,11 @@ on an older version set the variable some other way. `.env` is in `.gitignore`: 
 Khelowar keeps all of it; the game's server asks for it with its key (`/auth/profile`). K/D leaves out bots on both sides: their kills and the deaths they cause.
 A match left within the first minute is not counted.
 
+**Friends** also need a login. Add somebody by their gamer name, or with one press after you were in the same match; they have to accept. Khelowar keeps the friend list.
+The home screen shows who is online. *Invite* asks a friend into your **party** (4 players at most), and they then stand next to you.
+Only the party's leader picks the mode and presses START. Everybody goes into the same match and the same team. A party of 3 or 4 cannot choose Solo or Duo in Classic.
+START waits until the whole party is out of its last match. If the leader presses CANCEL, everybody is back on the home screen. A party has no voice chat yet.
+
 ## How it plays
 * **Home screen:** your soldier, the chosen mode and **START**. *Change* opens the modes: one card each, with the map or the team size under them. The browser remembers your choice.
   **START** puts you in a match of that mode that still has a free place, or makes a new one; bots fill the rest. Quick Fight and Round Based begin at once, Classic first waits 20 seconds for more people. After the match everybody is back on the home screen.
@@ -110,7 +115,8 @@ same network (guest Wi-Fi often isolates devices).
 
 ## Files
 * `server.js` – HTTP + WebSocket server, lobby/leader, bots, lag-compensated hit validation, match flow, the Round Based and Classic modes (medkits, knock/revive; plane, loot, zone, squads)
-* `khelowar.js` – Login with Khelowar: the login, its cookie and sending match results. It knows nothing about this game, so it can be copied into other Node.js games
+* `khelowar.js` – Login with Khelowar: the login, its cookie and sending match results, and asking for profiles and friends. It knows nothing about this game, so it can be copied into other Node.js games
+* `party.js` – friends and parties: who is online, invitations, and telling the party where its leader went. Parties are only kept in memory, so a restart of the server ends them
 * `shared.js` – maps (Depot, Snow Valley) + terrain height grid, collision, raycasts, pathfinding (used by both server and browser)
 * `map-stmartin.js` – the layout of Saint Martin (terrain, houses, loot spots, plants); used by server and browser. `island.js` – how it is drawn: ground, sea, sky, houses, palms, grass, boats, plus the plane and the parachute
 * `shapes.js` – the measured shapes of the scanned rocks and cars, of the boats and props of Saint Martin (table, bench, van, tank, nets, coconuts, lounger) and the trunks of all trees, made by `node tools/build-shapes.mjs` (run it again after changing one of those models or a tree in `island.js`). Bullets, lines of sight and the camera use them; bodies still walk against plain boxes (for a tree: as wide as its trunk)

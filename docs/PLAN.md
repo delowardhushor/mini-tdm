@@ -1,6 +1,6 @@
 # Plan: new menus, profile, match history, friends
 
-Last updated: 2 January 2027. Steps 1 and 2 are built and tested, but not live yet.
+Last updated: 2 January 2027. Steps 1, 2 and 3 are built and tested, but not live yet.
 
 This plan covers the game. The plan for the whole site (leaderboard, ads, skins) is `docs/PLAN.md` in the **khelowar** repository.
 
@@ -72,7 +72,7 @@ Still to do before this is live:
 Chosen while building, because the owner had not said otherwise:
 
 - Quick Fight and Round Based start at once. Classic waits 20 seconds for more people.
-- A match started with START ends on the home screen, not in a lobby. Voice chat is in the lobby, so for now it only works in custom rooms. The party in step 3 should bring it back for friends.
+- A match started with START ends on the home screen, not in a lobby. Voice chat is in the lobby, so for now it only works in custom rooms.
 - The coloured armbands show only during a match.
 
 ### 2. Profile and match history
@@ -93,9 +93,27 @@ Chosen while building:
 
 ### 3. Friends and party
 
-- [ ] Khelowar: friend requests and friend lists
-- [ ] Game: who is online, invites, adding someone after a match
-- [ ] Party: friends stand next to you on the home screen, and START takes everyone into the same match and team
+- [x] Khelowar: friend requests and friend lists
+- [x] Game: who is online, invites, adding someone after a match
+- [x] Party: friends stand next to you on the home screen, and START takes everyone into the same match and team
+
+Branch: `friends` in both projects. It starts from the branches of step 2. Deploy Khelowar first and run `npm run db:setup` there, because there is a new index.
+
+Agreed with the owner before building:
+
+- Friends are added by gamer name or after a match together. The other player has to accept.
+- A party has at most 4 players, one team. With 3 or 4 players, Solo and Duo in Classic are off.
+- Only the leader presses START, and everybody goes in. There is no "Ready" button.
+- No voice chat in the party yet. Today's voice chat works only on one Wi-Fi network. Over the internet it needs a relay server (TURN), which costs money.
+
+Chosen while building:
+
+- The leader cannot start while somebody of the party is still in a match.
+- A player who loses the connection, or reloads the page, keeps the place in the party for 20 seconds.
+- An invitation is valid for one minute.
+- A player who was declined is not told so.
+- At most 200 friends and 50 open requests per player.
+- Parties are kept in the memory of the game server. A restart ends them; friends stay.
 
 ### 4. 3D characters to choose from
 

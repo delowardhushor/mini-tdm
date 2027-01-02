@@ -5,6 +5,7 @@
      const who = khelowar.player(req);                 // { id, name } or null. Also works with the request of a WebSocket connection
      khelowar.sendMatch({ match, mode, players });     // after a match: resolves to [{ id, xp }]
    In the browser, GET /auth/profile gives the player's own level, totals and matches in this game (?mode= for one mode, ?before= for older ones).
+     khelowar.friends(id, { do, name });               // the player's friends and requests, after changing something if `do` is given. null = no answer
    The key comes from the game's page in the Khelowar admin panel. Without a key everything here is off and the game works as before.
    KHELOWAR_URL is only for testing with a hub on your own computer. */
 const crypto = require('crypto');
@@ -92,6 +93,10 @@ module.exports = function khelowar(key, hub = process.env.KHELOWAR_URL || 'https
     console.log('  Khelowar could not be reached, a match result was lost'); return [];
   }
 
+  async function friends(id, change) {
+    try { const r = await call('/api/games/friends', { id, ...change }); return r.ok ? await r.json() : null; } catch (e) { return null; }
+  }
+
   /* say hello at the start: this tells the hub that the login works here, and tells you whether the key is right */
   async function check() {
     for (let told = false; ; await wait(60000)) {
@@ -105,5 +110,5 @@ module.exports = function khelowar(key, hub = process.env.KHELOWAR_URL || 'https
   }
   if (on) check();
 
-  return { on, handle, player, sendMatch };
+  return { on, handle, player, sendMatch, friends };
 };

@@ -203,7 +203,10 @@ let mmImg = null;
 const choice = { mode: S.MODE.classic ? 'classic' : S.MODES[0].id, size: 4, map: 'any' };
 try { const o = JSON.parse(localStorage.getItem('tdm_pick') || 'null'); if (o && S.MODE[o.mode]) { choice.mode = o.mode; if ([1, 2, 4].includes(o.size)) choice.size = o.size; if (S.MAP_INFO[o.map]) choice.map = o.map; } } catch (e) {}
 const anyMap = {}; for (const m of S.MODES) anyMap[m.id] = m.maps[Math.random() * m.maps.length | 0];
-const homeMap = () => S.MODE[choice.mode].maps.includes(choice.map) ? choice.map : anyMap[choice.mode];
+/* your party (see "friends and party" below). Somebody in the party of another player sees and plays what the leader chose */
+const PT = { ws: null, tries: 0, t: 0, off: false, friends: null, ok: 1, asks: [], sent: [], met: [], members: [], choice: null, invites: [], go: null, sure: '', note: 0 };
+const ptMe = () => PT.members.find(m => m.me), follows = () => !!ptMe() && !ptMe().lead, pick = () => follows() && PT.choice && S.MODE[PT.choice.mode] ? PT.choice : choice;
+const homeMap = (c = pick()) => S.MODE[c.mode].maps.includes(c.map) ? c.map : S.MODE[c.mode].maps.includes(c.show) ? c.show : anyMap[c.mode];
 const mapName = id => S.MAP_INFO[id].name.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 setMapId(homeMap());
 
@@ -386,6 +389,7 @@ function buildClips(A) {
     clip.userData = { loop: !!c.loop, speed: c.speed || 0 }; return clip;
   });
 }
+let modelDone = false;
 const modelReady = new Promise(res => {
   try {
     Assets.load(new THREE.GLTFLoader(), 'vendor/Soldier.glb').then(g => {
@@ -956,8 +960,8 @@ function updateLobby(dt) {
   for (const c of lobbyChars.values()) { c.char.update(dt, 0, true); c.char.aim(0); }
   if (camera.fov !== 46) { camera.fov = 46; camera.updateProjectionMatrix(); }
   const isl = lobbyStage(), inLobby = state === 'lobby'; if (!isl && warm <= 0 && world) world.visible = false; if (warm > 0) { world.visible = true; if (!isl) stage.visible = false; if (--warm === 0) { if (!isl) world.visible = false; stage.visible = true; const f = warmDone; warmDone = null; if (f) f(); } else if (!isl) { camera.position.set(0, S.heightAt(0, S.spawnZ) + 4, S.spawnZ); camera.lookAt(0, 1, 0); updateSun(); return; } }
-  const L = $('lobby').querySelector('.lb-left').getBoundingClientRect(), Rr = $('lobby').querySelector('.lb-right').getBoundingClientRect(), l = inLobby ? L.right : 0, r = inLobby ? Rr.left : innerWidth, free = Math.max(120, r - l);          // (only the lobby has panels on both sides)
-  const need = !inLobby || lobby.players.length < 2 ? 2.0 : 1.9 + lobbyWide * 2, half = Math.tan(23 * Math.PI / 180), dist = Math.max(5.0, need / (2 * half * free / innerHeight)), shift = ((innerWidth - l - r) / 2) / innerHeight * 2 * half * dist;      // the middle of the free space, not of the window
+  const L = $('lobby').querySelector('.lb-left').getBoundingClientRect(), Rr = $('lobby').querySelector('.lb-right').getBoundingClientRect(), team = !inLobby && lobbyWide > 0.1, l = inLobby ? L.right : team ? document.querySelector('.hm-play').getBoundingClientRect().right : 0, r = inLobby ? Rr.left : team ? document.querySelector('.hm-right').getBoundingClientRect().left : innerWidth, free = Math.max(120, r - l);          // (alone on the home screen: in the middle of the window)
+  const need = lobbyWide < 0.1 || (inLobby && lobby.players.length < 2) ? 2.0 : 1.9 + lobbyWide * 2, half = Math.tan(23 * Math.PI / 180), dist = Math.max(5.0, need / (2 * half * free / innerHeight)), shift = ((innerWidth - l - r) / 2) / innerHeight * 2 * half * dist;      // the middle of the free space, not of the window
   _lc.set(shift + Math.sin(lobbyT * 0.25) * 0.35, 1.45, dist); _ll.set(shift, 0.95, 0);
   if (isl) { stage.updateMatrixWorld(true); stage.localToWorld(_lc); stage.localToWorld(_ll); }
   camera.position.copy(_lc); camera.lookAt(_ll);
@@ -1053,17 +1057,24 @@ function setStatus(t, bad) { $('status').textContent = t || ''; $('status').clas
 let want = '', playN = 0, waitEnd = 0, acctName = '';          // want = what to do when the server says "you are in no room": 'play' | 'rooms' | 'back'
 const homeName = () => acctName || $('name').value.trim().slice(0, 14) || 'Player';
 function refreshHome() {
-  const M = S.MODE[choice.mode], busy = state !== 'menu', go = $('goBtn');
-  const line = [M.sizes.length > 1 ? SIZE_NAME[choice.size] : '', M.maps.length > 1 && !M.maps.includes(choice.map) ? 'Any map' : mapName(homeMap())].filter(Boolean).join(', ');
+  const c = pick(), M = S.MODE[c.mode], busy = state !== 'menu', wait = !busy && follows(), go = $('goBtn');
+  const line = [M.sizes.length > 1 ? SIZE_NAME[c.size] : '', M.maps.length > 1 && !M.maps.includes(c.map) ? 'Any map' : mapName(homeMap())].filter(Boolean).join(', ');
   $('modeBtn').innerHTML = `<span class="mb-pic" style="background-image:url(${pic(homeMap())})"></span><span class="mb-row"><span><b>${esc(M.name)}</b><small>${esc(line)}</small></span><i>Change</i></span>`;
-  for (const id of ['modeBtn', 'name', 'customBtn']) $(id).disabled = busy;
-  go.textContent = busy ? 'CANCEL' : 'START'; go.classList.toggle('stop', busy);
+  for (const id of ['modeBtn', 'name', 'customBtn']) $(id).disabled = busy || (wait && id === 'modeBtn');
+  go.disabled = wait; go.textContent = busy ? 'CANCEL' : wait ? `${(PT.members.find(m => m.lead) || {}).name} starts the match` : 'START'; go.classList.toggle('stop', busy);
 }
-/* your soldier on the home screen, without the coloured armbands: there is no team yet */
+/* the soldiers on the home screen: you and your party, without the coloured armbands: there is no team yet */
 function homeSoldier() {
-  if (!atHome() || !soldier) return; let c = lobbyChars.get(-1);
-  if (!c || lobbyChars.size > 1) { clearStage(); c = { char: makeChar(look(0) === 0 ? 0 : myTeam, '', false, true, false), label: null, look: 0 }; for (const b of c.char.bands || []) b.visible = false; stage.add(c.char.root); c.char.root.rotation.set(0, Math.PI + 0.8, 0); lobbyChars.set(-1, c); lobbyWide = 0; }
-  if (c.label) { c.char.root.remove(c.label); c.label.material.map.dispose(); c.label.material.dispose(); } c.label = labelSprite(homeName(), '#ffffff'); c.char.root.add(c.label);
+  if (!atHome() || !soldier) return; const all = PT.members.length ? [...PT.members].sort((a, b) => b.me - a.me) : [{ name: homeName(), me: 1 }], n = all.length;
+  for (const [k, c] of lobbyChars) if (k >= 0 || -k > n) { stage.remove(c.char.root); lobbyChars.delete(k); }
+  lobbyWide = (n - 1) / 2;
+  all.forEach((m, i) => {
+    let c = lobbyChars.get(-1 - i); if (c && c.ready !== modelDone) { stage.remove(c.char.root); c = null; }                 // made before the uniform and the animations were loaded
+    if (!c) { c = { char: makeChar(look(0) === 0 ? 0 : myTeam, '', false, true, false), label: null, look: 0, ready: modelDone }; for (const b of c.char.bands || []) b.visible = false; stage.add(c.char.root); lobbyChars.set(-1 - i, c); }
+    if (c.label) { c.char.root.remove(c.label); c.label.material.map.dispose(); c.label.material.dispose(); } c.label = labelSprite((m.lead ? '★ ' : '') + m.name, m.lead ? '#ffd24a' : m.me ? '#ffffff' : '#9fc4ff'); c.char.root.add(c.label);
+    const x = (i % 2 ? 1 : -1) * Math.ceil(i / 2) + (n % 2 ? 0 : -0.5); if (i & 1) c.label.position.y += 0.24;           // you in the middle, the others next to you, every second name a little higher
+    c.char.root.position.set(x, 0, -Math.abs(x) * 0.35); c.char.root.rotation.set(0, Math.PI + 0.8, 0);
+  });
 }
 /* back to the home screen from anywhere. text = why, if something went wrong */
 function goHome(text) {
@@ -1073,33 +1084,94 @@ function goHome(text) {
 /* START looks for people */
 function waitText() {
   if (state !== 'waiting') return; const s = Math.ceil(waitEnd - nowS()), n = lobby.players.length;
-  setStatus(s > 0 ? `Looking for players, ${s} s${n > 1 ? `. ${n} found` : ''}` : 'Starting');
+  const own = PT.members.length && !(S.MODE[lobby.mode] || {}).wait;
+  setStatus(s <= 0 ? 'Starting' : own ? `Waiting for your party, ${s} s` : `Looking for players, ${s} s${n > 1 ? `. ${n} found` : ''}`);
 }
 setInterval(waitText, 250);
 function leaveMatch() {                                         // a START match has no lobby behind it: straight home
   $('pause').classList.remove('on'); if (!lobby.auto) { net({ type: 'leave_game' }); return; } net({ type: 'leave_room' }); goHome();
 }
 /* the screens over the home screen and the pause menu: choose a mode, settings */
-function closeSheets() { for (const id of ['modes', 'settings', 'profile']) $(id).classList.remove('on'); Binds.stop(); }
-const pickRow = (name, key, list) => `<div><span>${name}</span><div class="pick">${list.map(([v, t]) => `<button data-key="${key}" data-v="${v}" class="${String(choice[key]) === String(v) ? 'on' : ''}" aria-pressed="${String(choice[key]) === String(v)}">${esc(t)}</button>`).join('')}</div></div>`;
+function closeSheets() { for (const id of ['modes', 'settings', 'profile', 'friends']) $(id).classList.remove('on'); Binds.stop(); }
+const pickRow = (name, key, list) => `<div><span>${name}</span><div class="pick">${list.map(([v, t, off]) => `<button data-key="${key}" data-v="${v}"${off ? ' disabled title="Your party is bigger"' : ''} class="${String(choice[key]) === String(v) ? 'on' : ''}" aria-pressed="${String(choice[key]) === String(v)}">${esc(t)}</button>`).join('')}</div></div>`;
 function drawModes() {
   const M = S.MODE[choice.mode]; if (M.maps.length > 1 && !M.maps.includes(choice.map)) choice.map = 'any';
   $('modeCards').innerHTML = S.MODES.map(m => `<button class="mcard${m === M ? ' on' : ''}" data-mode="${m.id}" aria-pressed="${m === M}"><i style="background-image:url(${pic(m.pic)})"></i><span><b>${esc(m.name)}</b><em>${esc(m.info)}</em>${esc(m.text)}</span></button>`).join('');
-  $('modeOpts').innerHTML = (M.sizes.length > 1 ? pickRow('Team size', 'size', M.sizes.map(k => [k, SIZE_NAME[k]])) : '') + (M.maps.length > 1 ? pickRow('Map', 'map', [['any', 'Any map'], ...M.maps.map(id => [id, mapName(id)])]) : '');
+  $('modeOpts').innerHTML = (M.sizes.length > 1 ? pickRow('Team size', 'size', M.sizes.map(k => [k, SIZE_NAME[k], k < PT.members.length])) : '') + (M.maps.length > 1 ? pickRow('Map', 'map', [['any', 'Any map'], ...M.maps.map(id => [id, mapName(id)])]) : '');
 }
 $('modes').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.id) return;
   if (b.dataset.mode) choice.mode = b.dataset.mode; else if (b.dataset.key === 'size') choice.size = +b.dataset.v; else if (b.dataset.key === 'map') choice.map = b.dataset.v; else return;
   const again = b.dataset.mode ? `[data-mode="${b.dataset.mode}"]` : `[data-v="${b.dataset.v}"]`; drawModes(); $('modes').querySelector(again).focus();
 });
-function modesDone() { closeSheets(); try { localStorage.setItem('tdm_pick', JSON.stringify(choice)); } catch (e) {} if (state === 'menu') setMapId(homeMap()); refreshHome(); }          // (the map's files are only fetched now, not while somebody looks around)
+function modesDone() { closeSheets(); tellChoice(); try { localStorage.setItem('tdm_pick', JSON.stringify(choice)); } catch (e) {} if (state === 'menu') setMapId(homeMap()); refreshHome(); }          // (the map's files are only fetched now, not while somebody looks around)
 $('modeBtn').onclick = () => { drawModes(); $('modes').classList.add('on'); $('modesDone').focus(); };
 $('modesDone').onclick = modesDone;
 function setTab(id) { for (const b of document.querySelectorAll('#setTabs button')) { b.classList.toggle('on', b.dataset.tab === id); b.setAttribute('aria-pressed', b.dataset.tab === id); } for (const q of document.querySelectorAll('.set-pg')) q.hidden = q.dataset.page !== id; }
 $('setTabs').onclick = e => { const b = e.target.closest('button'); if (b) { Binds.stop(); setTab(b.dataset.tab); } };
 for (const b of document.querySelectorAll('[data-open-settings]')) b.onclick = () => { Binds.stop(); drawPicks(); $('settings').classList.add('on'); $('setDone').focus(); };
 $('setDone').onclick = closeSheets; setTab('graphics');
-addEventListener('keydown', e => { if (e.code !== 'Escape') return; if ($('modes').classList.contains('on')) modesDone(); else if ($('settings').classList.contains('on') || $('profile').classList.contains('on')) closeSheets(); });
+addEventListener('keydown', e => { if (e.code !== 'Escape') return; if ($('modes').classList.contains('on')) modesDone(); else if (['settings', 'profile', 'friends'].some(id => $(id).classList.contains('on'))) closeSheets(); });
+/* ---- friends and party (party.js on the server). Only with an account: a second connection, open as long as the page is ---- */
+const ptSend = o => { if (PT.ws && PT.ws.readyState === 1) PT.ws.send(JSON.stringify(o)); };
+function tellChoice() { ptSend({ type: 'choice', mode: choice.mode, map: choice.map, show: S.MODE[choice.mode].maps.includes(choice.map) ? choice.map : anyMap[choice.mode], size: choice.size }); }
+function ptConnect() {
+  clearTimeout(PT.t); let w; try { w = PT.ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/party'); } catch (e) { return; }
+  w.onopen = () => { PT.tries = 0; tellChoice(); };
+  w.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } if (PT.ws === w) onParty(m); };
+  w.onclose = () => {
+    if (PT.ws !== w) return; PT.ws = null; PT.friends = null; if (PT.members.length) { PT.members = []; partyChanged(); } drawFriends();
+    if (!PT.off) PT.t = setTimeout(ptConnect, Math.min(30000, 1500 * 2 ** PT.tries++));
+  };
+}
+function onParty(m) {
+  if (m.type === 'friends') { PT.friends = m.friends; PT.ok = m.ok; PT.asks = m.asks; PT.sent = m.sent; PT.met = m.met; drawFriends(); }
+  else if (m.type === 'party') { PT.members = m.members; PT.choice = m.choice; partyChanged(); }
+  else if (m.type === 'invited') { PT.invites = PT.invites.filter(i => i.name !== m.name).concat({ name: m.name, until: Date.now() + m.s * 1000 }); setTimeout(drawInvite, m.s * 1000 + 50); drawInvite(); }
+  else if (m.type === 'note') ptNote(m.text, m.bad);
+  else if (m.type === 'elsewhere') { PT.off = true; ptNote('The game is open in another window. Friends and party are shown there.', true); }
+  else if (m.type === 'go') { if (state !== 'menu' && state !== 'rooms') return; PT.go = m; if (state === 'rooms') goHome(); closeSheets(); setMapId(m.map); play('party'); }
+}
+function ptNote(text, bad) {
+  const n = $('frNote'); n.textContent = text; n.classList.toggle('bad', !!bad); clearTimeout(PT.note);
+  const home = state === 'menu' && !$('friends').classList.contains('on'); if (home) setStatus(text, bad); PT.note = setTimeout(() => { n.textContent = ''; if (home && state === 'menu' && $('status').textContent === text) setStatus(''); }, 6000);
+}
+/* somebody came or left, or the leader chose something else */
+function partyChanged() {
+  const n = PT.members.length, M = S.MODE[choice.mode]; if (!follows() && M.sizes.length > 1 && choice.size < n) { choice.size = M.sizes.find(k => k >= n) || choice.size; tellChoice(); }
+  if (state === 'menu') setMapId(homeMap()); refreshHome(); homeSoldier(); drawFriends(); if ($('modes').classList.contains('on')) { if (follows()) closeSheets(); else drawModes(); }
+}
+const ST_NAME = { home: 'Online', waiting: 'Looking for a match', match: 'In a match', room: 'In a custom room', off: 'Offline' };
+const frRow = (name, sub, cls, btns = '') => `<div class="fr"><span class="${cls}">${esc(name)}${sub ? `<small>${sub}</small>` : ''}</span><div>${btns}</div></div>`;
+const frBtn = (what, name, text, cls = '', off = false) => `<button data-fr="${what}" data-n="${esc(name)}"${cls ? ` class="${cls}"` : ''}${off ? ' disabled' : ''}>${text}</button>`;
+const frInvite = f => f.pt ? frBtn('', f.name, 'In your party', '', true) : f.inv ? frBtn('', f.name, 'Invited', '', true) : f.st === 'home' && PT.members.length < 4 ? frBtn('invite', f.name, 'Invite', 'go') : '';
+const putHtml = (id, h) => { const el = $(id); if (el.was !== h) { el.was = h; el.innerHTML = h; } };      // only when it changed: a new button in the middle of a click would lose the click
+function drawFriends() {
+  const keep = document.activeElement && document.activeElement.dataset.fr ? [document.activeElement.dataset.fr, document.activeElement.dataset.n] : null;
+  const on = !!PT.friends, rank = { home: 0, waiting: 1, match: 2, room: 2, off: 9 }, all = on ? [...PT.friends].sort((a, b) => rank[a.st] - rank[b.st] || a.name.localeCompare(b.name)) : [], here = all.filter(f => f.st !== 'off'), me = ptMe();
+  $('ptBox').hidden = !me; if (me) putHtml('ptBox', `<h3>Party<i>${PT.members.length} of 4</i></h3>` + PT.members.map(m => frRow(m.name, m.st === 'home' || (m.me && m.st !== 'home') ? '' : m.st === 'off' ? 'Connecting…' : ST_NAME[m.st], m.lead ? 'lead' : '', m.me ? frBtn('leave', m.name, 'Leave') : me.lead ? frBtn('kick', m.name, 'Remove') : '')).join(''));
+  $('frBox').hidden = !on; if (on) putHtml('frBox', `<h3>Friends<i>${here.length} online</i></h3>` + (all.length ? here.filter(f => !f.pt).slice(0, me ? 2 : 4).map(f => frRow(f.name, ST_NAME[f.st], f.st === 'home' ? 'on' : '', frInvite(f))).join('') : '<p>Add friends to see when they are online and play in one team.</p>')
+    + `<button id="frOpen" data-fr="open"${PT.asks.length ? ' class="new"' : ''}>${PT.asks.length ? `${PT.asks.length} friend request${PT.asks.length > 1 ? 's' : ''}` : all.length ? `<span class="dt">All friends</span><span class="ph">Friends, ${here.length} online</span>` : 'Add friends'}</button>`);
+  putHtml('frAll', `<h3>${all.length ? `${here.length} of ${all.length} online` : 'Your friends'}</h3>` + (!on ? `<p>${PT.off ? 'Shown in the other window.' : 'Connecting…'}</p>` : !PT.ok && !all.length ? '<p>Khelowar did not answer. Trying again in a moment.</p>' : !all.length ? '<p>Nobody yet. Add somebody by their gamer name, or after you played together.</p>'
+    : all.map(f => frRow(f.name, ST_NAME[f.st], f.st === 'home' ? 'on' : f.st === 'off' ? 'off' : '', frInvite(f) + frBtn('remove', f.name, PT.sure === f.name ? 'Really remove?' : 'Remove'))).join('')));
+  const part = (title, l, row) => l.length ? `<h3>${title}</h3>${l.map(row).join('')}` : '';
+  putHtml('frMore', part('Friend requests', PT.asks, n => frRow(n, '', '', frBtn('accept', n, 'Accept', 'go') + frBtn('decline', n, 'No'))) + part('You played with', PT.met, n => frRow(n, '', '', frBtn('ask', n, 'Add'))) + part('Waiting for an answer', PT.sent, n => frRow(n, '', '', frBtn('cancel', n, 'Cancel'))));
+  if (keep) { const b = [...document.querySelectorAll(`[data-fr="${keep[0]}"]`)].find(q => q.dataset.n === keep[1]); if (b) b.focus(); }
+}
+function drawInvite() {
+  PT.invites = PT.invites.filter(i => i.until > Date.now()); const i = PT.invites[0], box = $('invite'); box.hidden = !i;
+  if (i) putHtml('invite', `<span>${esc(i.name)} invites you to play together</span>${frBtn('join', i.name, 'JOIN')}${frBtn('refuse', i.name, 'Not now')}`);
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-fr]'); if (!b || b.disabled) return; const w = b.dataset.fr, name = b.dataset.n;
+  if (w === 'open') { drawFriends(); $('friends').classList.add('on'); $('frDone').focus(); ptSend({ type: 'refresh' }); }
+  else if (w === 'remove' && PT.sure !== name) { PT.sure = name; drawFriends(); setTimeout(() => { if (PT.sure === name) { PT.sure = ''; drawFriends(); } }, 4000); }
+  else if (w === 'join' || w === 'refuse') { PT.invites = PT.invites.filter(i => i.name !== name); drawInvite(); if (w === 'join') closeSheets(); ptSend({ type: w, name }); }
+  else if (w === 'invite' || w === 'kick' || w === 'leave') ptSend({ type: w, name });
+  else if (w) { PT.sure = ''; ptSend({ type: 'friend', do: w, name }); }
+});
+$('frAdd').onsubmit = e => { e.preventDefault(); const n = $('frName').value.trim(); if (!n) return; ptSend({ type: 'friend', do: 'ask', name: n }); $('frName').value = ''; };
+$('frDone').onclick = closeSheets;
 /* ---- profile: your level, totals and matches in this game. Khelowar keeps them, our server asks for them (/auth/profile) ---- */
 const PF = { mode: '', run: 0, who: null, modes: null, list: null, more: false, busy: false, err: 0 };
 const pfAsk = async (q = {}) => { const r = await fetch('/auth/profile?' + new URLSearchParams(q), { cache: 'no-store' }); if (!r.ok) throw r.status; return r.json(); };
@@ -1168,6 +1240,7 @@ function onMsg(m) {
   switch (m.type) {
     case 'home': goHome(); break;                                                       // the match of a START room is over
     case 'rooms':
+      if (want === 'party') { want = ''; net({ type: 'play', party: 1 }); break; }
       if (want === 'play') { want = ''; net({ type: 'play', mode: choice.mode, size: choice.size, map: choice.map, show: homeMap() }); break; }
       if (want === 'back') { goHome('That match is over.'); break; }
       if (atHome() && want !== 'rooms') break; want = '';
@@ -2511,15 +2584,15 @@ Binds.refresh();
 /* ---- Login with Khelowar (khelowar.js on the server). Without a key on the server nothing of it is shown ---- */
 fetch('/auth/me', { cache: 'no-store' }).then(r => r.json()).then(a => {
   acctName = a.name || ''; $('khLogin').hidden = !a.on || !!a.name; $('guest').hidden = !!a.name; $('hmWho').classList.toggle('g', !a.name); $('pfBtn').hidden = !a.on; $('acctTab').hidden = !a.name;
-  if (a.name) { $('hmWho').textContent = $('acctName').textContent = a.name; $('acctLink').href = a.hub + '/profile'; homeSoldier(); showLevel(); } else if (a.on) $('hmWho').textContent = 'Playing as a guest';
+  if (a.name) { $('hmWho').textContent = $('acctName').textContent = a.name; $('acctLink').href = a.hub + '/profile'; homeSoldier(); showLevel(); ptConnect(); } else if (a.on) $('hmWho').textContent = 'Playing as a guest';
 }).catch(() => {});
 $('acctOut').onclick = () => fetch('/auth/logout', { method: 'POST' }).then(() => location.reload()).catch(() => { closeSheets(); setStatus('You are still logged in. Try again.', true); });
 if (/[?&]login=failed/.test(location.search)) { setStatus('The login did not work. Try again, or play as a guest.', true); history.replaceState(null, '', '/'); }
-function play(w = 'play') {                                     // 'play' = START, 'rooms' = custom rooms, 'back' = to the seat you had before the connection broke
-  if (state !== 'menu') return; const run = ++playN, mine = () => run === playN, now = w === 'play' && !S.MODE[choice.mode].wait;       // now = the match begins at once
+function play(w = 'play') {                                     // 'play' = START, 'party' = your leader pressed START, 'rooms' = custom rooms, 'back' = to the seat you had before the connection broke
+  if (state !== 'menu' || (w === 'play' && follows())) return; const run = ++playN, mine = () => run === playN, now = (w === 'play' || w === 'party') && !S.MODE[w === 'party' ? PT.go.mode : choice.mode].wait;       // now = the match begins at once
   if (!acctName) try { localStorage.setItem('tdm_name', homeName()); } catch (e) {}
-  want = w; initAudio(); if (w === 'back' || (now && filesReady())) lockPointer();
-  if (IS_TOUCH) { try { const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen; if (f) { const r = f.call(d); if (r && r.catch) r.catch(() => {}); } if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }
+  want = w; initAudio(); if (w === 'back' || (w === 'play' && now && filesReady() && !PT.members.length)) lockPointer();          // (with a party the match waits for the others: the mouse stays free for CANCEL)
+  if (IS_TOUCH && w !== 'party') { try { const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen; if (f) { const r = f.call(d); if (r && r.catch) r.catch(() => {}); } if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }
   setState('connecting'); refreshHome(); setStatus('Loading');
   Promise.race([modelReady, new Promise(r => setTimeout(r, 20000))]).then(async () => {
     for (let n = 0; now && mine() && !filesReady() && n < 400; n++) { setStatus(`Loading the map, ${Math.floor(loadP * 100)}%`); await new Promise(r => setTimeout(r, 150)); }          // nobody should stand in a running match while the map is still on its way
@@ -2564,7 +2637,7 @@ function poll() {
   fetch('/status', { cache: 'no-store' }).then(r => r.json()).then(s => { if (!atHome()) return; const o = $('online'), n = s.names, me = state === 'waiting' ? n.indexOf((lobby.players.find(p => p.id === myId) || {}).name) : -1; if (me >= 0) n.splice(me, 1); o.hidden = !n.length; o.innerHTML = `<h3>${n.length} player${n.length === 1 ? '' : 's'} online</h3><p>${esc(n.slice(0, 12).join(', '))}${n.length > 12 ? ' and ' + (n.length - 12) + ' more' : ''}</p>`; }).catch(() => {});
   pollT = setTimeout(poll, 3000);
 }
-modelReady.then(homeSoldier); stage.visible = true; vm.visible = false; refreshHome(); drawPicks(); startPoll();
+modelReady.then(() => { modelDone = true; homeSoldier(); }); stage.visible = true; vm.visible = false; refreshHome(); drawPicks(); startPoll();
 
 /* ================= TOUCH CONTROLS ================= */
 const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, leanR: false };
