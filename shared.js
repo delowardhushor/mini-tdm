@@ -366,6 +366,18 @@ const MAPS = {
 };
 if (StMartin) MAPS.stmartin = StMartin({ fbm2, sstep, clamp, srand, reseed: v => { seed = v; }, B, boxes, buildings, trees, POIS, hAt }); else { delete MAP_INFO.stmartin; MAP_IDS.splice(MAP_IDS.indexOf('stmartin'), 1); }
 
+/* ================= MODES ================= */
+/* Every mode in one place: the server, the home screen, the mode cards and the custom room all read this table. A mode that plays by rules that exist already is one more line here.
+   maps: where it can be played · sizes: people in a team the player can choose from (one entry = nothing to choose) · pic: the map on its card
+   oneLife: no respawn inside a round, knock and revive, an inventory · br: battle royale (plane, loot, zone, many squads)
+   wait: seconds START looks for people before the match begins · late: START may bring people into a match that is already running */
+const MODES = [
+  { id: 'quick', name: 'Quick Fight', info: '4 against 4, 5 minutes', text: 'Team deathmatch with every weapon from the start. First to 30 kills.', maps: ['depot', 'snow'], sizes: [4], pic: 'depot', oneLife: false, br: false, wait: 0, late: true },
+  { id: 'rounds', name: 'Round Based', info: '4 against 4, first to 3 rounds', text: 'One life per round. Revive teammates who are knocked down.', maps: ['depot', 'snow'], sizes: [4], pic: 'snow', oneLife: true, br: false, wait: 0, late: true },
+  { id: 'classic', name: 'Classic', info: '24 players, battle royale', text: 'Jump from the plane, find weapons, stay inside the zone. The last team wins.', maps: ['stmartin'], sizes: [1, 2, 4], pic: 'stmartin', oneLife: true, br: true, wait: 20, late: false },
+].map(m => ({ ...m, maps: m.maps.filter(id => MAP_IDS.includes(id)) })).filter(m => m.maps.length);
+const MODE = Object.fromEntries(MODES.map(m => [m.id, m]));
+
 /* ---- nav grid (bots) ---- */
 let GN = 204, GO = 102;                                             // squares per side and the offset: covers arenas up to +-100 m (bigger maps bring their own size)
 let grid = new Uint8Array(GN * GN);
@@ -851,6 +863,6 @@ function unpackSt(d) {
   return { type: 'st', ep: d.getUint16(1, true), x: d.getFloat32(3, true), y: d.getFloat32(7, true), z: d.getFloat32(11, true), yaw: d.getFloat32(15, true),
     pitch: d.getInt16(19, true) / 10000, vx: d.getInt16(21, true) / 100, vz: d.getInt16(23, true) / 100, c: d.getUint8(25), l: d.getInt8(26) / 100, am: d.getUint8(27) };
 }
-return { hash2, modelPose, treePose, TREE_KIND, rayTrunk, rayShape, raySheet, rayBox, get HALF() { return HALF; }, get sea() { return SEA; }, get island() { return curMap && mapCache[curMap].island; }, get shapes() { return mapCache[curMap].shapes; }, SWIM_D, near, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, cellOf, blockedAt: (x, z) => grid[cellOf(x, z)] === 1, lineClear, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
+return { hash2, modelPose, treePose, TREE_KIND, rayTrunk, rayShape, raySheet, rayBox, get HALF() { return HALF; }, get sea() { return SEA; }, get island() { return curMap && mapCache[curMap].island; }, get shapes() { return mapCache[curMap].shapes; }, SWIM_D, near, STEP, boxes, trees, buildings, MAP_INFO, MAP_IDS, MODES, MODE, mapData, mapDef, setMap, heightAt: hAt, hfSample, get map() { return curMap; }, get spawnZ() { return SPAWNZ; }, clamp, angDiff, TAU, rayBox, rayWorld, hasLOS, resolve, groundAt, ceilingAt, cellOf, blockedAt: (x, z) => grid[cellOf(x, z)] === 1, lineClear, hitEnt, worldShot, findPath, POIS, grenadeStep, LEAN_EYE, LEAN_HIT, LEAN_BODY, LEAN_TILT, POSE_H, eyeH, midH, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL,
   packSnap, unpackSnap, packSt, unpackSt, AMMO, ITEMS, itemName, SMOKE_R, SMOKE_TIME, SMOKE_FUSE, SMOKE_GROW, SMOKE_FADE, smokeRadius, smokeBlocks, MOLO_R, MOLO_TIME, MOLO_FUSE, MOLO_FADE };
 });

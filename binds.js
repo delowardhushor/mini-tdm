@@ -41,17 +41,15 @@ const Binds = {
 };
 window.Binds = Binds;
 
-/* ---- the "Controls" screen ---- */
+/* ---- the list of keys in the settings screen (client.js opens and closes it) ---- */
 const $ = id => document.getElementById(id);
 let waiting = null;                               // action whose key we are waiting for
 function render() {
   const box = $('ctlList'); if (!box) return;
   box.innerHTML = DEFS.map(([a, name]) => `<div class="crow"><span>${name}</span><button class="ckey${waiting === a ? ' wait' : ''}" data-a="${a}">${waiting === a ? 'PRESS A KEY…' : label(map[a])}</button></div>`).join('') +
-    '<div class="cfix">Fixed: LEFT CLICK fire · RIGHT CLICK aim · MIDDLE CLICK ping · 1–7 / WHEEL pick weapon · CTRL also crouches · ESC pause</div>';
+    '<div class="cfix">These stay as they are: left click fires (and throws the grenade you hold), right click aims, middle click pings, 1 to 7 or the wheel picks a weapon, Ctrl also crouches, Esc pauses.</div>';
 }
-function close() { waiting = null; Binds.capturing = false; $('controls').classList.remove('on'); }
-function open() { waiting = null; Binds.capturing = false; render(); $('controls').classList.add('on'); }
-Binds.open = open;
+Binds.stop = () => { waiting = null; Binds.capturing = false; render(); };          // draws the list anew; a key it was waiting for is forgotten
 addEventListener('keydown', e => {                // runs before the game's own key handler (capture phase)
   if (!waiting) return;
   e.preventDefault(); e.stopImmediatePropagation();
@@ -63,8 +61,7 @@ addEventListener('keydown', e => {                // runs before the game's own 
 document.addEventListener('DOMContentLoaded', () => {
   $('ctlList').addEventListener('click', e => { const b = e.target.closest('.ckey'); if (!b) return; waiting = b.dataset.a; Binds.capturing = true; render(); });
   $('ctlReset').onclick = () => { waiting = null; Binds.capturing = false; Binds.reset(); render(); };
-  $('ctlDone').onclick = close;
-  for (const b of document.querySelectorAll('[data-open-controls]')) b.onclick = open;
+  render();
   Binds.onChange = () => { render(); Binds.refresh && Binds.refresh(); };
 });
 })();

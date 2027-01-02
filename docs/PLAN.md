@@ -1,0 +1,125 @@
+# Plan: new menus, profile, match history, friends
+
+Last updated: 2 January 2027. Step 1 is built and tested, but not live yet.
+
+This plan covers the game. The plan for the whole site (leaderboard, ads, skins) is `docs/PLAN.md` in the **khelowar** repository.
+
+## What the owner asked for
+
+- A profile in the game, with match history. Today there is none.
+- No controls list on the home screen.
+- Menus laid out again, in the style of PUBG.
+- A friend system.
+- A design that leaves room for more game modes later.
+
+## Where we are
+
+- Login with Khelowar works. Guests can play without it.
+- Khelowar already stores every match of a logged-in player in `match_results`: mode, time, kills of real players, kills of bots, deaths, seconds played, won, finished. Nothing shows it yet.
+- The lobby already has 3D characters, so the new home screen can use them.
+- Modes: Quick Fight (`quick`), Round Based (`rounds`), Classic battle royale (`classic`).
+
+## The new home screen
+
+```
+┌────────────────────────────────────────────────┐
+│ GamerName  Lv 7 ▓▓▓░     PLAY   PROFILE      ⚙ │
+│                                                │
+│                                     FRIENDS    │
+│               [ your 3D             ● Online + │
+│                 character ]         ● Online + │
+│                                     ○ Offline  │
+│  CLASSIC · Squad                               │
+│  Saint Martin  (change)                        │
+│  [     START     ]                Custom room  │
+└────────────────────────────────────────────────┘
+```
+
+| Part | What it does |
+|---|---|
+| START | Puts you in a room of the chosen mode that has a free place, or makes a new one. Bots fill the rest |
+| Mode | Opens a screen with one large card per mode. A new mode is one more card |
+| Custom room | Today's lobby: a leader picks the map, weapons and teams |
+| ⚙ Settings | Graphics, sound, sensitivity and controls. New players see key tips on the loading screen |
+| Profile | Level, matches, win rate, K/D and match history |
+| Friends | Add by gamer name or after a match, see who is online, invite |
+
+The top bar has room for more tabs later, such as a leaderboard or skins. Everything also has to fit a phone held sideways.
+
+## Steps
+
+Each step can go live by itself.
+
+### 1. Menus, and more match data
+
+Branch: `new-menu`
+
+- [x] New home screen with the 3D character, mode and START
+- [x] Settings screen. Settings and controls leave the home screen
+- [x] Mode screen with cards
+- [x] Today's lobby becomes Custom room
+- [x] One table that describes every mode (name, maps, team sizes, rules). The server and the browser both read it
+- [x] START says so clearly when no new room can be made (`MAX_ROOMS`, 6 by default)
+- [x] Save more per match: map, headshots, damage, and the final place in Classic
+
+The extra match data comes early because it cannot be added to old matches afterwards. It needs a change in both projects. Deploy Khelowar first: until it knows the new fields, it drops them. They must be optional there, so that an older game server keeps working.
+
+Still to do before this is live:
+
+- [ ] Khelowar: merge and deploy the branch `match-details`
+- [ ] Game: merge `new-menu`, deploy it and restart the server
+
+Chosen while building, because the owner had not said otherwise:
+
+- Quick Fight and Round Based start at once. Classic waits 20 seconds for more people.
+- A match started with START ends on the home screen, not in a lobby. Voice chat is in the lobby, so for now it only works in custom rooms. The party in step 3 should bring it back for friends.
+- PROFILE opens the player's page on Khelowar until step 2 is built.
+- The coloured armbands show only during a match.
+
+### 2. Profile and match history
+
+- [ ] Khelowar: calls that give the game a player's totals and recent matches
+- [ ] Game: profile screen with totals and a match list
+- [ ] Level worked out from XP
+- [ ] Guests see a login button here instead
+
+### 3. Friends and party
+
+- [ ] Khelowar: friend requests and friend lists
+- [ ] Game: who is online, invites, adding someone after a match
+- [ ] Party: friends stand next to you on the home screen, and START takes everyone into the same match and team
+
+### 4. 3D characters to choose from
+
+Suggested place in the order, not confirmed by the owner.
+
+- [ ] 3 or 4 ready-made characters that work with today's animations. No editor for faces, hair or clothes
+- [ ] Blue and Red stay easy to tell apart, whatever character a player picks
+- [ ] Load a character only when it is needed: each one is a download of about 1.2 MB
+- [ ] The choice is saved in Khelowar. Skins for sale can use the same system later
+
+### 5. New modes and leaderboard
+
+- [ ] New modes, to be chosen
+- [ ] Leaderboard, which is phase 6 in the Khelowar plan
+
+## Choices behind the plan
+
+| Choice | Why |
+|---|---|
+| Profile, history and friends are stored in Khelowar, not in the game | The game has no database, and other games can use the same friend list |
+| The browser asks the game's server, and that server asks Khelowar | The key stays secret, and nobody can read or change another player's data from a browser |
+| Guests keep playing as today. Only profile and friends need a login | A forced login loses players |
+| No profile pictures for now: players have a name and a level | Owner's choice, 2 January 2027 |
+| Levels now, ranks or tiers later | Players report their own movement, so speed cheats are possible. Ranks need checks on the server first |
+
+## Waiting for the owner
+
+The owner has not answered these one by one. Until then, the suggestion counts.
+
+| Question | Suggestion |
+|---|---|
+| Does START begin at once, or look for people first? | Quick Fight at once. Classic waits 20 seconds for people |
+| Do bot kills count in K/D? | No. Show them separately |
+| Military look like PUBG, or the neon look of Khelowar? | Military, without copying PUBG's logo or icons |
+| Which new modes are coming? | No suggestion yet. Knowing them helps with the mode screen |

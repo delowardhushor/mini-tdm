@@ -19,13 +19,13 @@ const NADE_COUNT = 2, NADE_FUSE = 2.4 /* bots */, NADE_RADIUS = 7.5, NADE_DMG = 
 const { LEAN_EYE, LEAN_HIT, WEAPONS, WIDX, NADE_SPEED, NADE_TOTAL, AMMO, ITEMS, SMOKE_TIME, SMOKE_FUSE, smokeBlocks, MOLO_R, MOLO_TIME, MOLO_FUSE, MOLO_FADE } = S;
 const WBY = {}; for (const w of WEAPONS) WBY[w.id] = w;                      // lean offset of the shooter's eye / of the body hit zone (metres)
 const PICKABLE = WEAPONS.filter(w => !w.hidden).map(w => w.id);               // weapons the leader can turn on / off (fists are always there in Classic)
-/* ---- The modes (R.mode):
+/* ---- The modes (R.mode; the table with their names, maps and rules is MODES in shared.js):
    'quick'   Quick Fight: team deathmatch with respawns.
    'rounds'  Round Based: two squads, first to CLASSIC_WIN round wins. You start with the leader's weapons; no respawn inside a round, no health regeneration, medkits on the ground.
    'classic' Classic: battle royale on Saint Martin. BR_PLAYERS people and bots, alone, in twos or in fours (the leader chooses: R.size), jump out of a plane with empty hands, everything (guns, ammo, armour, medicine, grenades) lies on the
              island, the zone closes in, the last squad standing wins.
    In the last two 0 HP = knocked (crawl, bleed out) while a teammate is still standing; a teammate can revive you. */
-const BR_PLAYERS = 24, BR_SIZES = [1, 2, 4], BR_MAP = 'stmartin';
+const BR_PLAYERS = 24, { MODES, MODE } = S;
 const COPT = () => (br() ? { gl: 1, zn: 1, br: 1 } : { gl: 0, zn: 0, br: 0 });      // sent to the clients (lobby text, HUD)
 const CLASSIC_WIN = 3, ROUND_TIME = 270, ROUND_PAUSE = 7;
 const KNOCK_HP = 100, BLEED_T = 40, REVIVE_T = 6, REVIVE_HP = 30, REVIVE_DIST = 2.4, PICK_DIST = 2.6;
@@ -112,11 +112,12 @@ const rooms = new Map(); let nextRoomId = 1, R = null;
 let ents = [], T = 0, state = 'lobby', matchLeft = MATCH_TIME, endT = 0, score = [0, 0], grenades = [], loadout = [];
 let nextId = 1, joinCounter = 0, nextGid = 1;
 function mkRoom(name) {
-  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: PICKABLE.slice(), leaderId: -1, bots: true, marks: true, map: MAP_IDS[0], res: new Map(), matchNo: 0, matchId: '', matchT0: 0, gone: [],   // gone = people who left the running match for good (for the result sent to Khelowar) · loadout = weapons the leader enabled; map = which map the match is played on
+  return { id: nextRoomId++, name, ents: [], T: 0, state: 'lobby', matchLeft: MATCH_TIME, endT: 0, score: [0, 0], grenades: [], loadout: PICKABLE.slice(), leaderId: -1, bots: true, marks: true, map: MAP_IDS[0], res: new Map(), matchNo: 0, matchId: '', matchT0: 0, gone: [], auto: false, wait: 0, closing: false,   // auto = made by START on the home screen: no leader, begins by itself after `wait` seconds, closes after the match
+      // gone = people who left the running match for good (for the result sent to Khelowar) · loadout = weapons the leader enabled; map = which map the match is played on
     mode: 'quick', size: 4, round: 0, phase: 'live', phaseT: 0, roundEnd: 0, loot: [], smokes: [], fires: [], zone: null, intel: perTeam(() => new Map()), claim: new Map(), sq: perTeam(() => null), radarT: 0, nadeT: perTeam(() => -99), plane: null, rank: new Map(), brT: 0 };       // intel / claim / sq = what the bots know, their camping spots, their squad plans · mode: 'quick' | 'rounds' | 'classic' (see the top)
 }
 const perTeam = f => Array.from({ length: BR_PLAYERS }, f);              // room for the most teams there can be (solo)
-const br = () => !!R && R.mode === 'classic', tactical = () => !!R && R.mode !== 'quick';      // tactical = no respawn, knock and revive, an inventory
+const br = () => !!R && MODE[R.mode].br, tactical = () => !!R && MODE[R.mode].oneLife;      // tactical = no respawn, knock and revive, an inventory
 const teamSize = () => (br() ? R.size : TEAM_SIZE);
 const teams = () => Array.from({ length: br() ? BR_PLAYERS / R.size : 2 }, (_, i) => i);
 /* ---- who is in which team. Classic: squad 0, 1, 2 ... of R.size people, filled one after the other; the other modes: blue / red ---- */
@@ -140,7 +141,7 @@ const players = () => ents.filter(e => !e.bot && !e.away);        // humans that
 const BOT_NAMES = [['Alpha', 'Bravo', 'Charlie', 'Delta'], ['Raider', 'Viper', 'Ghost', 'Hunter'], ['Rafi', 'Sumon', 'Tanvir', 'Shakil'], ['Jahid', 'Milon', 'Babu', 'Rony'], ['Tiger', 'Falcon', 'Cobra', 'Shark'], ['Majhi', 'Badal', 'Jhor', 'Dheu']];
 
 function mkEnt(name, team, bot) {
-  return { id: nextId++, join: joinCounter++, name, team, bot, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, h: 1.8, r: 0.4, hp: 100, alive: false, kills: 0, deaths: 0, botKills: 0, acct: null, played: 0, since: 0,      // acct = their Khelowar account; played + since = seconds in this match
+  return { id: nextId++, join: joinCounter++, name, team, bot, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, h: 1.8, r: 0.4, hp: 100, alive: false, kills: 0, deaths: 0, botKills: 0, hs: 0, dmg: 0, acct: null, played: 0, since: 0,      // hs = kills with a headshot, dmg = health taken from enemies; acct = their Khelowar account; played + since = seconds in this match
     crouch: false, prone: false, speed: 0, lean: 0, nades: 0, smokes: 0, molos: 0, lastMark: -99, smokeT: -99, burnUntil: 0, burnBy: null, burnT: 0, lastNade: -99, cook: null, ep: 0, respawnT: 0, lastDamageT: -99, protT: 0, lastFire: -99, weapon: 'rifle', wpnReady: 0, hist: [], ws: null,
     inv: null, air: 0, vy: 0, drop: null, view: 0, am: 255, knocked: false, khp: 0, knockN: 0, knockedBy: null, reviver: null, revive: null, heal: null, rl: null };   // Classic: inventory, knocked state, revive / heal / reload in progress
 }
@@ -151,12 +152,12 @@ function bcast(obj) { const s = JSON.stringify(obj); for (const e of ents) if (!
 function bcastRoom(obj) { const s = JSON.stringify(obj); for (const e of ents) if (e.ws && e.ws.readyState === 1) e.ws.send(s); }                 // lobby events: everybody in the room
 const leader = () => humans().find(h => h.id === R.leaderId);
 function ensureLeader() { if (!leader()) { const hs = humans().sort((a, b) => a.join - b.join); R.leaderId = hs.length ? hs[0].id : -1; } }     // the oldest member takes over when the leader leaves
-const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0, vc: h.voice ? 1 : 0, k: h.acct ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots, marks: R.marks !== false, map: R.map, mode: R.mode, size: R.size, copt: COPT() }; };
+const lobbyMsg = (back) => { const hs = humans().sort((a, b) => a.join - b.join); return { type: 'lobby', room: R.id, rname: R.name, st: state, tl: Math.max(0, rnd2(matchLeft)), players: hs.map(h => ({ id: h.id, name: h.name, team: h.team, ig: !h.away && state !== 'lobby' ? 1 : 0, vc: h.voice ? 1 : 0, k: h.acct ? 1 : 0 })), leader: R.leaderId, max: MAX_HUMANS, back: !!back, weapons: loadout, bots: R.bots, marks: R.marks !== false, map: R.map, mode: R.mode, size: R.size, copt: COPT(), auto: R.auto ? 1 : 0, wait: Math.max(0, rnd2(R.wait)) }; };
 const rosterMsg = () => ({ type: 'roster', list: ents.filter(e => !e.away).map(e => ({ id: e.id, name: e.name, team: e.team, bot: e.bot, k: e.acct ? 1 : 0 })) });
 /* live room list for everybody who is on the room-list screen */
 function roomsMsg() {
   save();                                                      // the current room's clock/state live in module variables until saved
-  return { type: 'rooms', cap: MAX_ROOMS, list: [...rooms.values()].filter(r => r.ents.some(e => !e.bot)).map(r => { const hs = r.ents.filter(e => !e.bot), ld = hs.find(h => h.id === r.leaderId);
+  return { type: 'rooms', cap: MAX_ROOMS, used: rooms.size, list: [...rooms.values()].filter(r => !r.auto && r.ents.some(e => !e.bot)).map(r => { const hs = r.ents.filter(e => !e.bot), ld = hs.find(h => h.id === r.leaderId);
     return { id: r.id, name: r.name, map: r.map, n: hs.length, max: MAX_HUMANS, st: r.state, tl: Math.max(0, Math.round(r.matchLeft)), leader: ld ? ld.name : '', mode: r.mode, size: r.size }; }) };
 }
 function broadcastRooms() { const s = JSON.stringify(roomsMsg()); for (const ws of wss.clients) if (ws.conn && ws.conn.name && !ws.conn.room && ws.readyState === 1) ws.send(s); }
@@ -957,6 +958,7 @@ function hurt(v, att, dmg, head, gren) {
     if (dead) die(v, att, head, gren);
     return;
   }
+  if (att !== v && att.team !== v.team) att.dmg += Math.min(dmg, v.hp);
   v.hp -= dmg;
   const down = v.hp <= 0, kn = down && canKnock(v);
   if (!att.bot && v !== att) send(att, { type: 'hit', h: head ? 1 : 0, k: down && !kn ? 1 : 0, kn: kn ? 1 : 0 });
@@ -973,7 +975,7 @@ function envDamage(v, dmg) {
 const canKnock = v => tactical() && ents.some(e => e !== v && e.team === v.team && e.alive && !e.knocked && !e.away);
 function knock(v, att, head, gren) {
   if (v.cook !== null) dropCooking(v);
-  v.knocked = true; v.knockN++; v.khp = KNOCK_HP; v.hp = 0; v.knockedBy = att; v.lean = 0; v.prone = v.crouch = true; v.h = POSE_H[2];
+  v.knocked = true; v.knockN++; v.khp = KNOCK_HP; v.hp = 0; v.knockedBy = att; v.knockHead = !!head; v.lean = 0; v.prone = v.crouch = true; v.h = POSE_H[2];
   if (v.heal) cancelHeal(v); v.rl = null; cancelRevive(v);
   if (v.bot) { v.target = null; v.visible = false; v.path = []; v.burstLeft = 0; v.flee = null; v.vault = null; v.cover = null; v.crawlT = 0; }
   for (const b of ents) if (b.bot && b.target === v) { b.reactT = Math.max(b.reactT, rand(1.3, 2.6) / b.diff); b.burstLeft = 0; }   // bots look for someone still standing before they finish a knocked player
@@ -987,7 +989,7 @@ function die(v, att, head, gren) {
   v.alive = false; v.lean = 0; v.hp = 0; v.deaths++; v.respawnT = v.bot ? 3.5 : 4; v.vx = v.vz = 0;
   v.knocked = false; v.heal = null; v.rl = null; cancelRevive(v); if (v.reviver) cancelRevive(v.reviver);
   const credit = att && att !== v && att.team !== v.team ? att : null;   // blowing yourself up / the zone gives nobody a point
-  if (credit) { credit.kills++; if (v.bot || sameAcct(v, credit)) credit.botKills++; if (!tactical()) score[credit.team]++; }
+  if (credit) { credit.kills++; if (v.bot || sameAcct(v, credit)) credit.botKills++; if (head || (wasKn && v.knockHead && credit === v.knockedBy)) credit.hs++; if (!tactical()) score[credit.team]++; }
   bcast({ type: 'kill', a: att ? att.id : 0, v: v.id, h: head ? 1 : 0, g: gren === 2 ? 2 : gren ? 1 : 0, z: att ? 0 : 1, f: wasKn ? 1 : 0 });
   if (v.inv) dropAll(v);                                           // Classic: everything you carried falls on the ground
   if (tactical()) checkRound();
@@ -1504,29 +1506,29 @@ function sendWorld(me) {
 /* ---- the result of a match for Khelowar: everybody with an account who played in it, also those who left early ---- */
 const sameAcct = (a, b) => !!a.acct && !!b.acct && a.acct.id === b.acct.id;      // one person in two windows is no real opponent
 const playedFor = e => e.played + (e.away ? 0 : Math.max(0, T - e.since));
-const statsOf = e => ({ acct: e.acct, team: e.team, kills: e.kills, botKills: e.botKills, deaths: e.deaths, seconds: Math.round(playedFor(e)), stayed: !e.away });
+const statsOf = e => ({ acct: e.acct, team: e.team, kills: e.kills, botKills: e.botKills, hs: e.hs, dmg: e.dmg, deaths: e.deaths, seconds: Math.round(playedFor(e)), stayed: !e.away });
 function reportMatch(ended) {                                    // ended = false: everybody left, so the match was given up
   const all = [...humans().filter(e => playedFor(e) > 0).map(statsOf), ...[...R.res.values()].filter(r => r.matchNo === R.matchNo && r.stats).map(r => ({ ...r.stats, stayed: false })), ...R.gone];
   const id = R.matchId, length = Math.round(T - R.matchT0); R.matchId = ''; R.gone = []; if (!id || !khelowar.on) return;
   const won = t => (br() ? R.rank.get(t) === 1 : ended && score[t] > score[1 - t]);
   const mine = new Map();                                        // one line per account, also for somebody who left and came back
-  for (const p of all) if (p.acct) { const o = mine.get(p.acct.id); if (!o) mine.set(p.acct.id, { ...p }); else { for (const k of ['kills', 'botKills', 'deaths', 'seconds']) o[k] += p[k]; o.stayed = o.stayed || p.stayed; } }
+  for (const p of all) if (p.acct) { const o = mine.get(p.acct.id); if (!o) mine.set(p.acct.id, { ...p }); else { for (const k of ['kills', 'botKills', 'hs', 'dmg', 'deaths', 'seconds']) o[k] += p[k]; o.stayed = o.stayed || p.stayed; } }
   const list = [...mine.values()].map(p => ({
-    id: p.acct.id, kills: p.kills - p.botKills, botKills: p.botKills, deaths: p.deaths, seconds: Math.min(p.seconds, length), won: won(p.team),
+    id: p.acct.id, kills: p.kills - p.botKills, botKills: p.botKills, deaths: p.deaths, headshots: p.hs, damage: Math.round(p.dmg), place: br() ? R.rank.get(p.team) : undefined, seconds: Math.min(p.seconds, length), won: won(p.team),
     finished: (ended && p.stayed) || (br() && R.rank.has(p.team)),                       // Classic: you are done when your squad is out, you do not have to watch the rest
     real: all.some(q => q.team !== p.team && !sameAcct(p, q)) }));
   const room = R;
-  khelowar.sendMatch({ match: id, mode: R.mode, players: list }).then(got => inRoom(room, () => { for (const g of got) if (g.xp > 0) for (const e of humans()) if (e.acct && e.acct.id === g.id) send(e, { type: 'xp', xp: g.xp }); })).catch(e => console.log('  Khelowar: ' + e.message));
+  khelowar.sendMatch({ match: id, mode: R.mode, map: R.map, size: teamSize(), places: br() ? R.brTeams : undefined, players: list }).then(got => inRoom(room, () => { for (const g of got) if (g.xp > 0) for (const e of humans()) if (e.acct && e.acct.id === g.id) send(e, { type: 'xp', xp: g.xp }); })).catch(e => console.log('  Khelowar: ' + e.message));
 }
 function startMatch() {
   resetBrain(); grenades.length = 0; state = 'playing'; matchLeft = MATCH_TIME; score[0] = score[1] = 0; R.matchNo++; R.matchId = crypto.randomUUID(); R.matchT0 = T; R.gone = []; R.res.clear(); R.smokes = []; R.fires = []; R.loot = []; R.crates = []; R.zone = null; R.round = 0; R.phase = 'live';
   for (const e of ents) e.away = false;
   R.plane = null; R.brDone = 0; R.brT = T; R.rank = new Map(); balanceBots();
-  for (const e of ents) { e.kills = e.deaths = e.botKills = e.played = 0; e.since = T; e.alive = false; if (!e.bot) e.weapon = loadout[0]; }
-  if (br()) { bcast({ type: 'start', lo: loadout, mode: 'classic', size: R.size, copt: COPT() }); bcast(rosterMsg()); startBR(); broadcastRooms(); return; }
-  if (tactical()) { bcast({ type: 'start', lo: loadout, mode: 'rounds', copt: COPT() }); bcast(rosterMsg()); startRound(); broadcastRooms(); return; }
+  for (const e of ents) { e.kills = e.deaths = e.botKills = e.hs = e.dmg = e.played = 0; e.since = T; e.alive = false; if (!e.bot) e.weapon = loadout[0]; }
+  if (br()) { bcast({ type: 'start', lo: loadout, mode: R.mode, size: R.size, copt: COPT() }); bcast(rosterMsg()); startBR(); broadcastRooms(); return; }
+  if (tactical()) { bcast({ type: 'start', lo: loadout, mode: R.mode, copt: COPT() }); bcast(rosterMsg()); startRound(); broadcastRooms(); return; }
   formation();                                                       // squad formation: each team starts side by side at its base
-  bcast({ type: 'start', lo: loadout, mode: 'quick' }); bcast(rosterMsg()); broadcastRooms();
+  bcast({ type: 'start', lo: loadout, mode: R.mode }); bcast(rosterMsg()); broadcastRooms();
 }
 function toLobby() {
   if (state === 'playing') reportMatch(false);
@@ -1534,6 +1536,7 @@ function toLobby() {
   R.plane = null; grenades.length = 0; state = 'lobby'; score[0] = score[1] = 0; R.loot = []; R.crates = []; R.smokes = []; R.fires = []; R.zone = null;
   for (let i = ents.length - 1; i >= 0; i--) if (ents[i].bot) ents.splice(i, 1);
   for (const e of ents) { e.alive = false; e.away = false; e.hist.length = 0; } fixTeams();                       // (people who joined in the middle of a match may have been put into a full squad)
+  if (R.auto) { R.closing = true; return; }                     // a room made by START has no lobby to go back to: closeRoom() sends everybody home
   bcastRoom(lobbyMsg(true)); broadcastRooms();
 }
 function endMatch() {
@@ -1546,7 +1549,7 @@ function endMatch() {
 /* what somebody who watches this bot sees: it aims down the sights at an enemy it can see and that is not right in front of it (1 = third person, 2 = aiming, 4.. = grenade in the hand; people send theirs) */
 const botView = b => b.visible && b.target && b.reactT <= 0 && !WBY[b.weapon]?.melee && !b.knocked && !b.air && b.speed < 5.5 && Math.hypot(b.target.x - b.x, b.target.z - b.z) > (b.weapon === 'sniper' ? 12 : 16) ? 2 : 0;
 function tick(dt) {
-  if (state === 'lobby') return;
+  if (state === 'lobby') { if (R.auto && !R.closing && humans().length && (R.wait -= dt) <= 0) startMatch(); return; }
   if (!players().length) { if (!humans().length && R.res.size) return; toLobby(); return; }     // nobody left but someone may be reconnecting: freeze the match for a while
   // (otherwise: everybody left the match, so it ends; the room and anyone in its lobby stay)
   T += dt;
@@ -1603,7 +1606,7 @@ function tick(dt) {
   }
 }
 let lastT = Date.now(), tickNo = 0;
-setInterval(() => { const n = Date.now(); const dt = Math.min((n - lastT) / 1000, 0.1); lastT = n; tickNo++; for (const room of rooms.values()) inRoom(room, () => tick(dt)); }, TICK * 1000);
+setInterval(() => { const n = Date.now(); const dt = Math.min((n - lastT) / 1000, 0.1); lastT = n; tickNo++; for (const room of rooms.values()) { inRoom(room, () => tick(dt)); if (room.closing) closeRoom(room); } }, TICK * 1000);
 setInterval(() => {                                            // forget seats nobody came back for; close rooms that stayed empty
   const now = Date.now();
   for (const room of [...rooms.values()]) {
@@ -1627,13 +1630,13 @@ setInterval(() => {
 /* join `conn` to `room` (call inside inRoom). Returns false when the room is full.
    `rec` = the seat this browser held before a reload / dropped connection: it gets the same team, kills and deaths back. */
 function joinRoom(conn, room, asLeader, rec) {
-  if (!rec && humans().length + R.res.size >= MAX_HUMANS) { conn.ws.send(JSON.stringify({ type: 'err', text: 'That lobby is full' })); return false; }
+  if (!rec && humans().length + R.res.size >= MAX_HUMANS) { conn.ws.send(JSON.stringify({ type: 'err', text: 'That room is full' })); return false; }
   let name = rec && !conn.acct ? rec.name : conn.name; const taken = new Set(ents.map(e => e.name)), base = name; let k = 2; while (taken.has(name)) name = base.slice(0, 11) + k++;
   const cnt = teams().map(() => 0); for (const h of [...humans(), ...R.res.values()]) if (h.team in cnt) cnt[h.team]++;
   const me = mkEnt(name, rec && rec.team < cnt.length ? rec.team : freeTeam(cnt), false); me.ws = conn.ws; me.acct = conn.acct; me.since = T; me.away = state === 'ended'; ents.push(me);   // the team with fewer people (Blue when equal), in Classic the first squad with room; it can be changed in the lobby
   if (rec) {
     me.join = rec.join;
-    if (rec.matchNo === R.matchNo) { me.kills = rec.kills; me.deaths = rec.deaths; if (rec.stats) { me.botKills = rec.stats.botKills; me.played = rec.stats.seconds; } if (loadout.includes(rec.weapon)) me.weapon = rec.weapon; }
+    if (rec.matchNo === R.matchNo) { me.kills = rec.kills; me.deaths = rec.deaths; if (rec.stats) { me.botKills = rec.stats.botKills; me.hs = rec.stats.hs; me.dmg = rec.stats.dmg; me.played = rec.stats.seconds; } if (loadout.includes(rec.weapon)) me.weapon = rec.weapon; }
   }
   conn.room = room; conn.me = me; if (asLeader || R.leaderId < 0 || (rec && rec.leader)) R.leaderId = me.id; ensureLeader();
   sendWelcome(me);
@@ -1645,11 +1648,12 @@ function joinRoom(conn, room, asLeader, rec) {
   broadcastRooms();
   return true;
 }
-function sendWelcome(me) { send(me, { type: 'welcome', id: me.id, team: me.team, state, tl: rnd2(matchLeft), sc: score, t: rnd2(T), target: TARGET, next: Math.max(0, rnd2(endT)), leader: R.leaderId, lo: loadout, bots: R.bots, marks: R.marks !== false, map: R.map, mode: R.mode, size: R.size, copt: COPT(), room: { id: R.id, name: R.name } }); }
+function sendWelcome(me) { send(me, { type: 'welcome', id: me.id, team: me.team, state, tl: rnd2(matchLeft), sc: score, t: rnd2(T), target: TARGET, next: Math.max(0, rnd2(endT)), leader: R.leaderId, lo: loadout, bots: R.bots, marks: R.marks !== false, map: R.map, mode: R.mode, size: R.size, copt: COPT(), auto: R.auto ? 1 : 0, wait: Math.max(0, rnd2(R.wait)), room: { id: R.id, name: R.name } }); }
 /* take a member out of its room (closed tab, "leave lobby"). The last one out closes the room. */
 function removeMember(conn, keepSeat) {
   const room = conn.room; if (!room) return;
   inRoom(room, () => {
+    if (room.auto && state === 'lobby') keepSeat = false;       // still looking for people: nothing to come back to
     const i = ents.indexOf(conn.me); if (i >= 0) ents.splice(i, 1);
     const me = conn.me, stats = me && state === 'playing' && playedFor(me) > 0 ? statsOf(me) : null;
     if (stats && !(keepSeat && conn.token)) room.gone.push({ ...stats, stayed: false });
@@ -1670,6 +1674,23 @@ function removeMember(conn, keepSeat) {
     else checkRound();
   });
   conn.room = null; conn.me = null; broadcastRooms();
+}
+
+/* ---- START on the home screen: into a room of this mode that has a place left, or into a new one. Only rooms made by START: a custom room belongs to its leader ---- */
+function quickPlay(conn, m) {
+  const M = (typeof m.mode === 'string' && MODE[m.mode]) || MODES[0], map = M.maps.includes(m.map) ? m.map : null, size = M.sizes.includes(m.size) ? m.size : M.sizes[M.sizes.length - 1];
+  save(); const count = r => r.ents.filter(e => !e.bot).length + r.res.size;
+  const open = [...rooms.values()].filter(r => r.auto && !r.closing && r.mode === M.id && r.size === size && (!map || r.map === map) && count(r) < MAX_HUMANS &&
+    (r.state === 'lobby' || (r.state === 'playing' && M.late && (M.oneLife || r.matchLeft > 45)))).sort((a, b) => count(b) - count(a))[0];          // the fullest one first, so people meet each other
+  if (open) { inRoom(open, () => { if (joinRoom(conn, open, false) && state === 'lobby' && humans().length >= MAX_HUMANS) startMatch(); }); if (conn.room) return; }
+  if (rooms.size >= MAX_ROOMS) { conn.ws.send(JSON.stringify({ type: 'err', text: `All ${MAX_ROOMS} rooms are in use right now. Try again in a few minutes.` })); return; }
+  const room = mkRoom(M.name); Object.assign(room, { auto: true, mode: M.id, size, map: map || (M.maps.includes(m.show) ? m.show : M.maps[0]), wait: M.wait }); rooms.set(room.id, room);      // show = the map the player has on the home screen: its files are there already
+  inRoom(room, () => { if (!joinRoom(conn, room, true)) rooms.delete(room.id); else if (!room.wait) startMatch(); });
+}
+/* the match of a START room is over: everybody goes back to the home screen */
+function closeRoom(room) {
+  for (const ws of wss.clients) if (ws.conn && ws.conn.room === room) { removeMember(ws.conn); if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'home' })); }
+  rooms.delete(room.id);
 }
 
 wss.on('connection', (ws, req) => {
@@ -1706,17 +1727,18 @@ wss.on('connection', (ws, req) => {
     if (!conn.name) return;
     if (!conn.room) {                                         // room-list screen
       if (m.type === 'list') ws.send(JSON.stringify(roomsMsg()));
+      else if (m.type === 'play') quickPlay(conn, m);
       else if (m.type === 'create_room') {
-        if (rooms.size >= MAX_ROOMS) { ws.send(JSON.stringify({ type: 'err', text: `The server is full (${MAX_ROOMS} lobbies are running)` })); return; }
-        const room = mkRoom(`${conn.name}'s lobby`); rooms.set(room.id, room);
+        if (rooms.size >= MAX_ROOMS) { ws.send(JSON.stringify({ type: 'err', text: `All ${MAX_ROOMS} rooms are in use right now. Try again in a few minutes.` })); return; }
+        const room = mkRoom(`${conn.name}'s room`); rooms.set(room.id, room);
         inRoom(room, () => { if (!joinRoom(conn, room, true)) rooms.delete(room.id); });
       } else if (m.type === 'join_room') {
-        const room = rooms.get(m.room); if (!room) { ws.send(JSON.stringify({ type: 'err', text: 'That lobby no longer exists' })); ws.send(JSON.stringify(roomsMsg())); return; }
+        const room = rooms.get(m.room); if (!room) { ws.send(JSON.stringify({ type: 'err', text: 'That room no longer exists' })); ws.send(JSON.stringify(roomsMsg())); return; }
         inRoom(room, () => joinRoom(conn, room, false));
       }
       return;
     }
-    if (m.type === 'leave_room') { removeMember(conn); ws.send(JSON.stringify(roomsMsg())); return; }
+    if (m.type === 'leave_room' || (m.type === 'leave_game' && conn.room.auto)) { removeMember(conn); ws.send(JSON.stringify(roomsMsg())); return; }
     inRoom(conn.room, () => roomMsg(conn, m));
   });
   ws.on('close', () => { if (conn.room) removeMember(conn, true); });
@@ -1726,6 +1748,7 @@ wss.on('connection', (ws, req) => {
 /* messages from a member of the current room (call inside inRoom) */
 function roomMsg(conn, m) {
   const me = conn.me;
+  if (R.auto && /^(set_|start_match)/.test(m.type)) return;                 // nobody is the leader of a room made by START
   if (m.type === 'voice') { const on = !!m.on; if (!!me.voice !== on) { me.voice = on; bcastRoom(lobbyMsg()); } return; }                 // joined / left the voice chat (the audio itself goes peer-to-peer)
   if (m.type === 'rtc') {                                   // WebRTC signalling (offer / answer / ICE) relayed to one person in the same lobby
     const to = ents.find(e => !e.bot && e.id === m.to && e.ws);
@@ -1746,8 +1769,9 @@ function roomMsg(conn, m) {
   } else if (m.type === 'fire') { if (!me.away) onFire(me, m); }
   else if (m.type === 'set_mode') {                         // leader picks Quick Fight (TDM), Round Based or Classic (battle royale)
     if (state !== 'lobby' || leader() !== me) return;
-    const was = br(); R.mode = ['classic', 'rounds'].includes(m.mode) ? m.mode : 'quick'; modeChanged(was);
-    if (br() && R.map !== BR_MAP) { R.lastMap = R.map; R.map = BR_MAP; S.setMap(R.map); } else if (!br() && R.map === BR_MAP) { R.map = R.lastMap || MAP_IDS[0]; S.setMap(R.map); }          // Classic is played on the island, the other modes on the small maps
+    if (typeof m.mode !== 'string' || !MODE[m.mode]) return;
+    const was = br(); R.mode = m.mode; modeChanged(was);
+    const on = MODE[R.mode].maps; if (!on.includes(R.map)) { const prev = R.lastMap; R.lastMap = R.map; R.map = on.includes(prev) ? prev : on[0]; S.setMap(R.map); }          // not a map of this mode: back to the last one that is
     bcastRoom(lobbyMsg()); broadcastRooms();
   }
   else if (m.type === 'pick') {                             // Classic: pick up the item with this id (must be within reach)
@@ -1767,7 +1791,7 @@ function roomMsg(conn, m) {
     p.team = t; bcastRoom(lobbyMsg());
   }
   else if (m.type === 'set_size') {                         // Classic: alone, in twos or in fours
-    if (state !== 'lobby' || leader() !== me || !BR_SIZES.includes(m.n) || R.size === m.n) return;
+    if (state !== 'lobby' || leader() !== me || !MODE[R.mode].sizes.includes(m.n) || R.size === m.n) return;
     R.size = m.n; if (br()) fixTeams(true); bcastRoom(lobbyMsg()); broadcastRooms();
   }
   else if (m.type === 'set_leader') {                       // the leader hands the crown to someone else in the room
@@ -1790,9 +1814,9 @@ function roomMsg(conn, m) {
   }
   else if (m.type === 'set_map') {                          // leader picks the map for the next match
     if (state !== 'lobby' || leader() !== me || !MAP_IDS.includes(m.map) || R.map === m.map) return;
-    if (R.map !== BR_MAP) R.lastMap = R.map;
-    const was = br(); if (m.map === BR_MAP) { if (!br()) R.lastMode = R.mode; R.mode = 'classic'; } else if (br()) R.mode = R.lastMode || 'quick'; modeChanged(was);
-    R.map = m.map; S.setMap(R.map); console.log(`> ${me.name} chose the map ${MAP_INFO[R.map].name} in "${R.name}"`); bcastRoom(lobbyMsg()); broadcastRooms();
+    const was = br(), fits = id => MODE[id].maps.includes(m.map);
+    if (!fits(R.mode)) { const prev = R.lastMode, next = prev && fits(prev) ? prev : (MODES.find(q => fits(q.id)) || {}).id; if (!next) return; R.lastMode = R.mode; R.mode = next; modeChanged(was); }          // the mode is not played there: back to the last one that is
+    R.lastMap = R.map; R.map = m.map; S.setMap(R.map); console.log(`> ${me.name} chose the map ${MAP_INFO[R.map].name} in "${R.name}"`); bcastRoom(lobbyMsg()); broadcastRooms();
   }
   else if (m.type === 'set_marks') {                        // leader decides whether enemies get a marker above their head
     if (state !== 'lobby' || leader() !== me) return;

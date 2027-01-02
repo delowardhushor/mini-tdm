@@ -127,22 +127,27 @@ let wantWorld = false, islLoading = false;
    Seen in the lobby and in a match; on the start page the first map loads quietly in the background. ---- */
 const TIPS = ['Teammates always have a badge on the screen, even through walls.', 'Hold a grenade to cook it: it blows up sooner after the throw.', 'Lean around a corner and you show much less of yourself.', 'Smoke hides you: nobody sees your name through it.', 'Stand close to a window and jump to climb through.', 'On Saint Martin you can jump over the railing of a balcony.',
   'Shots to the head hurt most.', 'Middle click marks a place or an enemy for your team.', 'Stand still before you shoot: moving spreads your shots.', 'A knocked teammate can be revived: stay next to them and hold the use key.'];
-let loadId = null, warm = 0, warmDone = null, tipN = Math.random() * TIPS.length | 0;
+/* the keys as they are set right now; somebody who is here for the first time sees these first */
+const keyTips = () => { const K = a => Binds.key(a); return [`Move with ${['fwd', 'left', 'back', 'right'].map(K).join(' ')}, run with ${K('sprint')}, jump with ${K('jump')}.`, `${K('crouch')} crouches, ${K('prone')} lies down. Both make your shots steadier.`, `${K('reload')} reloads. The right mouse button aims.`,
+  `Hold ${K('nade')} for a grenade, ${K('smoke')} for smoke or ${K('molo')} for a molotov, then click to throw it.`, `${K('use')} picks up a gun. Hold it next to a knocked teammate to revive them.`, `${K('leanL')} and ${K('leanR')} lean around corners.`, 'All keys can be changed in the settings.']; };
+let loadId = null, warm = 0, warmDone = null, tipN = 0, loadP = 0, cold = 0; try { if (localStorage.getItem('tdm_seen')) tipN = Math.random() * 99 | 0; } catch (e) {}
+const warmed = new Set();                              // maps that were drawn once already, so entering them does not stall
+const nextTip = () => { const l = IS_TOUCH ? TIPS : [...keyTips(), ...TIPS]; return l[tipN++ % l.length]; };
 const pic = (id, small) => `vendor/ui/${id}${small ? '-s' : ''}.webp`;
 function loadShow(id) {
   const box = $('islLoad'); if (loadId === id && !box.classList.contains('done')) return; loadId = id; box.classList.remove('done', 'err');
-  $('ldBg').style.backgroundImage = `url(${pic(id)}),url(${pic(id, true)})`; $('ldName').textContent = S.MAP_INFO[id].name; $('ldTag').textContent = S.MAP_INFO[id].tag; $('ldTip').textContent = TIPS[tipN++ % TIPS.length]; loadBar(0);
+  $('ldBg').style.backgroundImage = `url(${pic(id)}),url(${pic(id, true)})`; $('ldName').textContent = S.MAP_INFO[id].name; $('ldTag').textContent = S.MAP_INFO[id].tag; $('ldTip').textContent = nextTip(); loadBar(0);
 }
-function loadBar(p) { $('islBar').style.width = (p * 100).toFixed(0) + '%'; $('ldPct').textContent = p >= 1 ? 'Building the map' : Math.floor(p * 100) + '%'; }
+function loadBar(p) { loadP = p; $('islBar').style.width = (p * 100).toFixed(0) + '%'; $('ldPct').textContent = p >= 1 ? 'Building the map' : Math.floor(p * 100) + '%'; }
 function loadHide(id) { if (mapId === id) $('islLoad').classList.add('done'); }
 /* the files are there (or failed): build the world behind the loading screen, draw it for a few frames, then lift the curtain */
 function finishLoad(id) {
   loadBar(1); setTimeout(() => {
     if (mapId !== id) return; if (V.theme.real && !realBad[id]) { applyTheme(id); buildStage(id); }
-    const lob = state === 'lobby'; useWorld(id); if (lob) { warm = 5; warmDone = () => loadHide(id); } else setTimeout(() => loadHide(id), 60);
+    const lob = state === 'lobby'; useWorld(id); if (lob) { warm = 5; warmDone = () => { warmed.add(id); loadHide(id); }; } else setTimeout(() => loadHide(id), 60);
   }, 60);
 }
-setInterval(() => { if (!$('islLoad').classList.contains('done') && !$('islLoad').classList.contains('err')) $('ldTip').textContent = TIPS[tipN++ % TIPS.length]; }, 5000);
+setInterval(() => { if (!$('islLoad').classList.contains('done') && !$('islLoad').classList.contains('err')) $('ldTip').textContent = nextTip(); }, 5000);
 /* ~10 MB of textures and models for Depot or Snow Valley; if they can't be fetched the painted map is used */
 const realBusy = {};
 function loadReal(id) {
@@ -153,6 +158,8 @@ function loadIsland() {                               // ~20 MB of textures and 
   if (!Island.ready) loadShow('stmartin'); if (islLoading) return; islLoading = true;
   Island.load(p => { if (V.theme.island) loadBar(p * 0.99); }).then(() => { if (V.theme.island) finishLoad('stmartin'); }).catch(e => { console.warn('island files', e); $('islLoad').classList.add('err'); $('ldTip').textContent = 'The map could not be loaded. Check the connection and reload the page.'; $('ldPct').textContent = ''; });
 }
+
+const filesReady = () => V.theme.island ? Island.ready : !V.theme.real || Real.ready(mapId) || !!realBad[mapId];          // the files of the current map are here
 
 /* ---- lobby backdrop (shown instead of the world while in the lobby) ---- */
 const stage = new THREE.Group(); stage.visible = false; scene.add(stage);
@@ -192,7 +199,13 @@ function setMapId(id) {
   if (world && world.visible) useWorld(id);
 }
 let mmImg = null;
-setMapId('depot'); useWorld('depot');
+/* what START plays: chosen on the home screen and kept on this device. map 'any' = wherever people are; the home screen then shows one of the mode's maps, which is also used for a new room */
+const choice = { mode: S.MODE.classic ? 'classic' : S.MODES[0].id, size: 4, map: 'any' };
+try { const o = JSON.parse(localStorage.getItem('tdm_pick') || 'null'); if (o && S.MODE[o.mode]) { choice.mode = o.mode; if ([1, 2, 4].includes(o.size)) choice.size = o.size; if (S.MAP_INFO[o.map]) choice.map = o.map; } } catch (e) {}
+const anyMap = {}; for (const m of S.MODES) anyMap[m.id] = m.maps[Math.random() * m.maps.length | 0];
+const homeMap = () => S.MODE[choice.mode].maps.includes(choice.map) ? choice.map : anyMap[choice.mode];
+const mapName = id => S.MAP_INFO[id].name.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+setMapId(homeMap());
 
 /* ================= AUDIO ================= */
 let AC = null, noiseBuf = null, sfxBuf = null, SFX = null, pingBuf = null;      // sfxBuf = every recorded sound in one buffer, SFX = where each piece is (see tools/build-sfx.mjs)
@@ -317,7 +330,8 @@ function sfxStep(vol, where, run = false) {
 }
 
 /* ================= STATE ================= */
-let state = 'menu';              // menu | connecting | lobby | playing | ended
+let state = 'menu';              // menu | connecting | waiting (START is looking for people) | rooms | lobby | playing | ended
+const atHome = () => state === 'menu' || state === 'connecting' || state === 'waiting';
 function setState(v) { state = v; document.body.dataset.state = v; if ((v === 'rooms' || v === 'menu' || v === 'connecting') && Voice.on) Voice.leave(); }
 let locked = AUTO || IS_TOUCH, ws = null, myId = -1, myTeam = 0, ep = 0;
 let clockOff = 0, clockInit = false, matchLeft = 300, nextIn = 0, targetScore = 30;
@@ -327,11 +341,11 @@ const khMark = e => (e.k ? '<i class="kh" role="img" aria-label="Logged in with 
 const remotes = new Map();       // id -> render proxy of another player/bot
 const P = { x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, yaw: 0, pitch: 0, r: 0.4, h: 1.8, eye: 1.65, hp: 100, alive: false, onGround: true, crouch: false, prone: false, respawnT: 0, shots: 0, hits: 0, hs: 0, team: 0, lean: 0, knocked: false };
 let lastKillerName = '';
-/* ---- game mode. 'quick' = TDM (respawn, every weapon, first to 30). 'rounds' = Round Based (one life per round, first to 3, knock + revive, medkits).
+/* ---- game mode. the table is MODES in shared.js. 'quick' = TDM (respawn, every weapon, first to 30). 'rounds' = Round Based (one life per round, first to 3, knock + revive, medkits).
    'classic' = Classic: battle royale on the island (squads of four jump from a plane with empty hands, loot, shrinking zone, the last squad wins) ---- */
 let sqSize = 4;                                                       // Classic: how many people a team has (1 solo, 2 duo, 4 squad), chosen in the lobby
 let mode = 'quick', roundNo = 0, roundPost = false, zone = null, cOpt = { gl: 0, zn: 0 };   // cOpt (server switches): gl = Classic guns lie on the ground (start with fists, ammo counted), zn = shrinking zone
-const tac = () => mode !== 'quick', br = () => mode === 'classic';       // tac: one life, knock + revive, medkits · br: the battle royale
+const tac = () => S.MODE[mode].oneLife, br = () => S.MODE[mode].br;       // tac: one life, knock + revive, medkits · br: the battle royale
 const gunLoot = () => tac() && !!cOpt.gl;      // zone: {a:[x,z,r] now, b:[x,z,r] next, s/e: server time it shrinks from a to b, dps}
 const inv = { g: [], m: null, mg: {}, am: {}, med: 0, band: 0, v: 0, h: 0 };   // Classic inventory (the server's copy wins)
 let healing = null, reviving = null, revivedBy = null;                // {t0, d, label}: progress bars
@@ -419,11 +433,11 @@ function makeSoldier(team) {
   const pivot = new THREE.Group(); pivot.rotation.order = 'YXZ'; pivot.position.set(0.17, 1.38, 0); root.add(pivot);
   let wg = null, curW = '', held = 0, pose = 0, downed = false;
   const applyHeld = () => { if (!wg) return; const off = (cast > 0.3 || (held && !OV.throw)) && !(OV.throw && wg.userData.grip.l); for (const c of wg.children) if (c !== wg.userData.flash) c.visible = !off; };      // a gun stays in the left hand while the right one throws; a knife or a pan is put away
-  const tcol = team === 0 ? 0x2f7bff : 0xff3322, bandM = new THREE.MeshBasicMaterial({ color: tcol, fog: false });
+  const tcol = team === 0 ? 0x2f7bff : 0xff3322, bandM = new THREE.MeshBasicMaterial({ color: tcol, fog: false }), bands = [];
   for (const bn of ['mixamorigLeftArm', 'mixamorigRightArm']) {       // bright team armbands (geometry in cm: bone space)
     const arm = model.getObjectByName(bn); if (!arm) continue;
     const r = (own && own.scene.userData.band) || 10;
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 6.5, 14), bandM); band.position.y = 13; arm.add(band);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 6.5, 14), bandM); band.position.y = 13; arm.add(band); bands.push(band);
   }
   const mixer = new THREE.AnimationMixer(model), act = {};
   for (const c of soldier.animations) if (c.name === 'Idle' || c.name === 'Walk' || c.name === 'Run') act[c.name] = mixer.clipAction(own ? ownClip(c, own) : c);
@@ -571,7 +585,7 @@ function makeSoldier(team) {
     .map(([n, side, local]) => ({ up: bn(n + 'Arm'), fore: bn(n + 'ForeArm'), hand: bn(n + 'Hand'), side, local, grip: new THREE.Vector3() }))
     .filter(a => a.up && a.fore && a.hand);
   ch.setWeapon('rifle');
-  root.userData.char = ch; return ch;
+  root.userData.char = ch; ch.bands = bands; return ch;
 }
 const MOVES = { guard: 0.2, punch: [0.1, 0.9, 0.5], pickup: [0.12, 1.1, 0.8, 1] };          // part of the clip [from, to], how long it takes, the arm that lets go of the gun
 const THROW = { throw: [0.1, 0.55, 0.8, 1.25], prone_throw: [0.1, 0.52, 0.75, 1.25] }, GUN_LOW = -0.55;      // moments in the clip: arm starts to go back, is back, lets go, follow through ends
@@ -812,8 +826,8 @@ function applyInv(m) {
 }
 function resetInv() { Object.assign(inv, { g: [], m: null, mg: {}, am: {}, med: 0, band: 0, v: 0, h: 0 }); $('armor').style.display = 'none'; }
 function setMode(md) {
-  mode = md === 'classic' || md === 'rounds' ? md : 'quick'; document.body.classList.toggle('classic', tac()); document.body.classList.toggle('br', br()); document.body.classList.toggle('solo', br() && sqSize === 1);
-  $('goal').textContent = br() ? 'CLASSIC' : tac() ? `ROUND ${Math.max(1, roundNo)} · FIRST TO 3` : `FIRST TO ${targetScore}`;
+  mode = S.MODE[md] ? md : 'quick'; document.body.classList.toggle('classic', tac()); document.body.classList.toggle('br', br()); document.body.classList.toggle('solo', br() && sqSize === 1);
+  $('goal').textContent = br() ? S.MODE[mode].name.toUpperCase() : tac() ? `ROUND ${Math.max(1, roundNo)} · FIRST TO 3` : `FIRST TO ${targetScore}`;
 }
 setViewWeapon('rifle'); renderWbar();
 
@@ -851,7 +865,6 @@ $('vvol').addEventListener('change', e => { try { localStorage.setItem('tdm_vvol
 
 /* ================= LOBBY ================= */
 let autoRoom = false;
-const MODE_NAME = { quick: 'Quick Fight', rounds: 'Round Based', classic: 'Classic' };
 const lobby = { players: [], leader: -1, st: 'lobby', tl: 0, t0: 0, rname: '', mode: 'quick' }, lobbyChars = new Map(); let lobbyT = 0, lobbyWide = 0, moving = -1;      // moving = the player who is being put into another squad
 let lobbyLo = WEAPONS.filter(w => !w.hidden).map(w => w.id);          // the leader's weapon list (Quick Fight: your weapon bar; Classic: what lies on the ground)
 function labelSprite(text, color) { const sp = nameSprite(text, color); sp.scale.set(1.15, 0.285, 1); sp.position.y = 2.06; return sp; }
@@ -860,8 +873,8 @@ function refreshLobby() {
   const mine = lobby.players.find(p => p.id === myId);
   if (mine && mine.team !== myTeam) { myTeam = P.team = mine.team; sleeveCol(); }
   const inMatch = lobby.st === 'playing', ending = lobby.st === 'ended', meIn = mine && mine.ig;
-  const cl = lobby.mode === 'classic', rd = lobby.mode === 'rounds', off = amLeader ? '' : ' disabled', idle = !inMatch && !ending;
-  $('lbTitle').textContent = lobby.rname || 'Lobby'; $('lbCount').textContent = `${S.MAP_INFO[mapId].name} · ${MODE_NAME[lobby.mode]}${cl ? ' ' + SIZE_NAME[sqSize] : ''} · ${n} of 8 players`;
+  const LM = S.MODE[lobby.mode] || S.MODES[0], cl = LM.br, rd = LM.oneLife && !cl, off = amLeader ? '' : ' disabled', idle = !inMatch && !ending;
+  $('lbTitle').textContent = lobby.rname || 'Custom room'; $('lbCount').textContent = `${S.MAP_INFO[mapId].name} · ${LM.name}${cl ? ' ' + SIZE_NAME[sqSize] : ''} · ${n} of 8 players`;
   const by = new Map(); for (const p of lobby.players) { if (!by.has(p.team)) by.set(p.team, []); by.get(p.team).push(p); }
   if (!idle || !lobby.players.some(p => p.id === moving)) moving = -1;
   const canMove = p => idle && (cl ? sqSize > 1 && (amLeader || p.id === myId) : amLeader), mv = p => cl
@@ -883,8 +896,8 @@ function refreshLobby() {
   if (!$('lbInvite')._t) $('lbInvite').textContent = `Invite: ${inviteHost}`;
   const chip = (cls, on, data, text) => `<button class="wchip ${cls} ${on ? 'on' : 'off'}" ${data} aria-pressed="${!!on}"${off}>${text}</button>`;
   $('lbWeapons').innerHTML = `<section><h3>Map${amLeader ? '' : '<i>the leader chooses</i>'}</h3><div class="maps">` + S.MAP_IDS.map(id => `<button class="mapcard${id === mapId ? ' on' : ''}" data-map="${id}" style="background-image:url(${pic(id, true)})" aria-pressed="${id === mapId}"${off}><b>${esc(S.MAP_INFO[id].name)}</b></button>`).join('') + `</div><p class="lb-note">${esc(S.MAP_INFO[mapId].tag)}</p></section>` +
-    `<section><h3>Game mode</h3><div class="seg">` + ['quick', 'rounds', 'classic'].map(id => chip('mode', lobby.mode === id, `data-mode="${id}"`, MODE_NAME[id])).join('') +
-    `</div>` + (cl ? `<h3 class="sub">Team size</h3><div class="seg">` + [1, 2, 4].map(k => chip('size', sqSize === k, `data-size="${k}"`, SIZE_NAME[k])).join('') + '</div>' : '') + `<p class="lb-note">${cl ? 'Battle royale: ' + (sqSize === 1 ? 'everyone jumps onto the island alone. The last one standing wins.' : `${sqSize === 2 ? 'pairs' : 'squads of four'} jump onto the island. The last ${sqSize === 2 ? 'pair' : 'squad'} standing wins.`) + (bots ? ' Bots fill up to 24 players.' : ' No bots: only the people in this lobby.')
+    `<section><h3>Game mode</h3><div class="seg">` + S.MODES.map(m => chip('mode', lobby.mode === m.id, `data-mode="${m.id}"`, m.name)).join('') +
+    `</div>` + (cl ? `<h3 class="sub">Team size</h3><div class="seg">` + LM.sizes.map(k => chip('size', sqSize === k, `data-size="${k}"`, SIZE_NAME[k])).join('') + '</div>' : '') + `<p class="lb-note">${cl ? 'Battle royale: ' + (sqSize === 1 ? 'everyone jumps onto the island alone. The last one standing wins.' : `${sqSize === 2 ? 'pairs' : 'squads of four'} jump onto the island. The last ${sqSize === 2 ? 'pair' : 'squad'} standing wins.`) + (bots ? ' Bots fill up to 24 players.' : ' No bots: only the people in this lobby.')
       : rd ? `One life per round, first team to 3 rounds. Health does not come back by itself. Hold ${esc(Binds.key('use'))} next to a knocked teammate to revive them.`
       : 'Team deathmatch with every weapon from the start. First to 30 kills, or the most after 5 minutes.'}</p></section>` +
     `<section><h3>${cl && cOpt.gl ? 'Weapons on the ground' : 'Weapons'}</h3><div class="guns">` + WEAPONS.filter(w => !w.hidden).map(w => chip('', lobbyLo.includes(w.id), `data-w="${w.id}"`, w.name)).join('') + '</div></section>' +
@@ -898,7 +911,7 @@ function refreshLobby() {
     if (split && cl && sqSize > 1) for (let q = left ? half - 1 : half; q !== k; q += left ? -1 : 1) if (order[q].team !== order[q + (left ? -1 : 1)].team) gap += 0.3;
     let c = lobbyChars.get(p.id);
     if (c && c.look !== lk) { stage.remove(c.char.root); lobbyChars.delete(p.id); c = null; }
-    if (!c) { const char = makeChar(p.team, '', false, true, false); stage.add(char.root); c = { char, label: null, look: lk }; lobbyChars.set(p.id, c); }
+    if (!c) { const char = makeChar(p.team, '', false, true, false); for (const b of char.bands || []) b.visible = false; stage.add(char.root); c = { char, label: null, look: lk }; lobbyChars.set(p.id, c); }
     if (c.label) c.char.root.remove(c.label);
     const lead = p.id === lobby.leader;
     c.label = labelSprite((lead ? '★ ' : '') + p.name, lead ? '#ffd24a' : p.id === myId ? '#ffffff' : lk === 0 ? '#9fc4ff' : '#ff9a8a'); c.char.root.add(c.label); if (i & 1) c.label.position.y += 0.24;      // every second name a little higher, so long names do not cover each other
@@ -911,18 +924,23 @@ function lobbyWaitText(amLeader = lobby.leader === myId, ld = lobby.players.find
     : lobby.st === 'ended' ? 'The match is ending. Back to the lobby in a moment.'
     : amLeader ? '' : `Waiting for ${ld ? ld.name : 'the leader'} to start the match…`;
 }
-function enterLobby() {
-  setState('lobby');
+/* out of the match or the lobby: nothing of it stays on the screen or in the scene; the 3D stage is shown instead of the world */
+function clearMatch() {
   if (document.exitPointerLock) document.exitPointerLock();
-  $('pause').classList.remove('on'); $('end').classList.remove('on'); el.board.style.display = 'none'; el.resp.style.display = 'none';
+  for (const id of ['pause', 'end', 'menu', 'rooms', 'disc']) $(id).classList.remove('on');
+  el.board.style.display = 'none'; el.resp.style.display = 'none';
   for (const r of remotes.values()) { scene.remove(r.mesh); if (r.chute) scene.remove(r.chute); }
   remotes.clear(); info.clear(); clearNades();
   cooking = false; P.alive = false; mouseDown = false; adsOff(); vm.visible = false; tpView = false; if (selfChar) selfChar.root.visible = false;
   if (world) world.visible = false; stage.visible = true; clearClassic();
-  refreshLobby();
+  watchOff(); updateMarks(false); updateMates(false); burnT = burnLvl = 0; updateBurn(0, false); P.prot = 0; protOn = false; document.body.classList.remove('prot'); $('prot').style.display = 'none';          // these are only looked after while a match is drawn
 }
+function clearStage() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); }
+function enterLobby() { setState('lobby'); clearMatch(); refreshLobby(); }
 function enterGameUI() {
+  $('menu').classList.remove('on'); closeSheets(); try { localStorage.setItem('tdm_seen', '1'); } catch (e) {}
   useWorld(mapId); stage.visible = false;
+  if (!wantWorld && !warmed.has(mapId)) { loadShow(mapId); loadBar(1); cold = 6; }          // the first look at a map stalls for a moment: behind the loading screen
   if (!IS_TOUCH) { lockPointer(); setTimeout(() => { if (!locked && state === 'playing') $('pause').classList.add('on'); }, 300); }
 }
 /* the lobby of the island map: the players stand on the west beach of the real map (the painted backdrop until the files are loaded) */
@@ -937,9 +955,9 @@ function updateLobby(dt) {
   lobbyT += dt; if (state === 'lobby' && lobby.st === 'playing' && (lobbyT * 2 | 0) !== ((lobbyT - dt) * 2 | 0)) lobbyWaitText();
   for (const c of lobbyChars.values()) { c.char.update(dt, 0, true); c.char.aim(0); }
   if (camera.fov !== 46) { camera.fov = 46; camera.updateProjectionMatrix(); }
-  const isl = lobbyStage(); if (warm > 0) { world.visible = true; if (!isl) stage.visible = false; if (--warm === 0) { if (!isl) world.visible = false; stage.visible = true; const f = warmDone; warmDone = null; if (f) f(); } else if (!isl) { camera.position.set(0, S.heightAt(0, S.spawnZ) + 4, S.spawnZ); camera.lookAt(0, 1, 0); updateSun(); return; } }
-  const L = $('lobby').querySelector('.lb-left').getBoundingClientRect(), Rr = $('lobby').querySelector('.lb-right').getBoundingClientRect(), free = Math.max(120, Rr.left - L.right);
-  const need = lobby.players.length < 2 ? 2.0 : 1.9 + lobbyWide * 2, half = Math.tan(23 * Math.PI / 180), dist = Math.max(5.0, need / (2 * half * free / innerHeight)), shift = ((innerWidth - L.right - Rr.left) / 2) / innerHeight * 2 * half * dist;      // the middle of the free space, not of the window
+  const isl = lobbyStage(), inLobby = state === 'lobby'; if (!isl && warm <= 0 && world) world.visible = false; if (warm > 0) { world.visible = true; if (!isl) stage.visible = false; if (--warm === 0) { if (!isl) world.visible = false; stage.visible = true; const f = warmDone; warmDone = null; if (f) f(); } else if (!isl) { camera.position.set(0, S.heightAt(0, S.spawnZ) + 4, S.spawnZ); camera.lookAt(0, 1, 0); updateSun(); return; } }
+  const L = $('lobby').querySelector('.lb-left').getBoundingClientRect(), Rr = $('lobby').querySelector('.lb-right').getBoundingClientRect(), l = inLobby ? L.right : 0, r = inLobby ? Rr.left : innerWidth, free = Math.max(120, r - l);          // (only the lobby has panels on both sides)
+  const need = !inLobby || lobby.players.length < 2 ? 2.0 : 1.9 + lobbyWide * 2, half = Math.tan(23 * Math.PI / 180), dist = Math.max(5.0, need / (2 * half * free / innerHeight)), shift = ((innerWidth - l - r) / 2) / innerHeight * 2 * half * dist;      // the middle of the free space, not of the window
   _lc.set(shift + Math.sin(lobbyT * 0.25) * 0.35, 1.45, dist); _ll.set(shift, 0.95, 0);
   if (isl) { stage.updateMatrixWorld(true); stage.localToWorld(_lc); stage.localToWorld(_ll); }
   camera.position.copy(_lc); camera.lookAt(_ll);
@@ -1011,7 +1029,7 @@ function connect(name) {
   setState('connecting'); setStatus('Connecting…');
   NET.bin = false;                                                        // position updates go as JSON until this server sends its first binary snapshot
   let sock; try { sock = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host); }
-  catch (e) { return fail('Could not open connection'); }
+  catch (e) { return goHome('The connection could not be opened. Try again.'); }
   let opened = false;
   ws.onopen = () => { opened = true; net({ type: 'hello', name, token: sessionToken() }); };       // the server answers with the list of lobbies
   ws.binaryType = 'arraybuffer';
@@ -1024,63 +1042,107 @@ function connect(name) {
   };
   ws.onclose = () => {
     if (sock !== ws) return;                                                // we closed it ourselves (BACK to the menu)
-    if (state === 'connecting') fail(opened ? 'Connection closed' : 'Could not reach server');
-    else if (state !== 'menu') { setState('menu'); document.exitPointerLock && document.exitPointerLock(); for (const id of ['pause', 'end', 'rooms']) $(id).classList.remove('on'); $('disc').classList.add('on'); }
+    if (state === 'connecting' || state === 'waiting') goHome(opened ? 'The connection was lost. Try again.' : 'The server cannot be reached. Try again in a moment.');
+    else if (state !== 'menu') { ws = null; setState('menu'); clearMatch(); clearStage(); closeSheets(); $('disc').classList.add('on'); }
   };
   ws.onerror = () => {};
 }
-function setStatus(t) { $('status').textContent = t || ''; }
-function fail(t) { setState('menu'); ws = null; setStatus(t); startPoll(); $('menu').classList.add('on'); $('playBtn').disabled = false; document.exitPointerLock && document.exitPointerLock(); }
+function setStatus(t, bad) { $('status').textContent = t || ''; $('status').classList.toggle('bad', !!bad); }
 
-/* ---- room list ("live lobbies"): shown after the name screen ---- */
-function enterRooms() {
-  setState('rooms');
-  if (document.exitPointerLock) document.exitPointerLock();
-  for (const id of ['pause', 'end', 'menu']) $(id).classList.remove('on');
-  el.board.style.display = 'none'; el.resp.style.display = 'none';
-  for (const r of remotes.values()) scene.remove(r.mesh);
-  remotes.clear(); info.clear(); clearNades();
-  for (const c of lobbyChars.values()) stage.remove(c.char.root);
-  lobbyChars.clear();
-  cooking = false; P.alive = false; mouseDown = false; adsOff(); vm.visible = false; tpView = false; if (selfChar) selfChar.root.visible = false;
-  if (world) world.visible = false; stage.visible = true; clearClassic();
-  $('rooms').classList.add('on'); $('roomsErr').textContent = ''; $('createBtn').disabled = false;
+/* ================= HOME SCREEN ================= */
+let want = '', playN = 0, waitEnd = 0, acctName = '';          // want = what to do when the server says "you are in no room": 'play' | 'rooms' | 'back'
+const homeName = () => acctName || $('name').value.trim().slice(0, 14) || 'Player';
+function refreshHome() {
+  const M = S.MODE[choice.mode], busy = state !== 'menu', go = $('goBtn');
+  const line = [M.sizes.length > 1 ? SIZE_NAME[choice.size] : '', M.maps.length > 1 && !M.maps.includes(choice.map) ? 'Any map' : mapName(homeMap())].filter(Boolean).join(', ');
+  $('modeBtn').innerHTML = `<span class="mb-pic" style="background-image:url(${pic(homeMap())})"></span><span class="mb-row"><span><b>${esc(M.name)}</b><small>${esc(line)}</small></span><i>Change</i></span>`;
+  for (const id of ['modeBtn', 'name', 'customBtn']) $(id).disabled = busy;
+  go.textContent = busy ? 'CANCEL' : 'START'; go.classList.toggle('stop', busy);
 }
+/* your soldier on the home screen, without the coloured armbands: there is no team yet */
+function homeSoldier() {
+  if (!atHome() || !soldier) return; let c = lobbyChars.get(-1);
+  if (!c || lobbyChars.size > 1) { clearStage(); c = { char: makeChar(look(0) === 0 ? 0 : myTeam, '', false, true, false), label: null, look: 0 }; for (const b of c.char.bands || []) b.visible = false; stage.add(c.char.root); c.char.root.rotation.set(0, Math.PI + 0.8, 0); lobbyChars.set(-1, c); lobbyWide = 0; }
+  if (c.label) { c.char.root.remove(c.label); c.label.material.map.dispose(); c.label.material.dispose(); } c.label = labelSprite(homeName(), '#ffffff'); c.char.root.add(c.label);
+}
+/* back to the home screen from anywhere. text = why, if something went wrong */
+function goHome(text) {
+  const old = ws; ws = null; want = ''; playN++; if (old) try { old.close(); } catch (e) {}
+  setState('menu'); clearMatch(); closeSheets(); $('menu').classList.add('on'); setStatus(text, !!text); setMapId(homeMap()); refreshHome(); homeSoldier(); startPoll();
+}
+/* START looks for people */
+function waitText() {
+  if (state !== 'waiting') return; const s = Math.ceil(waitEnd - nowS()), n = lobby.players.length;
+  setStatus(s > 0 ? `Looking for players, ${s} s${n > 1 ? `. ${n} found` : ''}` : 'Starting');
+}
+setInterval(waitText, 250);
+function leaveMatch() {                                         // a START match has no lobby behind it: straight home
+  $('pause').classList.remove('on'); if (!lobby.auto) { net({ type: 'leave_game' }); return; } net({ type: 'leave_room' }); goHome();
+}
+/* the screens over the home screen and the pause menu: choose a mode, settings */
+function closeSheets() { for (const id of ['modes', 'settings']) $(id).classList.remove('on'); Binds.stop(); }
+const pickRow = (name, key, list) => `<div><span>${name}</span><div class="pick">${list.map(([v, t]) => `<button data-key="${key}" data-v="${v}" class="${String(choice[key]) === String(v) ? 'on' : ''}" aria-pressed="${String(choice[key]) === String(v)}">${esc(t)}</button>`).join('')}</div></div>`;
+function drawModes() {
+  const M = S.MODE[choice.mode]; if (M.maps.length > 1 && !M.maps.includes(choice.map)) choice.map = 'any';
+  $('modeCards').innerHTML = S.MODES.map(m => `<button class="mcard${m === M ? ' on' : ''}" data-mode="${m.id}" aria-pressed="${m === M}"><i style="background-image:url(${pic(m.pic)})"></i><span><b>${esc(m.name)}</b><em>${esc(m.info)}</em>${esc(m.text)}</span></button>`).join('');
+  $('modeOpts').innerHTML = (M.sizes.length > 1 ? pickRow('Team size', 'size', M.sizes.map(k => [k, SIZE_NAME[k]])) : '') + (M.maps.length > 1 ? pickRow('Map', 'map', [['any', 'Any map'], ...M.maps.map(id => [id, mapName(id)])]) : '');
+}
+$('modes').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || b.id) return;
+  if (b.dataset.mode) choice.mode = b.dataset.mode; else if (b.dataset.key === 'size') choice.size = +b.dataset.v; else if (b.dataset.key === 'map') choice.map = b.dataset.v; else return;
+  const again = b.dataset.mode ? `[data-mode="${b.dataset.mode}"]` : `[data-v="${b.dataset.v}"]`; drawModes(); $('modes').querySelector(again).focus();
+});
+function modesDone() { closeSheets(); try { localStorage.setItem('tdm_pick', JSON.stringify(choice)); } catch (e) {} if (state === 'menu') setMapId(homeMap()); refreshHome(); }          // (the map's files are only fetched now, not while somebody looks around)
+$('modeBtn').onclick = () => { drawModes(); $('modes').classList.add('on'); $('modesDone').focus(); };
+$('modesDone').onclick = modesDone;
+function setTab(id) { for (const b of document.querySelectorAll('#setTabs button')) { b.classList.toggle('on', b.dataset.tab === id); b.setAttribute('aria-pressed', b.dataset.tab === id); } for (const q of document.querySelectorAll('.set-pg')) q.hidden = q.dataset.page !== id; }
+$('setTabs').onclick = e => { const b = e.target.closest('button'); if (b) { Binds.stop(); setTab(b.dataset.tab); } };
+for (const b of document.querySelectorAll('[data-open-settings]')) b.onclick = () => { Binds.stop(); drawPicks(); $('settings').classList.add('on'); $('setDone').focus(); };
+$('setDone').onclick = closeSheets; setTab('graphics');
+addEventListener('keydown', e => { if (e.code !== 'Escape') return; if ($('modes').classList.contains('on')) modesDone(); else if ($('settings').classList.contains('on')) closeSheets(); });
+/* the choices in the settings are <select>s (the code that reads them stays simple), shown as buttons */
+const picks = [...document.querySelectorAll('.sens select')].map(sl => { const box = document.createElement('div'); box.className = 'pick'; sl.after(box);
+  box.onclick = e => { const b = e.target.closest('button'); if (!b || sl.value === b.dataset.v) return; sl.value = b.dataset.v; sl.dispatchEvent(new Event('change', { bubbles: true })); drawPicks(); box.querySelector('.on').focus(); }; return [sl, box]; });
+function drawPicks() { for (const [sl, box] of picks) box.innerHTML = [...sl.options].map(o => `<button data-v="${o.value}" class="${o.value === sl.value ? 'on' : ''}" aria-pressed="${o.value === sl.value}">${esc(o.textContent)}</button>`).join(''); }
+
+/* ---- the list of custom rooms ---- */
+function enterRooms() { setState('rooms'); clearMatch(); clearStage(); $('rooms').classList.add('on'); $('roomsErr').textContent = ''; $('createBtn').disabled = false; }
 function renderRooms(m) {
   const list = m.list.slice().sort((a, b) => a.id - b.id);
   $('roomList').innerHTML = list.length ? list.map(r => {
     const live = r.st === 'playing', ended = r.st === 'ended', full = r.n >= r.max;
-    const status = live ? `<span class="rs live">IN MATCH · ${fmtTime(r.tl)} left</span>` : ended ? '<span class="rs">MATCH ENDING</span>' : '<span class="rs lob">LOBBY</span>';
-    return `<div class="rrow"><div class="rpic" style="background-image:url(${pic(S.MAP_INFO[r.map] ? r.map : 'depot', true)})"></div><div class="rmain"><div class="rname">${esc(r.name)}</div><div class="rsub">${status}<span>${esc((S.MAP_INFO[r.map] || S.MAP_INFO.depot).name)}</span>${r.mode === 'quick' ? '<span class="rs">QUICK FIGHT</span>' : `<span class="rs cl">${r.mode === 'classic' ? 'CLASSIC · ' + (SIZE_NAME[r.size] || 'Squad').toUpperCase() : 'ROUND BASED'}</span>`}<span>${r.n}/${r.max} players</span>${r.leader ? `<span>👑 ${esc(r.leader)}</span>` : ''}</div></div>` +
+    const status = live ? `<span class="rs live">IN MATCH · ${fmtTime(r.tl)} left</span>` : ended ? '<span class="rs">MATCH ENDING</span>' : '<span class="rs lob">WAITING</span>';
+    return `<div class="rrow"><div class="rpic" style="background-image:url(${pic(S.MAP_INFO[r.map] ? r.map : 'depot', true)})"></div><div class="rmain"><div class="rname">${esc(r.name)}</div><div class="rsub">${status}<span>${esc((S.MAP_INFO[r.map] || S.MAP_INFO.depot).name)}</span><span class="rs${r.mode === 'quick' ? '' : ' cl'}">${esc(((S.MODE[r.mode] || S.MODES[0]).name + ((S.MODE[r.mode] || S.MODES[0]).sizes.length > 1 ? ' · ' + (SIZE_NAME[r.size] || 'Squad') : '')).toUpperCase())}</span><span>${r.n}/${r.max} players</span>${r.leader ? `<span>👑 ${esc(r.leader)}</span>` : ''}</div></div>` +
       `<button class="rjoin" data-room="${r.id}"${full ? ' disabled' : ''}>${full ? 'FULL' : live ? 'JOIN MATCH' : 'JOIN'}</button></div>`;
-  }).join('') : '<div class="rempty">No lobbies are running yet — create the first one!</div>';
-  $('roomsSub').textContent = `${list.length} / ${m.cap} LOBBIES RUNNING`;
-  $('createBtn').style.display = list.length >= m.cap ? 'none' : '';
+  }).join('') : '<div class="rempty">No custom rooms yet. Make the first one and invite your friends.</div>';
+  const full = m.used >= m.cap; $('roomsSub').textContent = full ? 'ALL ROOMS ARE IN USE, A NEW ONE IS NOT POSSIBLE RIGHT NOW' : 'JOIN A ROOM OR MAKE YOUR OWN'; $('createBtn').style.display = full ? 'none' : '';
 }
-function backToMenu() {
-  const old = ws; ws = null; if (old) try { old.close(); } catch (e) {}
-  setState('menu'); $('rooms').classList.remove('on'); $('menu').classList.add('on'); $('playBtn').disabled = false; setStatus(''); stage.visible = false; startPoll();
-}
-
 function onMsg(m) {
   switch (m.type) {
-    case 'rooms': if (state !== 'rooms') enterRooms(); renderRooms(m); if (AUTO && !autoRoom) { autoRoom = true; net({ type: 'create_room' }); } break;      // a 'rooms' message means "you are not in a lobby"
-    case 'err': if (state === 'rooms') { $('roomsErr').textContent = m.text; $('createBtn').disabled = false; } else showMsg(m.text, '#ffcf5a', 2500); break;
+    case 'home': goHome(); break;                                                       // the match of a START room is over
+    case 'rooms':
+      if (want === 'play') { want = ''; net({ type: 'play', mode: choice.mode, size: choice.size, map: choice.map, show: homeMap() }); break; }
+      if (want === 'back') { goHome('That match is over.'); break; }
+      if (atHome() && want !== 'rooms') break; want = '';
+      if (state !== 'rooms') enterRooms(); renderRooms(m); if (AUTO && !autoRoom) { autoRoom = true; net({ type: 'create_room' }); } break;      // a 'rooms' message means "you are not in a lobby"
+    case 'err': if (state === 'rooms') { $('roomsErr').textContent = m.text; $('createBtn').disabled = false; } else if (atHome()) goHome(m.text); else showMsg(m.text, '#ffcf5a', 2500); break;
     case 'welcome':
-      myId = m.id; myTeam = P.team = m.team; targetScore = m.target || 30; score[0] = m.sc[0]; score[1] = m.sc[1]; matchLeft = m.tl;
+      want = ''; lobby.auto = !!m.auto; myId = m.id; myTeam = P.team = m.team; targetScore = m.target || 30; score[0] = m.sc[0]; score[1] = m.sc[1]; matchLeft = m.tl;
       sleeveCol();
       netReset(m.t);
       setMapId(m.map); lobby.leader = m.leader; lobby.room = m.room; lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; lobby.mode = m.mode || 'quick'; if (m.size) sqSize = m.size; if (m.lo) lobbyLo = m.lo.slice(); if (m.copt) cOpt = m.copt;
       setMode(lobby.mode);
       if (gunLoot()) { resetInv(); loadoutIds = ['fists']; selectWeapon('fists', true); } else setLoadout(m.lo);
-      $('menu').classList.remove('on'); $('rooms').classList.remove('on'); setStatus('');
+      $('rooms').classList.remove('on'); setStatus('');
       if (m.state === 'playing') { setState('playing'); enterGameUI(); if (!tac()) showMsg('YOU JOINED THE SQUAD — GOOD LUCK', '#6aa8ff', 3000); }
+      else if (m.auto) { lobby.players = []; setState('waiting'); waitEnd = nowS() + m.wait; refreshHome(); waitText(); }
       else { enterLobby(); if (AUTO) { const q = new URLSearchParams(location.search); if (q.get('map')) net({ type: 'set_map', map: q.get('map') }); if (q.get('mode')) net({ type: 'set_mode', mode: q.get('mode') }); if (q.get('size')) net({ type: 'set_size', n: +q.get('size') }); if (q.has('start')) setTimeout(() => net({ type: 'start_match' }), 500); } }
       break;
     case 'lobby':
       Voice.sync(m.players, myId);
       setMapId(m.map); lobby.bots = m.bots !== false; lobby.marks = m.marks !== false; lobby.players = m.players; lobby.leader = m.leader; lobby.st = m.st; lobby.tl = m.tl; lobby.t0 = nowS(); lobby.rname = m.rname; lobby.mode = m.mode || 'quick'; if (m.size) sqSize = m.size; if (m.copt) cOpt = m.copt;
-      if (state === 'lobby' || state === 'rooms') setMode(lobby.mode);                 // the match's first spawns arrive before its 'start' message
+      if (state === 'waiting') { waitEnd = nowS() + (m.wait || 0); waitText(); }
+      if (state === 'lobby' || state === 'rooms' || state === 'waiting') setMode(lobby.mode);                 // the match's first spawns arrive before its 'start' message
       if (m.weapons) { lobbyLo = m.weapons.slice(); if (!gunLoot() || state === 'lobby') setLoadout(m.weapons); }
       { const mine = m.players.find(p => p.id === myId); if (mine && mine.team !== myTeam) { myTeam = P.team = mine.team; sleeveCol(); } }
       if (m.back && state !== 'lobby' && state !== 'connecting' && state !== 'rooms') enterLobby(); else if (state === 'lobby') refreshLobby();
@@ -1236,7 +1298,7 @@ function onRound(m) {                                // Classic: a round starts 
   if (!m.join) clearNades();
   setLoot(m.loot); setCrates(m.box); healing = reviving = revivedBy = null; cooking = false;
   for (const r of remotes.values()) r.kn = false;
-  setMode(cOpt.br ? 'classic' : 'rounds');
+  if (!tac() || br() !== !!cOpt.br) setMode(cOpt.br ? 'classic' : 'rounds');          // (normally known from 'welcome' or 'start')
   if (br()) { if (m.join) { banner('MATCH RUNNING', 'YOU PLAY IN THE NEXT ONE — WATCHING', '#9fc4ff', 3500); specT = 0; } return; }
   if (m.join) banner('YOU ARE IN', 'YOU PLAY FROM THE NEXT ROUND — WATCHING YOUR TEAM', '#9fc4ff', 3500);
   else banner(`ROUND ${m.r}`, `BLUE ${m.sc[0]}  —  ${m.sc[1]} RED  ·  FIRST TO 3${gunLoot() ? ' · FIND A WEAPON!' : ''}`, '#fff', 3500);
@@ -1360,7 +1422,8 @@ function updateNades(dt) {
   }
   if (boomLight.intensity > 0) { boomLight.intensity = Math.max(0, boomLight.intensity - dt * 160 * LK); if (boomLight.intensity === 0) boomLight.position.y = -50; }
 }
-function clearNades() { for (const n of nadeMeshes.values()) scene.remove(n.m); nadeMeshes.clear(); for (const b of booms) scene.remove(b.m); booms.length = 0; FX.clear(); clearMarks(); }
+function clearNades() { for (const n of nadeMeshes.values()) scene.remove(n.m); nadeMeshes.clear(); for (const b of booms) scene.remove(b.m); booms.length = 0;
+  for (const l of [tracers, parts]) { for (const o of l) scene.remove(o.m); l.length = 0; } boomLight.intensity = 0; boomLight.position.y = -50; FX.clear(); clearMarks(); }
 function onBoom(m) {
   boomLight.position.set(m.x, m.y + 1.5, m.z); boomLight.intensity = 90 * LK;
   FX.boom(m.x, m.y, m.z);
@@ -2331,7 +2394,7 @@ function showEnd(e) {
 let lockT = 0, freeT = 0;
 function lockPointer(n = 0) {
   if (AUTO || IS_TOUCH) return; clearTimeout(lockT);
-  const again = () => { if (n < 3) lockT = setTimeout(() => { if (!locked && state === 'playing' && document.hasFocus() && !$('controls').classList.contains('on')) lockPointer(n + 1); }, 500); };
+  const again = () => { if (n < 3) lockT = setTimeout(() => { if (!locked && state === 'playing' && document.hasFocus() && !$('settings').classList.contains('on')) lockPointer(n + 1); }, 500); };
   try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(again); } catch (e) { again(); }
 }
 function pauseGuard(dt) { if (AUTO || IS_TOUCH || locked || state !== 'playing') { freeT = 0; return; } if ((freeT += dt) > 0.5) { freeT = 0; $('pause').classList.add('on'); } }
@@ -2381,7 +2444,7 @@ document.addEventListener('pointerlockchange', () => {
   else $('pause').classList.remove('on');
 });
 $('sens').addEventListener('input', e => sens = parseFloat(e.target.value));
-if (IS_TOUCH) $('gfxRow').style.display = 'none'; else { $('gfx').value = gfx === 'high' && !Post.on ? 'medium' : gfx; $('gfx').addEventListener('change', e => { gfx = e.target.value; Post.enable(gfx === 'high'); Island.low = gfx === 'low'; prNow = prMax(); renderer.setPixelRatio(prNow); resize(); applyTheme(mapId); try { localStorage.setItem('tdm_gfx', gfx); } catch (er) {} }); }
+if (IS_TOUCH) $('gfxRow').style.display = $('keyPart').style.display = 'none'; else { $('gfx').value = gfx === 'high' && !Post.on ? 'medium' : gfx; $('gfx').addEventListener('change', e => { gfx = e.target.value; Post.enable(gfx === 'high'); Island.low = gfx === 'low'; prNow = prMax(); renderer.setPixelRatio(prNow); resize(); applyTheme(mapId); try { localStorage.setItem('tdm_gfx', gfx); } catch (er) {} }); }
 try { if (localStorage.getItem('tdm_fps') === '30') fpsCap = 30; } catch (e) {}
 $('fps').value = fpsCap; $('fps').addEventListener('change', e => { fpsCap = +e.target.value; try { localStorage.setItem('tdm_fps', e.target.value); } catch (er) {} });
 const aPrefs = { vol: 0.55, mode: 'hrtf' };
@@ -2396,32 +2459,29 @@ $('sens').addEventListener('change', e => { try { localStorage.setItem('tdm_sens
 /* on-screen key labels follow the chosen controls */
 Binds.refresh = () => {
   for (const [c, a] of [['kb-nade', 'nade'], ['kb-smoke', 'smoke'], ['kb-molo', 'molo'], ['kb-heal', 'heal']]) for (const n of document.querySelectorAll('.' + c)) n.textContent = Binds.key(a);
-  const K = a => Binds.key(a);
-  const move = ['fwd', 'left', 'back', 'right'].map(K).join(' ');
-  const rows = [[move, 'Move'], ['MOUSE', 'Aim'], ['LEFT CLICK', 'Fire'], ['RIGHT CLICK', 'Aim down sights'], [K('sprint'), 'Sprint'], [K('crouch'), 'Crouch'],
-    [K('prone'), 'Prone (lie down, you can shoot)'], [K('jump'), 'Jump / climb over / out of a window / stand up'], [K('reload'), 'Reload'], [K('leanL') + ' / ' + K('leanR'), 'Lean (peek) left / right'],
-    ['HOLD ' + K('nade'), 'Cook grenade (release = put back)'], ['HOLD ' + K('smoke'), 'Smoke grenade'], ['HOLD ' + K('molo'), 'Molotov (bursts into flames where it lands)'], ['CLICK', '(holding a grenade) throw'],
-    [K('ping') + ' / MIDDLE CLICK', 'Ping: mark where you look for your team (aim at an enemy = enemy marker)'],
-    [K('use'), 'Classic: swap your gun for the marked one (everything else is picked up by itself) · hold next to a knocked teammate = revive'], [K('heal'), 'Classic: use a medkit (heals to 100)'], ['1 – 7 / WHEEL', 'Pick weapon'], [K('view'), 'Third-person view'],
-    [K('map'), 'Classic: map of the island'], [K('board'), 'Scoreboard'], ['ESC', 'Pause'], [K('mute'), 'Mute / unmute microphone']];
-  $('keysHelp').innerHTML = rows.map(([k, t]) => `<div><b>${esc(k)}</b>${esc(t)}</div>`).join('');
 };
 Binds.refresh();
 /* ---- Login with Khelowar (khelowar.js on the server). Without a key on the server nothing of it is shown ---- */
 fetch('/auth/me', { cache: 'no-store' }).then(r => r.json()).then(a => {
-  $('khLogin').hidden = !a.on || !!a.name; $('guest').hidden = !!a.name; $('acct').hidden = !a.name;
-  if (a.name) { $('acctName').textContent = a.name; $('acctLink').href = a.hub + '/profile'; }
+  acctName = a.name || ''; $('khLogin').hidden = !a.on || !!a.name; $('guest').hidden = !!a.name; $('hmWho').classList.toggle('g', !a.name); $('acctLink').hidden = $('acctTab').hidden = !a.name;
+  if (a.name) { $('hmWho').textContent = $('acctName').textContent = a.name; $('acctLink').href = a.hub + '/profile'; homeSoldier(); } else if (a.on) $('hmWho').textContent = 'Playing as a guest';
 }).catch(() => {});
-$('acctOut').onclick = () => fetch('/auth/logout', { method: 'POST' }).then(() => location.reload()).catch(() => setStatus('You are still logged in. Try again.'));
-if (/[?&]login=failed/.test(location.search)) { setStatus('The login did not work. Try again, or play as a guest.'); history.replaceState(null, '', '/'); }
-function play() {
-  const name = ($('name').value || 'Player').trim().slice(0, 14) || 'Player';
-  try { localStorage.setItem('tdm_name', name); } catch (e) {}
-  initAudio(); $('playBtn').disabled = true; lockPointer();
+$('acctOut').onclick = () => fetch('/auth/logout', { method: 'POST' }).then(() => location.reload()).catch(() => { closeSheets(); setStatus('You are still logged in. Try again.', true); });
+if (/[?&]login=failed/.test(location.search)) { setStatus('The login did not work. Try again, or play as a guest.', true); history.replaceState(null, '', '/'); }
+function play(w = 'play') {                                     // 'play' = START, 'rooms' = custom rooms, 'back' = to the seat you had before the connection broke
+  if (state !== 'menu') return; const run = ++playN, mine = () => run === playN, now = w === 'play' && !S.MODE[choice.mode].wait;       // now = the match begins at once
+  if (!acctName) try { localStorage.setItem('tdm_name', homeName()); } catch (e) {}
+  want = w; initAudio(); if (w === 'back' || (now && filesReady())) lockPointer();
   if (IS_TOUCH) { try { const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen; if (f) { const r = f.call(d); if (r && r.catch) r.catch(() => {}); } if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }
-  setStatus('Loading…'); Promise.race([modelReady, new Promise(r => setTimeout(r, 20000))]).then(() => connect(name));
+  setState('connecting'); refreshHome(); setStatus('Loading');
+  Promise.race([modelReady, new Promise(r => setTimeout(r, 20000))]).then(async () => {
+    for (let n = 0; now && mine() && !filesReady() && n < 400; n++) { setStatus(`Loading the map, ${Math.floor(loadP * 100)}%`); await new Promise(r => setTimeout(r, 150)); }          // nobody should stand in a running match while the map is still on its way
+    if (mine()) connect(homeName());
+  });
 }
-$('playBtn').onclick = play;
+$('goBtn').onclick = () => { if (state === 'menu') play(); else { net({ type: 'leave_room' }); goHome(); } };
+$('customBtn').onclick = () => play('rooms');
+let nameT = 0; $('name').addEventListener('input', () => { clearTimeout(nameT); nameT = setTimeout(homeSoldier, 250); });
 $('lbList').addEventListener('click', e => { const b = e.target.closest('.mv,.here'); if (!b || b.disabled) return; if (b.dataset.pick) { moving = moving === +b.dataset.id ? -1 : +b.dataset.id; refreshLobby(); return; } moving = -1; net({ type: 'set_team', id: +b.dataset.id, team: +b.dataset.team }); });
 $('lbWeapons').addEventListener('click', e => {
   const mc = e.target.closest('.mapcard'); if (mc && !mc.disabled) { net({ type: 'set_map', map: mc.dataset.map }); return; }
@@ -2444,8 +2504,8 @@ $('leaveLobbyBtn').onclick = () => net({ type: 'leave_room' });                 
 $('lbList').addEventListener('click', e => { const b = e.target.closest('.crown'); if (b) net({ type: 'set_leader', id: +b.dataset.id }); });
 $('roomList').addEventListener('click', e => { const b = e.target.closest('.rjoin'); if (b && !b.disabled) { $('roomsErr').textContent = ''; net({ type: 'join_room', room: +b.dataset.room }); } });
 $('createBtn').onclick = () => { $('createBtn').disabled = true; net({ type: 'create_room' }); };
-$('roomsBack').onclick = backToMenu;
-$('leaveGameBtn').onclick = () => { $('pause').classList.remove('on'); net({ type: 'leave_game' }); };   // leave the running match, stay in the lobby
+$('roomsBack').onclick = () => goHome();
+$('leaveGameBtn').onclick = leaveMatch;                        // leave the running match: to the lobby of a custom room, or home
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') play(); });
 $('resumeBtn').onclick = () => { initAudio(); lockPointer(); };                               // (the menu closes when the mouse is ours: pointerlockchange)
 $('pause').addEventListener('click', e => { if (e.target === $('pause')) lockPointer(); });
@@ -2453,11 +2513,11 @@ $('pause').addEventListener('click', e => { if (e.target === $('pause')) lockPoi
 let pollT = 0;
 function startPoll() { clearTimeout(pollT); poll(); }
 function poll() {
-  if (state !== 'menu') return;
-  fetch('/status', { cache: 'no-store' }).then(r => r.json()).then(s => { if (state === 'menu') $('online').textContent = `${s.humans} player${s.humans === 1 ? '' : 's'} in ${s.rooms} lobb${s.rooms === 1 ? 'y' : 'ies'}` + (s.humans ? ' — ' + s.names.join(', ') : ''); }).catch(() => {});
+  if (!atHome()) return;
+  fetch('/status', { cache: 'no-store' }).then(r => r.json()).then(s => { if (!atHome()) return; const o = $('online'), n = s.names, me = state === 'waiting' ? n.indexOf((lobby.players.find(p => p.id === myId) || {}).name) : -1; if (me >= 0) n.splice(me, 1); o.hidden = !n.length; o.innerHTML = `<h3>${n.length} player${n.length === 1 ? '' : 's'} online</h3><p>${esc(n.slice(0, 12).join(', '))}${n.length > 12 ? ' and ' + (n.length - 12) + ' more' : ''}</p>`; }).catch(() => {});
   pollT = setTimeout(poll, 3000);
 }
-startPoll();
+modelReady.then(homeSoldier); stage.visible = true; vm.visible = false; refreshHome(); drawPicks(); startPoll();
 
 /* ================= TOUCH CONTROLS ================= */
 const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, leanR: false };
@@ -2485,7 +2545,7 @@ const touch = { moveX: 0, moveY: 0, crouch: false, jump: false, leanL: false, le
     else if (a === 'use') doUse(on);
     else if (on && a === 'map') bigMap(!mapOn);
     else if (on && a === 'heal') useHeal(inv.med && (P.hp > 74.5 || !inv.band) ? 'med' : 'band');           // one button: bandage while it can still help, else medkit
-    else if (on && a === 'leave') { if (confirm('Leave the match and go back to the lobby?')) net({ type: 'leave_game' }); }          // hold the button like the G key
+    else if (on && a === 'leave') { if (confirm('Leave the match?')) leaveMatch(); }          // hold the button like the G key
     else if (on && a === 'view') { toggleView(); b.classList.toggle('on', tp); }
     if (a === 'fire' || a === 'jump' || a === 'leanL' || a === 'leanR' || a === 'nade' || a === 'smoke' || a === 'molo' || a === 'use') b.classList.toggle('down', on);
   };
@@ -2544,8 +2604,9 @@ function frame(now) {
   if (now - last < minGap(cap)) return;
   pauseGuard(Math.min(0.1, (now - last) / 1000)); shadowTick(); autoRes((now - last) / 1000, cap); const dt = clamp((now - last) / 1000, 0, 0.05); last = now; Voice.tick(dt);
   V.update(now / 1000, camera);
-  if (state === 'lobby' || state === 'rooms') { updateLobby(dt); updateRays(dt, false); Post.render(dt); return; }
+  if (state === 'lobby' || state === 'rooms' || atHome()) { updateLobby(dt); updateLowHp(dt, false); updateRays(dt, false); Post.render(dt); return; }
   if (warmDone) { const f = warmDone; warmDone = null; warm = 0; f(); }          // the match began while the lobby was still warming the map up: lift the loading screen here, or it would stay for good
+  if (cold > 0 && --cold === 0) { warmed.add(mapId); loadHide(mapId); }
   updateSun();
   if (realOn()) Real.update(now / 1000, dt, camera, scene.fog.color);
   if (V.theme.island && Island.ready && world === worlds.stmartin) Island.update(now / 1000, dt, camera, scene.fog.color, scene.fog.near, scene.fog.far);
@@ -2555,7 +2616,7 @@ function frame(now) {
     updatePlayer(dt, locked && state === 'playing');
     updateRemotes(dt);
     updateTracers(dt); updateParts(dt); updateNades(dt); FX.update(dt);
-    if (state === 'ended') { nextIn = Math.max(0, nextIn - dt); $('endNext').textContent = `NEXT MATCH IN ${Math.ceil(nextIn)}`; }
+    if (state === 'ended') { nextIn = Math.max(0, nextIn - dt); $('endNext').textContent = `${lobby.auto ? 'BACK TO THE HOME SCREEN' : 'BACK TO THE LOBBY'} IN ${Math.ceil(nextIn)}`; }
   }
   updateCamera(dt); if (window.__g && __g.freeCam) { const c = __g.freeCam; camera.position.set(c[0], c[1], c[2]); camera.lookAt(c[3], c[4], c[5]); if (camera.fov !== (c[6] || 70)) { camera.fov = c[6] || 70; camera.updateProjectionMatrix(); } vm.visible = false; } updateSelf(dt); updateCook(dt); updateRays(dt, state === 'playing');
   updateLowHp(dt, state === 'playing');
@@ -2593,5 +2654,6 @@ P.x = 0; P.z = S.spawnZ; P.alive = false;
 requestAnimationFrame(frame);
 window.__g = { lobbyAt: LOBBY_AT, FIST, get vmHands() { return vmHands; }, set swingT(v) { swingT = v; }, NET, Island, renderer, sun, hemi, get world() { return world; }, get res() { return prNow; }, setMapId, useWorld, freeCam: null, get rClock() { return rClock; }, P, camera, S, V, scene, get mapId() { return mapId; }, get selfChar() { return selfChar; }, gun, sfxShot, sfxReload, sfxStep, sfxWhiz, sfxBoom, sfxHeart, get sfxBuf() { return sfxBuf; }, get SFX() { return SFX; }, get lowS() { return lowS; }, startCook, cancelCook, throwNadeLocal, get cooking() { return cooking; }, get adsT() { return adsT; }, selectWeapon, get cur() { return curId; }, WEAPONS, get loadout() { return loadoutIds; }, get soldierLoaded() { return !!soldier; }, rebuildLobby() { for (const c of lobbyChars.values()) stage.remove(c.char.root); lobbyChars.clear(); refreshLobby(); }, RIFLE, P, remotes, info, get state() { return state; }, score, play,
   onMsg, loot, crates, inv, get near() { return near; }, get tpView() { return tpView; }, get tp() { return tp; }, set tp(v) { tp = v; }, findWindow, get vault() { return vault; }, MOVES, THROW, NADE_HAND, TP, get plane() { return plane; }, bigMap, get mode() { return mode; }, get zone() { return zone; }, zoneNow, doUse, useHeal, findUse, get useTgt() { return useTgt; }, get healing() { return healing; }, get reviving() { return reviving; }, get revivedBy() { return revivedBy; }, set adsHeld(v) { adsHeld = v; }, keys, get sprintT() { return sprintT; }, nextSpec, get specId() { return specId; }, E, get specFP() { return specFP; }, get vm() { return vm; }, FX, net: m => net(m) };
-if (AUTO) { $('name').value = 'Tester'; play(); }
+if (AUTO) { $('name').value = 'Tester'; play('rooms'); }
+else try { if (sessionStorage.getItem('tdm_back')) { sessionStorage.removeItem('tdm_back'); play('back'); } } catch (e) {}          // RECONNECT was pressed: straight back to the seat
 })();
